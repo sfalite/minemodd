@@ -1,0 +1,26 @@
+/** Shared presentation metadata for the block and item IDs used by sim.ts. */
+export type ItemInfo = { id: number; name: string; short: string; color: string; placeable: boolean };
+
+export const ITEMS: Record<number, ItemInfo> = {
+  0: { id: 0, name: 'Empty', short: '', color: '#202831', placeable: false },
+  1: { id: 1, name: 'Grass Block', short: 'GR', color: '#67a94b', placeable: true },
+  2: { id: 2, name: 'Dirt', short: 'DI', color: '#8c5b39', placeable: true },
+  3: { id: 3, name: 'Stone', short: 'ST', color: '#858b91', placeable: true },
+  4: { id: 4, name: 'Oak Log', short: 'LG', color: '#80552e', placeable: true },
+  5: { id: 5, name: 'Leaves', short: 'LF', color: '#39834c', placeable: true },
+  6: { id: 6, name: 'Sand', short: 'SA', color: '#d8c27e', placeable: true },
+  7: { id: 7, name: 'Coal Ore', short: 'CO', color: '#4c5054', placeable: false },
+  8: { id: 8, name: 'Snow Block', short: 'SN', color: '#e4f0f4', placeable: true },
+  9: { id: 9, name: 'Oak Planks', short: 'PL', color: '#bd8e4b', placeable: true },
+  10: { id: 10, name: 'Crafting Table', short: 'CT', color: '#9c673a', placeable: true },
+  11: { id: 11, name: 'Stone Bricks', short: 'BR', color: '#777e83', placeable: true },
+  12: { id: 12, name: 'Coal', short: 'CL', color: '#2d3338', placeable: false },
+  13: { id: 13, name: 'Sticks', short: 'SK', color: '#b9864b', placeable: false },
+  14: { id: 14, name: 'Wooden Pickaxe', short: 'WP', color: '#c28b50', placeable: false },
+  15: { id: 15, name: 'Stone Pickaxe', short: 'SP', color: '#a5a9ac', placeable: false },
+  17: { id: 17, name: 'Bedrock', short: 'BD', color: '#292d32', placeable: false },
+};
+
+export function itemInfo(id: number): ItemInfo {
+  return ITEMS[id] || { id, name: 'Unknown item', short: '??', color: '#6a737d', placeable: false };
+}

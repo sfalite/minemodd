@@ -1,17 +1,51 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <title>blank (moddio dev)</title>
-  <style>
-    html, body { margin: 0; height: 100%; background: #101418; overflow: hidden; }
-    canvas { display: block; width: 100vw; height: 100vh; }
-  </style>
+  <meta name="theme-color" content="#16202a">
+  <title>MineModd: Voxel Survival</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <canvas id="c"></canvas>
-  <!-- main.js is client/main.ts, bundled by moddio dev (on each request) and moddio publish. -->
+  <canvas id="c" aria-label="MineModd 3D voxel world"></canvas>
+  <div id="overlay">
+    <header id="topbar">
+      <div class="brand"><span class="brand-cube"></span><span>MINEMODD</span></div>
+      <div id="status">Generating your world…</div>
+      <button id="craft-toggle" type="button" aria-expanded="false">Crafting <span>E</span></button>
+    </header>
+
+    <div id="crosshair" aria-hidden="true"><span></span><i></i></div>
+    <div id="message" role="status">Generating your world…</div>
+    <div id="hotbar" aria-label="Hotbar"></div>
+
+    <div id="help">WASD move · Mouse look · Space jump · Left click mine · Right click place · 1–9 select · E crafting</div>
+
+    <div id="touch-controls" aria-label="Touch game controls">
+      <div class="touch-actions">
+        <button id="touch-mine" type="button">Mine</button>
+        <button id="touch-place" type="button">Place</button>
+        <button id="touch-jump" type="button">Jump</button>
+      </div>
+    </div>
+
+    <section id="craft-panel" class="panel hidden" aria-label="Crafting recipes">
+      <div class="panel-heading">
+        <div><small>WORKBENCH</small><h2>Crafting</h2></div>
+        <button id="craft-close" type="button" aria-label="Close crafting">×</button>
+      </div>
+      <p class="panel-note">Choose a recipe. Crafted items go into your hotbar.</p>
+      <button class="recipe" data-craft="1" type="button"><span class="recipe-icon wood">PL</span><span><strong>4 Oak Planks</strong><small>1 Oak Log</small></span><span class="recipe-arrow">›</span></button>
+      <button class="recipe" data-craft="2" type="button"><span class="recipe-icon stick">SK</span><span><strong>4 Sticks</strong><small>2 Oak Planks</small></span><span class="recipe-arrow">›</span></button>
+      <button class="recipe" data-craft="3" type="button"><span class="recipe-icon table">CT</span><span><strong>Crafting Table</strong><small>4 Oak Planks</small></span><span class="recipe-arrow">›</span></button>
+      <button class="recipe" data-craft="4" type="button"><span class="recipe-icon wood">WP</span><span><strong>Wooden Pickaxe</strong><small>3 Oak Planks + 2 Sticks</small></span><span class="recipe-arrow">›</span></button>
+      <button class="recipe" data-craft="5" type="button"><span class="recipe-icon stone">SP</span><span><strong>Stone Pickaxe</strong><small>3 Stone + 2 Sticks</small></span><span class="recipe-arrow">›</span></button>
+      <div class="panel-footer">Mine logs and dirt first. Stone and coal ore require a pickaxe.</div>
+    </section>
+
+    <div id="fallback" class="fallback hidden" role="alert"></div>
+  </div>
   <script type="module" src="main.js"></script>
 </body>
 </html>

@@ -1,29 +1,157 @@
-/**
- * The blank game's renderer: Canvas 2D. Each player is a dot; yours is blue. WASD, the arrow
- * keys or the touch stick to move.
- */
-import { canvas2d, controls, mergeSelf, playInWorker } from '@moddio/client/browser';
+/** Browser entry point. Input/netcode run through the modd.io client SDK. */
+import { controls, mergeSelf, playInWorker } from '@moddio/client/browser';
+import { createRenderer } from './renderer.js';
+import { createUI } from './ui.js';
+
+type PlayerView = {
+  x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
+  slots: number[]; counts: number[]; selected: number; notice: string; noticeUntil: number;
+};
+type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; chunkVersions: number[]; time: number };
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
-const view = canvas2d(canvas);
+const statusElement = document.getElementById('status') as HTMLDivElement;
+const fallback = document.getElementById('fallback') as HTMLDivElement;
+canvas.tabIndex = 0;
+canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+let renderer: ReturnType<typeof createRenderer>;
+try {
+  renderer = createRenderer(canvas);
+} catch (error) {
+  fallback.classList.remove('hidden');
+  fallback.textContent = `MineModd could not start its 3D renderer: ${error instanceof Error ? error.message : String(error)}`;
+  throw error;
+}
+
 const input = controls(canvas);
-const W = 1000;
+let yaw = 0;
+let pitch = 0;
+let selectedSlot = 0;
+let craftAction = 0;
+let touchMine = false;
+let touchPlace = false;
+let touchJump = false;
+let lastTouchX: number | null = null;
+let lastTouchY: number | null = null;
+let lastMouseX: number | null = null;
+let lastMouseY: number | null = null;
 
-const game = await playInWorker({
-  input: () => { const [mx, my] = input.move(); return { move: [mx * 127, my * 127] }; },
-});
-const player = game.player;
+const ui = createUI(
+  (slot) => { selectedSlot = slot; },
+  (recipe) => { craftAction = recipe; ui.setCraftOpen(false); },
+);
 
-game.onFrame(({ state, self }) => {
-  const ctx = view.begin('#101418');
-  const s = mergeSelf(state, self, 'players', player);
-  if (!s) return;
-  const k = Math.min(view.width, view.height) / W;
-  ctx.translate((view.width - W * k) / 2, (view.height - W * k) / 2);
-  ctx.scale(k, k);
-  ctx.strokeStyle = '#263238'; ctx.lineWidth = 4; ctx.strokeRect(0, 0, W, W);
-  for (const [id, p] of Object.entries(s.players) as [string, { x: number; y: number }][]) {
-    ctx.fillStyle = id === player ? '#4fc3f7' : '#b0bec5';
-    ctx.beginPath(); ctx.arc(p.x, p.y, 14, 0, Math.PI * 2); ctx.fill();
+function clampPitch(value: number): number {
+  return Math.max(-1.45, Math.min(1.45, value));
+}
+function wrapYaw(value: number): number {
+  while (value > Math.PI) value -= Math.PI * 2;
+  while (value < -Math.PI) value += Math.PI * 2;
+  return value;
+}
+
+// Mouse-look uses pointer lock on desktop. Touch uses the right-side drag read by controls().
+canvas.addEventListener('mousedown', (event) => {
+  if (!input.touch && event.button === 0 && document.pointerLockElement !== canvas) {
+    try { void canvas.requestPointerLock?.(); } catch { /* Drag-look remains available as a fallback. */ }
   }
 });
+document.addEventListener('mousemove', (event) => {
+  if (document.pointerLockElement === canvas) {
+    yaw = wrapYaw(yaw + event.movementX * 0.0025);
+    pitch = clampPitch(pitch - event.movementY * 0.0025);
+  } else if (!input.touch && event.buttons !== 0 && lastMouseX !== null && lastMouseY !== null) {
+    yaw = wrapYaw(yaw + (event.clientX - lastMouseX) * 0.004);
+    pitch = clampPitch(pitch - (event.clientY - lastMouseY) * 0.004);
+  }
+  lastMouseX = event.clientX;
+  lastMouseY = event.clientY;
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'e' || event.key === 'E') {
+    if (!event.repeat) ui.toggleCraft();
+  }
+  if (event.key === ' ' || event.key.startsWith('Arrow')) event.preventDefault();
+});
+
+function bindHold(id: string, setter: (value: boolean) => void) {
+  const element = document.getElementById(id);
+  if (!element) return;
+  element.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    setter(true);
+    try { (element as HTMLElement).setPointerCapture(event.pointerId); } catch { /* Optional on older touch browsers. */ }
+  });
+  const release = () => setter(false);
+  element.addEventListener('pointerup', release);
+  element.addEventListener('pointercancel', release);
+  element.addEventListener('lostpointercapture', release);
+  window.addEventListener('pointerup', release);
+}
+bindHold('touch-mine', (value) => { touchMine = value; });
+bindHold('touch-place', (value) => { touchPlace = value; });
+bindHold('touch-jump', (value) => { touchJump = value; });
+
+let fps = 0;
+let fpsFrames = 0;
+let lastFpsTime = performance.now();
+
+const game = await playInWorker({
+  input: () => {
+    const [mx, my] = input.move();
+    for (let slot = 0; slot < 9; slot++) {
+      if (input.pressed(String(slot + 1))) selectedSlot = slot;
+    }
+    if (input.touch) {
+      const mouse = input.mouse;
+      if (mouse.down) {
+        if (lastTouchX !== null && lastTouchY !== null) {
+          yaw = wrapYaw(yaw + (mouse.x - lastTouchX) * 0.006);
+          pitch = clampPitch(pitch - (mouse.y - lastTouchY) * 0.006);
+        }
+        lastTouchX = mouse.x;
+        lastTouchY = mouse.y;
+      } else {
+        lastTouchX = null;
+        lastTouchY = null;
+      }
+    }
+    const craft = craftAction;
+    craftAction = 0;
+    return {
+      move: [Math.max(-127, Math.min(127, Math.round(mx * 127))), Math.max(-127, Math.min(127, Math.round(my * 127)))],
+      look: [Math.round(yaw * 1000), Math.round(pitch * 1000)],
+      selected: selectedSlot,
+      craft,
+      buttons: {
+        jump: input.pressed(' ') || touchJump,
+        mine: input.mouse.buttons[0] || touchMine,
+        place: input.mouse.buttons[2] || touchPlace,
+      },
+    };
+  },
+});
+
+const localPlayerId = game.player;
+game.onFrame(({ state, self }) => {
+  const merged = mergeSelf(state, self, 'players', localPlayerId) as unknown as RenderState | null;
+  if (!merged || !merged.players) return;
+  const local = merged.players[localPlayerId];
+  if (!local) return;
+  renderer.draw(merged, localPlayerId);
+  fpsFrames++;
+  const now = performance.now();
+  if (now - lastFpsTime >= 500) {
+    fps = fpsFrames * 1000 / (now - lastFpsTime);
+    fpsFrames = 0;
+    lastFpsTime = now;
+  }
+  ui.update(local, fps, merged.time);
+});
+
+// Hide the loading note once the local game has begun rendering.
+statusElement.textContent = 'Generating your world…';
+setTimeout(() => {
+  fallback.classList.add('hidden');
+}, 900);
