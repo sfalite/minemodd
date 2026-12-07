@@ -1,4 +1,4 @@
-# MineModd V0.1 ALPHA — update notes
+# Moddcraft V0.1 ALPHA — update notes
 
 ## World, survival HUD and controls
 
@@ -21,3 +21,10 @@ The GitHub repository is intentionally unchanged. Import the full project ZIP ma
 - Added a local-dev fallback so the single regionless dev room is visible and unsupported region switching is explained instead of showing an empty list.
 - Added playersPerRoom and tickRate to moddio.json to match the simulation settings.
 - No GitHub files were changed. Platform-side Security Check/review still must be triggered by modd.io after import/publish; source files cannot force the platform UI to launch it.
+
+## Security Check packaging fix
+
+- Added the previously missing `npm/package-lock.json` for PixiJS 3D, PixiJS, Three.js, and their transitive dependencies.
+- Pinned package tarball locations and integrity hashes; verified that the lockfile matches `npm/package.json` using `npm install --package-lock-only --offline`.
+- Validated the JSON manifests, required paths, simulation/server restricted-API scan, and TypeScript syntax/transpile checks.
+- The actual modd.io build and server-side Security Check have not been run from this environment; the platform still needs to process the imported project.

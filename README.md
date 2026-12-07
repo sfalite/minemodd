@@ -1,6 +1,10 @@
-# MineModd V0.1 ALPHA — Voxel Survival
+# Moddcraft V0.1 ALPHA — Voxel Survival
 
 A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining loop. This is an original voxel implementation, not a copy of Minecraft's proprietary code or assets.
+
+## Project name and existing game
+
+The project/display name is **Moddcraft**. The `game` field in `moddio.json` remains `minemodd` intentionally, so importing these files updates the existing modd.io game instead of targeting a new slug.
 
 ## Version
 
@@ -54,6 +58,7 @@ A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining 
 - `client/ui.ts` — HUD, hotbar and crafting panel.
 - `client/items.ts` — shared item IDs and display metadata.
 - `npm/package.json` — exact third-party renderer versions for the modd.io bundler.
+- `npm/package-lock.json` — locked renderer dependency tree, including transitive packages and integrity hashes.
 - `llms.txt` — modd.io SDK reference retained from the source project.
 
 ## Build and test
@@ -65,7 +70,7 @@ npx moddio test
 npx moddio play --players 2 --seconds 12 --shots 3,8
 ```
 
-The third-party packages listed in `npm/package.json` must be installed/bundled by the modd.io project build. The current generation environment could not reach the npm registry, so the complete modd.io build/test has not been run here.
+The third-party packages listed in `npm/package.json` and pinned in `npm/package-lock.json` must be installed/bundled by the modd.io project build. The lockfile was validated with `npm install --package-lock-only --offline`; the current generation environment could not reach the npm registry, so the complete modd.io build/test has not been run here.
 
 ## Import notes
 
@@ -76,4 +81,5 @@ Keep the folder structure intact when importing the project. The game entry is `
 - For an import into an existing modd.io project, copy the contents of this project folder into the game's project root. `moddio.json`, `sim.ts`, `server.ts`, `client/` and `npm/` must be directly at that root, not nested inside another `minemodd/` directory.
 - The in-game server browser uses `pageRooms()` and `switchRoom()` from `@moddio/client/browser`, as documented by the modd.io SDK.
 - The Security Check/review is controlled by the modd.io platform. A ZIP cannot start that server-side process by itself; the official build/publish flow starts build/tests and then the automatic review. The package has not been published from this workspace.
-- The development environment could not resolve `registry.npmjs.org`, so dependency installation and the official modd.io build could not be run here. Do not treat local static checks as a successful platform Security Check.
+- The missing `npm/package-lock.json` from the previous archive has been added with locked versions and verified integrity hashes for the renderer dependency tree. Its consistency with `npm/package.json` was validated locally.
+- The development environment could not resolve `registry.npmjs.org`, so the full dependency installation and official modd.io build could not be run here. Do not treat local static checks as a successful platform Security Check.

@@ -1,5 +1,5 @@
 /**
- * MineModd: a small deterministic, multiplayer voxel-survival sandbox.
+ * Moddcraft: a small deterministic, multiplayer voxel-survival sandbox.
  * World rules live here; the client only draws the state and sends typed input.
  */
 import { defineSim } from '@moddio/sim';
@@ -68,7 +68,7 @@ type Player = {
   noticeUntil: number;
 };
 
-type MineModdState = {
+type ModdcraftState = {
   blocks: Uint8Array;
   players: Record<string, Player>;
   chunkVersions: number[];
@@ -101,7 +101,7 @@ function highestBlock(blocks: Uint8Array, x: number, z: number): number {
   return 0;
 }
 
-function markChunkDirty(state: MineModdState, x: number, z: number): void {
+function markChunkDirty(state: ModdcraftState, x: number, z: number): void {
   const cx = Math.floor(x / CHUNK_SIZE);
   const cz = Math.floor(z / CHUNK_SIZE);
   const mark = (nx: number, nz: number) => {
@@ -116,7 +116,7 @@ function markChunkDirty(state: MineModdState, x: number, z: number): void {
   if (z % CHUNK_SIZE === CHUNK_SIZE - 1) mark(cx, cz + 1);
 }
 
-function setWorldBlock(state: MineModdState, x: number, y: number, z: number, type: number): void {
+function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, type: number): void {
   if (!inside(x, y, z)) return;
   state.blocks[indexOf(x, y, z)] = type;
   markChunkDirty(state, x, z);
@@ -236,7 +236,7 @@ function craft(p: Player, recipe: number, time: number): void {
   setNotice(p, made ? 'Crafted!' : 'Need materials and hotbar space', time);
 }
 
-function traceBlock(state: MineModdState, p: Player): Hit | null {
+function traceBlock(state: ModdcraftState, p: Player): Hit | null {
   const ox = p.x;
   const oy = p.y + 1.62;
   const oz = p.z;
@@ -285,7 +285,7 @@ function traceBlock(state: MineModdState, p: Player): Hit | null {
   return null;
 }
 
-function canPlaceAt(state: MineModdState, p: Player, x: number, y: number, z: number): boolean {
+function canPlaceAt(state: ModdcraftState, p: Player, x: number, y: number, z: number): boolean {
   if (!inside(x, y, z) || blockAt(state.blocks, x, y, z) !== AIR || y === 0) return false;
   // Never create a block inside any player's body.
   for (const id of Object.keys(state.players).sort()) {
@@ -467,7 +467,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 }
 
 export default defineSim({
-  name: 'minemodd',
+  name: 'moddcraft',
   version: '0.1-alpha',
   tickRate: 20,
   maxPlayers: 16,
@@ -479,7 +479,7 @@ export default defineSim({
     buttons: { flags: ['jump', 'mine', 'place'] },
   },
 
-  init(ctx): MineModdState {
+  init(ctx): ModdcraftState {
     const blocks = makeWorld(() => ctx.rng());
     return {
       blocks,
