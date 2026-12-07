@@ -13,7 +13,8 @@ type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number;
 };
-type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; chunkVersions: number[]; time: number };
+type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
+type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; drops: DropView[]; chunkVersions: number[]; time: number };
 type LookAngles = { yaw: number; pitch: number };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
 type Point = [number, number, number];
@@ -37,6 +38,11 @@ const BLOCK_COLORS: Record<number, Color> = {
   9: [0.70, 0.49, 0.24], // planks
   10: [0.54, 0.32, 0.15], // crafting table
   11: [0.43, 0.46, 0.48], // stone bricks
+  12: [0.10, 0.10, 0.11], // coal drop
+  13: [0.67, 0.47, 0.25], // sticks
+  14: [0.78, 0.56, 0.30], // wooden pickaxe
+  15: [0.58, 0.62, 0.66], // stone pickaxe
+  16: [0.82, 0.12, 0.10], // apple
   17: [0.13, 0.14, 0.15], // bedrock
 };
 
@@ -194,19 +200,46 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const hemisphere = new THREE.HemisphereLight(0xc8e5ff, 0x53412d, 1.25);
   scene.add(hemisphere);
   const sun = new THREE.DirectionalLight(0xfff0d2, 1.6);
-  sun.position.set(-18, 28, 12);
-  scene.add(sun);
+  sun.position.set(32, 34, -10);
+  sun.target.position.set(32, 0, 32);
+  scene.add(sun, sun.target);
+
+  // Puffy block clouds use shared geometry/material: visible sky detail with a low draw-call cost.
+  const cloudRoot = new THREE.Group();
+  const cloudGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const cloudMaterial = new THREE.MeshLambertMaterial({ color: 0xf5fbff, transparent: true, opacity: 0.78 });
+  const cloudSeeds = [
+    [-8, 27, 4], [8, 30, 13], [25, 28, -4], [45, 31, 10], [69, 28, 20],
+    [3, 29, 42], [21, 32, 59], [39, 28, 45], [62, 30, 60], [-10, 31, 66],
+    [14, 27, -12], [52, 32, -9],
+  ];
+  for (let i = 0; i < cloudSeeds.length; i++) {
+    const seed = cloudSeeds[i];
+    const cloud = new THREE.Group();
+    cloud.position.set(seed[0], seed[1], seed[2]);
+    const shapes: [number, number, number, number, number, number][] = [
+      [0, 0, 0, 4.0, 0.7, 2.2], [-1.2, 0.35, 0.05, 2.2, 0.65, 2.0],
+      [1.1, 0.28, 0.05, 2.4, 0.75, 2.1], [0.2, 0.55, 0, 2.0, 0.8, 1.8],
+      [-2.0, -0.04, 0.08, 1.5, 0.55, 1.65], [2.0, -0.03, 0.05, 1.35, 0.55, 1.5],
+    ];
+    for (const shape of shapes) {
+      const mesh = new THREE.Mesh(cloudGeometry, cloudMaterial);
+      mesh.position.set(shape[0], shape[1], shape[2]);
+      mesh.scale.set(shape[3], shape[4], shape[5]);
+      cloud.add(mesh);
+    }
+    cloudRoot.add(cloud);
+  }
+  scene.add(cloudRoot);
 
   const blockMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
   const chunks: ChunkCache[] = Array.from({ length: CHUNKS * CHUNKS }, () => ({ mesh: null, version: -1 }));
   const avatars = new Map<string, Avatar>();
+  const dropMeshes = new Map<number, { mesh: THREE.Mesh; item: number }>();
   let canvasWidth = 0;
   let canvasHeight = 0;
   let handAction = false;
   let lastHandSwingAt = -10000;
-  let hasCameraPosition = false;
-  const smoothedCameraPosition = new THREE.Vector3();
-  const targetCameraPosition = new THREE.Vector3();
   let lastDrawTime = performance.now();
   let walkPhase = 0;
   let walkAmount = 0;
@@ -239,6 +272,42 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         chunks[i] = { mesh, version };
         if (geometry.getAttribute('position').count > 0) scene.add(mesh);
       }
+    }
+  }
+
+  function syncDrops(drops: DropView[], now: number) {
+    const visible = new Set<number>();
+    for (const drop of drops || []) {
+      visible.add(drop.id);
+      let entry = dropMeshes.get(drop.id);
+      if (!entry || entry.item !== drop.item) {
+        if (entry) {
+          scene.remove(entry.mesh);
+          entry.mesh.geometry.dispose();
+          if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
+          else entry.mesh.material.dispose();
+          dropMeshes.delete(drop.id);
+        }
+        const geometry = new THREE.BoxGeometry(0.23, 0.23, 0.23);
+        const color = BLOCK_COLORS[drop.item] || [0.7, 0.7, 0.7];
+        const material = new THREE.MeshLambertMaterial({ color: new THREE.Color(color[0], color[1], color[2]) });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.castShadow = false;
+        mesh.frustumCulled = true;
+        entry = { mesh, item: drop.item };
+        dropMeshes.set(drop.id, entry);
+        scene.add(mesh);
+      }
+      entry.mesh.position.set(drop.x, drop.y, drop.z);
+      entry.mesh.rotation.set(0.25, now * 0.0016 + drop.id * 0.47, 0.15);
+    }
+    for (const [id, entry] of dropMeshes) {
+      if (visible.has(id)) continue;
+      scene.remove(entry.mesh);
+      entry.mesh.geometry.dispose();
+      if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
+      else entry.mesh.material.dispose();
+      dropMeshes.delete(id);
     }
   }
 
@@ -284,17 +353,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const dt = Math.max(0.001, Math.min(0.05, (now - lastDrawTime) / 1000));
     lastDrawTime = now;
 
-    // The local predicted player can advance in 20 Hz simulation steps. Smooth only the
-    // camera translation so those steps become continuous at display refresh rate; look input
-    // remains immediate and is never interpolated across the +/-PI boundary.
-    targetCameraPosition.set(self.x, self.y + 1.62, self.z);
-    if (!hasCameraPosition) {
-      smoothedCameraPosition.copy(targetCameraPosition);
-      hasCameraPosition = true;
-    } else {
-      const follow = 1 - Math.exp(-dt * 30);
-      smoothedCameraPosition.lerp(targetCameraPosition, follow);
-    }
+    // onFrame already interpolates simulation ticks. A second smoothed follow added latency
+    // on top of that interpolation, making movement feel like a slide at otherwise-high FPS.
+    // Use the current interpolated/predicted pose directly for immediate camera response.
 
     const move = self.move || [0, 0];
     const moveAmount = Math.min(1, Math.hypot(move[0], move[1]));
@@ -309,7 +370,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const yaw = localLook ? localLook.yaw : self.yaw;
     const pitch = localLook ? localLook.pitch : self.pitch;
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
-    camera.position.copy(smoothedCameraPosition);
+    camera.position.set(self.x, self.y + 1.62, self.z);
     camera.translateX(sideBob);
     camera.translateY(headBob);
 
@@ -326,15 +387,24 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       -0.32 + Math.sin(walkPhase) * 0.04 * walkAmount + Math.sin(now * 0.0014) * 0.006,
     );
 
-    const phase = (state.time % 24000) / 24000;
-    const daylight = 0.15 + 0.85 * Math.max(0, Math.sin((phase + 0.25) * Math.PI * 2));
+    const phase = (state.time % 72000) / 72000;
+    const sunAngle = (phase + 0.25) * Math.PI * 2;
+    const sunHeight = Math.sin(sunAngle);
+    const daylight = 0.12 + 0.88 * Math.max(0, sunHeight);
     skyColor.copy(nightSky).lerp(daySky, daylight);
     scene.background = skyColor;
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
-    hemisphere.intensity = 0.35 + 0.9 * daylight;
-    sun.intensity = 0.12 + 1.55 * daylight;
+    hemisphere.intensity = 0.28 + 1.05 * daylight;
+    sun.intensity = 0.08 + 1.8 * daylight;
+    sun.position.set(32 + Math.cos(sunAngle) * 38, 6 + sunHeight * 32, 32 - Math.cos(sunAngle) * 20);
+    cloudMaterial.opacity = 0.44 + 0.34 * daylight;
+    for (const cloud of cloudRoot.children) {
+      cloud.position.x += dt * 0.38;
+      if (cloud.position.x > WORLD_W + 10) cloud.position.x = -15;
+    }
 
     syncAvatars(state.players, localPlayerId, dt);
+    syncDrops(state.drops || [], now);
     renderer.render(scene, camera);
   }
 
@@ -348,6 +418,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     for (const material of handMaterials) material.dispose();
     for (const geometry of handGeometries) geometry.dispose();
+    for (const entry of dropMeshes.values()) {
+      entry.mesh.geometry.dispose();
+      if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
+      else entry.mesh.material.dispose();
+    }
+    cloudGeometry.dispose();
+    cloudMaterial.dispose();
     blockMaterial.dispose();
     renderer.dispose();
   }

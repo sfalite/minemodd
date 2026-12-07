@@ -9,9 +9,10 @@ import { itemInfo } from './items.js';
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   slots: number[]; counts: number[]; selected: number; hunger: number; notice: string; noticeUntil: number;
-  move: [number, number]; grounded: boolean; vy: number;
+  move: [number, number]; grounded: boolean; vy: number; mineProgress: number;
 };
-type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; chunkVersions: number[]; time: number };
+type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
+type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; drops: DropView[]; chunkVersions: number[]; time: number };
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const statusElement = document.getElementById('status') as HTMLDivElement;
@@ -43,7 +44,7 @@ let craftAction = 0;
 let touchMine = false;
 let touchPlace = false;
 let touchJump = false;
-// Hold keyboard jump long enough to survive a 20 Hz simulation tick.
+// Hold keyboard jump briefly so the 60 Hz simulation reliably receives quick presses.
 let jumpLatchUntil = 0;
 let lastPreviewSelected = -1;
 let lastUiUpdate = 0;

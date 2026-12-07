@@ -3,7 +3,7 @@ import { itemInfo } from './items.js';
 type PlayerView = {
   x: number; y: number; z: number; health: number; hunger: number;
   slots: number[]; counts: number[]; selected: number;
-  notice: string; noticeUntil: number;
+  notice: string; noticeUntil: number; mineProgress: number;
 };
 
 function countItem(p: PlayerView, id: number): number {
@@ -20,6 +20,8 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   const hungerValue = document.getElementById('hunger-value') as HTMLSpanElement;
   const status = document.getElementById('status') as HTMLDivElement;
   const message = document.getElementById('message') as HTMLDivElement;
+  const miningProgress = document.getElementById('mining-progress') as HTMLDivElement;
+  const miningProgressFill = document.getElementById('mining-progress-fill') as HTMLDivElement;
   const craftPanel = document.getElementById('craft-panel') as HTMLDivElement;
   const craftToggle = document.getElementById('craft-toggle') as HTMLButtonElement;
   const slots: HTMLButtonElement[] = [];
@@ -102,12 +104,16 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     healthValue.textContent = `${p.health}/20`;
     hungerValue.textContent = `${p.hunger}/20`;
 
-    const phase = (time % 24000) / 24000;
+    const phase = (time % 72000) / 72000;
     const daylight = Math.max(0, Math.sin((phase + 0.25) * Math.PI * 2));
-    const dayNumber = Math.floor(time / 24000) + 1;
+    const dayNumber = Math.floor(time / 72000) + 1;
     const timeName = daylight > 0.08 ? 'DAY' : 'NIGHT';
     status.textContent = `XYZ ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}  ·  ${timeName} ${dayNumber}  ·  ${Math.round(fps)} FPS`;
-    message.textContent = time < p.noticeUntil ? p.notice : 'Left click: mine  ·  Right click: place/eat apple  ·  Space: jump';
+    message.textContent = time < p.noticeUntil ? p.notice : 'Hold left click to mine  ·  Right click to place/eat  ·  Space to jump';
+    const progress = Math.max(0, Math.min(1, p.mineProgress || 0));
+    miningProgress.classList.toggle('hidden', progress <= 0);
+    miningProgress.setAttribute('aria-valuenow', String(Math.round(progress * 100)));
+    miningProgressFill.style.width = `${Math.round(progress * 100)}%`;
 
     const available: Record<number, boolean> = {
       1: countItem(p, 4) >= 1,

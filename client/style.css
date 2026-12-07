@@ -171,3 +171,9 @@ button { font: inherit; color: inherit; }
   #server-menu-toggle { margin-left: auto; }
 }
 .servers-panel, .server-list { touch-action: pan-y; }
+
+/* Mining progress sits below the crosshair; progress is game state, not an animation-only fake. */
+.mining-progress { position: absolute; top: calc(50% + 27px); left: 50%; transform: translateX(-50%); width: 154px; height: 13px; overflow: hidden; border: 1px solid #e7f2dfb8; border-radius: 3px; background: #101820b8; box-shadow: 0 2px 6px #0008; }
+#mining-progress-fill { height: 100%; width: 0; background: linear-gradient(90deg, #83bb52, #d5e88b); transition: width 45ms linear; }
+.mining-progress span { position: absolute; inset: 0; color: #fff; font-size: 8px; font-weight: 900; line-height: 11px; letter-spacing: .16em; text-align: center; text-shadow: 0 1px 2px #000; }
+@media (pointer: coarse), (max-width: 700px) { .mining-progress { top: calc(50% + 25px); width: 128px; height: 12px; } .mining-progress span { line-height: 10px; font-size: 7px; } }
