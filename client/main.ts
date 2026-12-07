@@ -2,6 +2,7 @@
 import { controls, mergeSelf, playInWorker } from '@moddio/client/browser';
 import { createRenderer } from './renderer.js';
 import { createUI } from './ui.js';
+import { createServerMenu } from './servers.js';
 import { createBlockPreview } from './pixi-preview.js';
 import { itemInfo } from './items.js';
 
@@ -50,6 +51,7 @@ const ui = createUI(
   (slot) => { selectedSlot = slot; },
   (recipe) => { craftAction = recipe; ui.setCraftOpen(false); },
 );
+const serverMenu = createServerMenu(() => ui.setCraftOpen(false));
 
 function clampPitch(value: number): number {
   return Math.max(-1.45, Math.min(1.45, value));
@@ -78,8 +80,21 @@ document.addEventListener('mousemove', (event) => {
   lastMouseY = event.clientY;
 });
 window.addEventListener('keydown', (event) => {
+  const target = event.target;
+  const isTyping = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLElement && target.isContentEditable);
+  if (!isTyping && (event.key === 'm' || event.key === 'M') && !event.repeat) {
+    event.preventDefault();
+    serverMenu.toggle();
+    return;
+  }
+  if ((event.key === 'Escape' || event.key === 'Esc') && serverMenu.isOpen()) {
+    event.preventDefault();
+    serverMenu.close();
+    return;
+  }
   if (event.key === 'e' || event.key === 'E') {
-    if (!event.repeat) ui.toggleCraft();
+    if (!event.repeat && !isTyping) ui.toggleCraft();
   }
   if (event.key === ' ' || event.key.startsWith('Arrow')) event.preventDefault();
 });
