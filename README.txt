@@ -1,12 +1,16 @@
-MODDCRAFT — CORREÇÃO V3: MOVIMENTO SEM TELETRANSPORTE
+MODDCRAFT — CORREÇÃO DE SINCRONIZAÇÃO DOS COMANDOS
 
-Este overlay substitui apenas o arquivo sim.ts na raiz do projeto.
+Este ZIP é um overlay mínimo e contém somente client/main.ts.
 
-O problema da versão anterior é que ela removeu totalmente a subida de obstáculos; isso pode ter deixado a locomoção ruim e não resolveu a regressão dos comandos. Esta versão preserva os comandos já existentes e troca o teletransporte vertical por um pequeno salto físico quando há um bloco de um nível acima no caminho. Ela não altera p.jumpRequested, o sistema de mineração, a câmera ou os arquivos do cliente.
+O que muda: playInWorker agora usa sendEveryBeat: true. Isso faz o cliente continuar enviando o estado atual dos comandos enquanto a simulação/sala inicializa, evitando que um comando mantido durante esse intervalo seja perdido. A captura atual de WASD, Espaço, clique esquerdo e clique direito foi preservada.
 
 Como aplicar:
-1. Faça uma cópia do sim.ts atual.
-2. Extraia este ZIP e substitua o sim.ts da raiz (não deixe o arquivo dentro de uma subpasta).
-3. Recompile/reimporte a simulação pelo fluxo normal do modd.io para que o jogo use o novo código. O código-fonte sim.ts não substitui sozinho o sim.js já compilado.
+1. Extraia o ZIP.
+2. Substitua o arquivo existente em client/main.ts.
+3. Mantenha sim.ts, client/index.html e os demais módulos intactos.
+4. Recompile/reimporte o cliente no modd.io, porque client/index.html executa main.js compilado, não o TypeScript diretamente.
+5. Teste o jogo antes de publicar.
 
-Validação desta versão do código: `moddio test --no-engines` passou com 11 sessões de cliente, 18.367 comparações de estado e zero divergências; `moddio publish --local --skip-test` gerou um bundle local. O teste do navegador ficou bloqueado por travamentos de GPU ReadPixels no ambiente headless, portanto a movimentação/mineração dentro do jogo publicado ainda não está confirmada. Nenhuma publicação nem alteração no GitHub foi feita.
+Teste local: o teste determinístico passou com 18.367 comparações de estado e zero divergências. Em teste de navegador, manter W pressionado durante a inicialização fez o jogador começar a andar quando a simulação ficou pronta; um clique esquerdo também chegou à mineração e quebrou um bloco.
+
+Limitação: não consegui verificar este overlay no jogo publicado/editor autenticado do modd.io, e não publiquei nada.
