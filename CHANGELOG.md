@@ -1,5 +1,12 @@
 # Moddcraft V0.1 ALPHA — update notes
 
+## 0.1-alpha.5 — Deterministic preflight fix
+
+- Sorted player keys in the spawn-clearance occupancy check to follow the modd.io simulation SDK rule requiring stable player iteration order.
+- Revalidated the npm dependency lock offline and checked that the manifest and dependency versions agree.
+- This is a source-level compliance fix; the modd.io-hosted Security Check has not been observable from this environment.
+
+
 ## World, survival HUD and controls
 
 - Removed jump cooldown behavior; jump input is buffered briefly and gets a short coyote-time grace window.

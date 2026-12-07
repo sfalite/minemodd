@@ -622,7 +622,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.4',
+  version: '0.1-alpha.5',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
@@ -663,7 +663,8 @@ export default defineSim({
           const x = 32 + dx, z = 32 + dz;
           if (x < 2 || x >= WORLD_W - 2 || z < 2 || z >= WORLD_D - 2) continue;
           const y = highestBlock(state.blocks, x, z) + 1;
-          const occupiedByPlayer = Object.keys(state.players).some((otherId) => {
+          // Player iteration in the deterministic sim must use a stable order across engines.
+          const occupiedByPlayer = Object.keys(state.players).sort().some((otherId) => {
             const other = state.players[otherId];
             return Math.abs(other.x - (x + 0.5)) < 1.2 && Math.abs(other.z - (z + 0.5)) < 1.2;
           });
