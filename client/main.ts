@@ -7,7 +7,7 @@ import { itemInfo } from './items.js';
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
-  slots: number[]; counts: number[]; selected: number; notice: string; noticeUntil: number;
+  slots: number[]; counts: number[]; selected: number; hunger: number; notice: string; noticeUntil: number;
 };
 type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; chunkVersions: number[]; time: number };
 
@@ -128,6 +128,9 @@ const game = await playInWorker({
     }
     const craft = craftAction;
     craftAction = 0;
+    const mineAction = input.mouse.buttons[0] || touchMine;
+    const placeAction = input.mouse.buttons[2] || touchPlace;
+    renderer.setHandAction(mineAction || placeAction);
     return {
       move: [Math.max(-127, Math.min(127, Math.round(mx * 127))), Math.max(-127, Math.min(127, Math.round(my * 127)))],
       look: [Math.round(yaw * 1000), Math.round(pitch * 1000)],
@@ -135,8 +138,8 @@ const game = await playInWorker({
       craft,
       buttons: {
         jump: input.pressed(' ') || touchJump,
-        mine: input.mouse.buttons[0] || touchMine,
-        place: input.mouse.buttons[2] || touchPlace,
+        mine: mineAction,
+        place: placeAction,
       },
     };
   },

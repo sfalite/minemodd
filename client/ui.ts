@@ -1,7 +1,7 @@
 import { itemInfo } from './items.js';
 
 type PlayerView = {
-  x: number; y: number; z: number; health: number;
+  x: number; y: number; z: number; health: number; hunger: number;
   slots: number[]; counts: number[]; selected: number;
   notice: string; noticeUntil: number;
 };
@@ -14,12 +14,34 @@ function countItem(p: PlayerView, id: number): number {
 
 export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: number) => void) {
   const hotbar = document.getElementById('hotbar') as HTMLDivElement;
+  const healthIcons = document.getElementById('health-icons') as HTMLDivElement;
+  const hungerIcons = document.getElementById('hunger-icons') as HTMLDivElement;
+  const healthValue = document.getElementById('health-value') as HTMLSpanElement;
+  const hungerValue = document.getElementById('hunger-value') as HTMLSpanElement;
   const status = document.getElementById('status') as HTMLDivElement;
   const message = document.getElementById('message') as HTMLDivElement;
   const craftPanel = document.getElementById('craft-panel') as HTMLDivElement;
   const craftToggle = document.getElementById('craft-toggle') as HTMLButtonElement;
   const slots: HTMLButtonElement[] = [];
+  const hearts: HTMLSpanElement[] = [];
+  const hungerPoints: HTMLSpanElement[] = [];
   let open = false;
+
+  for (let i = 0; i < 10; i++) {
+    const heart = document.createElement('span');
+    heart.className = 'survival-icon heart empty';
+    heart.textContent = '♥';
+    heart.setAttribute('aria-hidden', 'true');
+    healthIcons.appendChild(heart);
+    hearts.push(heart);
+
+    const food = document.createElement('span');
+    food.className = 'survival-icon food empty';
+    food.textContent = '🍗';
+    food.setAttribute('aria-hidden', 'true');
+    hungerIcons.appendChild(food);
+    hungerPoints.push(food);
+  }
 
   for (let i = 0; i < 9; i++) {
     const button = document.createElement('button');
@@ -69,12 +91,23 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       button.setAttribute('aria-label', button.title);
     }
 
+    for (let i = 0; i < hearts.length; i++) {
+      const points = Math.max(0, Math.min(2, p.health - i * 2));
+      hearts[i].className = `survival-icon heart ${points >= 2 ? 'full' : points === 1 ? 'half' : 'empty'}`;
+    }
+    for (let i = 0; i < hungerPoints.length; i++) {
+      const points = Math.max(0, Math.min(2, p.hunger - i * 2));
+      hungerPoints[i].className = `survival-icon food ${points >= 2 ? 'full' : points === 1 ? 'half' : 'empty'}`;
+    }
+    healthValue.textContent = `${p.health}/20`;
+    hungerValue.textContent = `${p.hunger}/20`;
+
     const phase = (time % 24000) / 24000;
     const daylight = Math.max(0, Math.sin((phase + 0.25) * Math.PI * 2));
     const dayNumber = Math.floor(time / 24000) + 1;
     const timeName = daylight > 0.08 ? 'DAY' : 'NIGHT';
-    status.textContent = `HP ${p.health}/20  ·  XYZ ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}  ·  ${timeName} ${dayNumber}  ·  ${Math.round(fps)} FPS`;
-    message.textContent = time < p.noticeUntil ? p.notice : 'Left click: mine  ·  Right click: place  ·  Space: jump';
+    status.textContent = `XYZ ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}  ·  ${timeName} ${dayNumber}  ·  ${Math.round(fps)} FPS`;
+    message.textContent = time < p.noticeUntil ? p.notice : 'Left click: mine  ·  Right click: place/eat apple  ·  Space: jump';
 
     const available: Record<number, boolean> = {
       1: countItem(p, 4) >= 1,

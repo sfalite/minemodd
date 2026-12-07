@@ -1,13 +1,13 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
 
-const WORLD_W = 48;
-const WORLD_D = 48;
-const WORLD_H = 24;
+const WORLD_W = 64;
+const WORLD_D = 64;
+const WORLD_H = 32;
 const CHUNK = 8;
 const CHUNKS = WORLD_W / CHUNK;
-const FOG_NEAR = 24;
-const FOG_FAR = 43;
+const FOG_NEAR = 30;
+const FOG_FAR = 62;
 
 type PlayerView = { x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number };
 type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; chunkVersions: number[]; time: number };
@@ -17,6 +17,7 @@ type Point = [number, number, number];
 type Color = [number, number, number];
 
 type Avatar = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
+type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 
 const BLOCK_COLORS: Record<number, Color> = {
   1: [0.38, 0.67, 0.26], // grass
@@ -150,9 +151,31 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   scene.background = daySky.clone();
   scene.fog = new THREE.Fog(daySky, FOG_NEAR, FOG_FAR);
 
-  const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, 90);
+  const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, 100);
+  // Keep camera-attached first-person equipment in the scene graph so it is rendered.
+  scene.add(camera);
   // A stable first-person Euler order avoids the old lookAt/up-vector instability.
   camera.rotation.order = 'YXZ';
+
+  // A blocky first-person arm attached to the camera, similar to a voxel character's hand.
+  const handRoot = new THREE.Group();
+  const sleeveMaterial = new THREE.MeshLambertMaterial({ color: 0x3b76a7 });
+  const skinMaterial = new THREE.MeshLambertMaterial({ color: 0xc9946a });
+  const cuffMaterial = new THREE.MeshLambertMaterial({ color: 0x284f70 });
+  const handMaterials: THREE.Material[] = [sleeveMaterial, skinMaterial, cuffMaterial];
+  const handGeometries: THREE.BufferGeometry[] = [];
+  const addHandPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    handRoot.add(mesh);
+    handGeometries.push(geometry);
+  };
+  addHandPart(new THREE.BoxGeometry(0.23, 0.48, 0.22), sleeveMaterial, 0, 0.02, 0);
+  addHandPart(new THREE.BoxGeometry(0.235, 0.07, 0.225), cuffMaterial, 0, -0.205, 0);
+  addHandPart(new THREE.BoxGeometry(0.205, 0.19, 0.205), skinMaterial, 0, -0.32, -0.005);
+  handRoot.position.set(0.43, -0.39, -0.66);
+  handRoot.rotation.z = -0.34;
+  camera.add(handRoot);
 
   const hemisphere = new THREE.HemisphereLight(0xc8e5ff, 0x53412d, 1.25);
   scene.add(hemisphere);
@@ -165,6 +188,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const avatars = new Map<string, Avatar>();
   let canvasWidth = 0;
   let canvasHeight = 0;
+  let handAction = false;
+  let handActionUntil = 0;
 
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
@@ -232,6 +257,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const yaw = localLook ? localLook.yaw : self.yaw;
     const pitch = localLook ? localLook.pitch : self.pitch;
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+    const now = performance.now();
+    const swinging = handAction || now < handActionUntil;
+    handRoot.position.y = -0.39 + Math.sin(state.time * 0.11) * 0.008;
+    handRoot.rotation.z = -0.34 + Math.sin(state.time * 0.09) * 0.018;
+    handRoot.rotation.x = swinging ? -0.48 : Math.sin(state.time * 0.07) * 0.012;
 
     const phase = (state.time % 24000) / 24000;
     const daylight = 0.15 + 0.85 * Math.max(0, Math.sin((phase + 0.25) * Math.PI * 2));
@@ -253,9 +283,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       for (const material of avatar.materials) material.dispose();
       for (const geometry of avatar.geometries) geometry.dispose();
     }
+    for (const material of handMaterials) material.dispose();
+    for (const geometry of handGeometries) geometry.dispose();
     blockMaterial.dispose();
     renderer.dispose();
   }
 
-  return { draw, destroy };
+  function setHandAction(active: boolean) {
+    if (active && !handAction) handActionUntil = performance.now() + 150;
+    handAction = active;
+  }
+
+  return { draw, destroy, setHandAction };
 }

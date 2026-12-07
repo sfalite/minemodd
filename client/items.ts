@@ -18,6 +18,7 @@ export const ITEMS: Record<number, ItemInfo> = {
   13: { id: 13, name: 'Sticks', short: 'SK', color: '#b9864b', placeable: false },
   14: { id: 14, name: 'Wooden Pickaxe', short: 'WP', color: '#c28b50', placeable: false },
   15: { id: 15, name: 'Stone Pickaxe', short: 'SP', color: '#a5a9ac', placeable: false },
+  16: { id: 16, name: 'Apple', short: 'AP', color: '#d94b42', placeable: false },
   17: { id: 17, name: 'Bedrock', short: 'BD', color: '#292d32', placeable: false },
 };
 
