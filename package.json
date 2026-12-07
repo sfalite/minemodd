@@ -2,9 +2,7 @@
   "name": "@moddio-games/moddcraft",
   "private": true,
   "type": "module",
-  "dependencies": {
-    "@moddio/sim": "0.6.0",
-    "@moddio/server": "0.6.0",
-    "@moddio/client": "0.6.0"
+  "devDependencies": {
+    "moddio": "0.13.0"
   }
 }

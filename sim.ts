@@ -528,7 +528,7 @@ function createPlayerBody(world: RapierWorld, p: Player): number {
       .setTranslation(p.x, p.y + PLAYER_HALF_HEIGHT, p.z)
       .setLinearDamping(0)
       .setAngularDamping(1.0)
-      .setEnabledRotations(false, false, false)
+      .enabledRotations(false, false, false)
       .setCcdEnabled(true)
       .setCanSleep(false),
   );
