@@ -1,5 +1,5 @@
 {
-  "name": "minemodd-renderers",
+  "name": "moddcraft-renderers",
   "private": true,
   "type": "module",
   "dependencies": {
