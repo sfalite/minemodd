@@ -4,18 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#16202a">
-  <title>MineModd: Voxel Survival</title>
+  <title>MineModd V0.1 ALPHA</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <canvas id="c" aria-label="MineModd 3D voxel world"></canvas>
   <div id="overlay">
     <header id="topbar">
-      <div class="brand"><span class="brand-cube"></span><span>MINEMODD</span></div>
+      <div class="brand"><span class="brand-cube"></span><span>MINEMODD</span><span class="version-label">V0.1 ALPHA</span></div>
       <div id="status">Generating your world…</div>
       <button id="craft-toggle" type="button" aria-expanded="false">Crafting <span>E</span></button>
     </header>
 
+    <div id="block-preview" aria-label="3D preview of selected block"><span id="preview-label">Grass Block</span></div>
     <div id="crosshair" aria-hidden="true"><span></span><i></i></div>
     <div id="message" role="status">Generating your world…</div>
     <div id="hotbar" aria-label="Hotbar"></div>

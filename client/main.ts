@@ -2,6 +2,8 @@
 import { controls, mergeSelf, playInWorker } from '@moddio/client/browser';
 import { createRenderer } from './renderer.js';
 import { createUI } from './ui.js';
+import { createBlockPreview } from './pixi-preview.js';
+import { itemInfo } from './items.js';
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
@@ -25,6 +27,13 @@ try {
 }
 
 const input = controls(canvas);
+let blockPreview: Awaited<ReturnType<typeof createBlockPreview>> | null = null;
+const previewHost = document.getElementById('block-preview');
+if (previewHost) {
+  void createBlockPreview(previewHost).then((preview) => { blockPreview = preview; }).catch((error) => {
+    console.warn('PixiJS 3D preview was disabled; the world renderer remains available.', error);
+  });
+}
 let yaw = 0;
 let pitch = 0;
 let selectedSlot = 0;
@@ -139,7 +148,12 @@ game.onFrame(({ state, self }) => {
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];
   if (!local) return;
-  renderer.draw(merged, localPlayerId);
+  renderer.draw(merged, localPlayerId, { yaw, pitch });
+  if (blockPreview) {
+    const selectedId = local.slots[local.selected] || 0;
+    const selectedInfo = itemInfo(selectedId);
+    blockPreview.setBlock(selectedId, selectedInfo.color, selectedInfo.name);
+  }
   fpsFrames++;
   const now = performance.now();
   if (now - lastFpsTime >= 500) {

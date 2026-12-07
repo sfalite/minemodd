@@ -20,6 +20,10 @@ button { font: inherit; color: inherit; }
 #craft-toggle { pointer-events: auto; flex: none; border: 1px solid #ffffff55; background: #101820d9; border-radius: 7px; padding: 8px 12px; cursor: pointer; font-size: 12px; font-weight: 750; box-shadow: 0 2px 8px #0005; }
 #craft-toggle span { color: var(--accent); padding-left: 5px; }
 #craft-toggle.active, #craft-toggle:hover { background: #2b3b2c; border-color: #9edc70; }
+#block-preview { position: absolute; top: 70px; right: 12px; width: 96px; min-height: 108px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; overflow: hidden; border: 1px solid #ffffff3d; border-radius: 10px; background: rgba(8, 14, 20, .58); box-shadow: 0 4px 18px #0004; backdrop-filter: blur(4px); }
+#block-preview canvas { display: block; flex: none; width: 86px; height: 86px; }
+#preview-label { display: block; width: 100%; padding: 0 4px 5px; overflow: hidden; color: #ecf3f7; font-size: 9px; line-height: 1.25; text-align: center; white-space: nowrap; text-overflow: ellipsis; text-shadow: 0 1px 3px #000; }
+#block-preview.preview-unavailable { min-height: 28px; }
 #crosshair { position: absolute; top: 50%; left: 50%; width: 17px; height: 17px; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 2px #000); opacity: .95; }
 #crosshair span, #crosshair i { position: absolute; left: 7px; top: 1px; display: block; width: 3px; height: 15px; background: #fff; border-radius: 1px; }
 #crosshair i { left: 1px; top: 7px; width: 15px; height: 3px; }
@@ -64,6 +68,9 @@ button { font: inherit; color: inherit; }
   .brand-cube { width: 13px; height: 13px; }
   #status { font-size: 9px; }
   #craft-toggle { font-size: 10px; padding: 7px 8px; }
+  #block-preview { top: 54px; right: 8px; width: 82px; min-height: 94px; border-radius: 8px; }
+  #block-preview canvas { width: 72px; height: 72px; }
+  #preview-label { font-size: 8px; padding-bottom: 4px; }
   #hotbar { bottom: 8px; gap: 2px; padding: 4px; max-width: calc(100vw - 8px); }
   .slot { width: clamp(26px, 8.2vw, 43px); height: 43px; }
   .item-icon { width: 21px; height: 21px; font-size: 8px; }
@@ -73,4 +80,21 @@ button { font: inherit; color: inherit; }
   .touch-actions { gap: 5px; }
   .touch-actions button { min-width: 60px; min-height: 38px; padding: 6px 7px; font-size: 10px; }
   .panel { padding: 12px; max-height: 76vh; }
+}
+
+
+/* Visible development version badge */
+.version-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 7px;
+  border: 1px solid rgba(255, 207, 92, .45);
+  border-radius: 5px;
+  background: rgba(105, 72, 15, .35);
+  color: #ffcf5c;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .08em;
+  line-height: 1;
+  white-space: nowrap;
 }
