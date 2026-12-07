@@ -36,3 +36,22 @@ The GitHub repository is intentionally unchanged. Import the full project ZIP ma
 - Smoothed first-person camera translation and added subtle walk bob without smoothing mouse-look.
 - Added arm/leg walk animation to other players and redrew the first-person arm at a smaller scale with a cleaner palm/thumb silhouette.
 - Throttled inventory/HUD DOM updates, reused Three.js sky/camera objects, lowered the maximum world render pixel ratio to 1.25, and capped the small PixiJS 3D preview to 30 FPS.
+
+
+## V0.1 ALPHA.3 — Physics and world polish
+
+- Added the deterministic Rapier 3D physics driver for player capsules, voxel-chunk collision meshes, and dropped item rigid bodies.
+- Raised simulation rate from 30 to 60 ticks per second and removed the extra camera-follow easing layer that added input lag on top of SDK interpolation.
+- Added real block mining progress with material-dependent break durations, visible progress HUD, physical block drops, and proximity pickup.
+- Added slowly drifting voxel clouds and a moving sun with a day/night lighting cycle.
+- Kept the Three.js world renderer and PixiJS 3D item preview separate; no external runtime CDN assets were introduced.
+
+
+## V0.1 ALPHA.4 — Responsive physics and mining polish
+
+- Moved the simulation and Rapier world to 60 ticks per second to reduce the gap between physics updates and rendered frames.
+- Preserved real-time hunger, day/night, drop lifetime, pickup delay, notices and material-specific mining durations while changing tick rate.
+- Removed the extra camera-follow easing layer; the camera follows the SDK-interpolated/predicted local pose directly, with only a subtle walking bob.
+- Kept collision geometry at one static trimesh per terrain chunk, rebuilding only dirty chunks after block edits instead of creating one collider per block.
+- Kept physical dropped blocks, mining-progress HUD, drifting voxel clouds, and changing daylight/sky illumination.
+- Updated the simulation's internal rules version to 0.1-alpha.4.

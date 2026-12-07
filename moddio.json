@@ -7,5 +7,5 @@
   "products": [],
   "game": "minemodd",
   "playersPerRoom": 16,
-  "tickRate": 20
+  "tickRate": 60
 }

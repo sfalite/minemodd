@@ -92,3 +92,12 @@ Keep the folder structure intact when importing the project. The game entry is `
 - The HUD is updated at 10 Hz instead of rewriting every slot on every display frame; the Three.js render target is capped at 1.25 device pixel ratio and the small PixiJS 3D preview at 30 FPS.
 
 The project remains **Moddcraft V0.1 ALPHA**. These local changes have not been pushed to GitHub. Browser play and modd.io's official build/Security Check still need to be verified in the platform.
+
+
+## Physics and survival improvements (V0.1 ALPHA.4)
+
+This package integrates `@dimforge/rapier3d-deterministic-compat` through the modd.io SDK's Rapier physics driver. Player capsules and dropped item cubes use dynamic rigid bodies; the voxel world uses static collision trimeshes rebuilt only for edited 8×8 chunks. The simulation runs at 60 ticks per second, and the renderer uses the SDK's interpolated/predicted local pose directly instead of applying an extra camera-follow delay. Tick-based timers and mining durations are scaled to preserve their previous real-time duration.
+
+Mining now progresses while a block remains targeted and the mine input is held. Block type and selected pickaxe determine break duration; broken blocks become physical drops which must be collected, and drops expire after a limited lifetime. The renderer includes slowly drifting voxel clouds and day/night sun and hemisphere lighting.
+
+Note: test with the official modd.io build and `moddio test` after importing. Rapier's deterministic wrapper is configured in the project, but cross-engine and browser validation needs to be run by the platform's build/test environment.

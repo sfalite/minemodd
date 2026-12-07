@@ -2,15 +2,24 @@
  * Moddcraft: a small deterministic, multiplayer voxel-survival sandbox.
  * World rules live here; the client only draws the state and sends typed input.
  */
+import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
+import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
 
 const WORLD_W = 64;
 const WORLD_D = 64;
 const WORLD_H = 32;
 const CHUNK_SIZE = 8;
+const TICK_RATE = 60;
+const WALK_SPEED = 4.2;
+const JUMP_SPEED = 7.4;
+const TERRAIN_GROUPS = 0x00010006; // terrain collides with players and drops
+const PLAYER_GROUPS = 0x00020003; // players collide with terrain and other players
+const DROP_GROUPS = 0x00040005; // drops collide with terrain and other drops
 const CHUNKS_PER_AXIS = WORLD_W / CHUNK_SIZE;
 const PLAYER_HEIGHT = 1.8;
 const PLAYER_RADIUS = 0.27;
+const PLAYER_HALF_HEIGHT = PLAYER_HEIGHT / 2;
 const REACH = 5.5;
 const MAX_STACK = 64;
 
@@ -66,14 +75,26 @@ type Player = {
   hurtCooldown: number;
   notice: string;
   noticeUntil: number;
+  body: number;
+  mineX: number;
+  mineY: number;
+  mineZ: number;
+  mineBlock: number;
+  mineProgress: number;
 };
 
+type DroppedItem = { id: number; item: number; body: number; x: number; y: number; z: number; age: number };
 type ModdcraftState = {
   blocks: Uint8Array;
   players: Record<string, Player>;
+  drops: DroppedItem[];
   chunkVersions: number[];
+  physicsChunkHandles: number[];
+  physicsChunkVersions: number[];
+  nextDropId: number;
   time: number;
 };
+type RapierWorld = InstanceType<typeof RAPIER.World>;
 
 type Hit = { x: number; y: number; z: number; placeX: number; placeY: number; placeZ: number; type: number };
 
@@ -147,7 +168,7 @@ function canOccupy(blocks: Uint8Array, x: number, y: number, z: number): boolean
 
 function setNotice(p: Player, message: string, time: number): void {
   p.notice = message;
-  p.noticeUntil = time + 70;
+  p.noticeUntil = time + 180;
 }
 
 function itemCount(p: Player, item: number): number {
@@ -441,6 +462,137 @@ function makeWorld(rng: () => number): Uint8Array {
   return blocks;
 }
 
+
+type VoxelPoint = [number, number, number];
+
+function collisionFacePoints(x: number, y: number, z: number, face: number): VoxelPoint[] {
+  const x0 = x, x1 = x + 1, y0 = y, y1 = y + 1, z0 = z, z1 = z + 1;
+  if (face === 0) return [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]];
+  if (face === 1) return [[x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0]];
+  if (face === 2) return [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]];
+  if (face === 3) return [[x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1]];
+  if (face === 4) return [[x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [x0, y0, z1]];
+  return [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]];
+}
+
+function createTerrainChunkCollider(world: RapierWorld, blocks: Uint8Array, chunkX: number, chunkZ: number): number {
+  const vertices: number[] = [];
+  const indices: number[] = [];
+  const startX = chunkX * CHUNK_SIZE;
+  const startZ = chunkZ * CHUNK_SIZE;
+  const neighborOffsets: VoxelPoint[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+  // A single static trimesh per 8x8 chunk is much cheaper than one collider per voxel.
+  for (let y = 0; y < WORLD_H; y++) {
+    for (let z = startZ; z < startZ + CHUNK_SIZE; z++) {
+      for (let x = startX; x < startX + CHUNK_SIZE; x++) {
+        if (blockAt(blocks, x, y, z) === AIR) continue;
+        for (let face = 0; face < 6; face++) {
+          const offset = neighborOffsets[face];
+          if (blockAt(blocks, x + offset[0], y + offset[1], z + offset[2]) !== AIR) continue;
+          const points = collisionFacePoints(x, y, z, face);
+          const base = vertices.length / 3;
+          for (const point of points) vertices.push(point[0], point[1], point[2]);
+          indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        }
+      }
+    }
+  }
+  if (vertices.length === 0 || indices.length === 0) return -1;
+  const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), new Uint32Array(indices))
+    .setFriction(1.0)
+    .setRestitution(0)
+    .setCollisionGroups(TERRAIN_GROUPS);
+  return world.createCollider(desc).handle;
+}
+
+function refreshTerrainColliders(state: ModdcraftState, world: RapierWorld): void {
+  for (let cz = 0; cz < CHUNKS_PER_AXIS; cz++) {
+    for (let cx = 0; cx < CHUNKS_PER_AXIS; cx++) {
+      const i = cz * CHUNKS_PER_AXIS + cx;
+      if (state.physicsChunkVersions[i] === state.chunkVersions[i]) continue;
+      const oldHandle = state.physicsChunkHandles[i];
+      if (oldHandle >= 0) {
+        const oldCollider = world.getCollider(oldHandle);
+        if (oldCollider) world.removeCollider(oldCollider, true);
+      }
+      state.physicsChunkHandles[i] = createTerrainChunkCollider(world, state.blocks, cx, cz);
+      state.physicsChunkVersions[i] = state.chunkVersions[i];
+    }
+  }
+}
+
+function createPlayerBody(world: RapierWorld, p: Player): number {
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(p.x, p.y + PLAYER_HALF_HEIGHT, p.z)
+      .setLinearDamping(0)
+      .setAngularDamping(1.0)
+      .setEnabledRotations(false, false, false)
+      .setCcdEnabled(true)
+      .setCanSleep(false),
+  );
+  world.createCollider(
+    RAPIER.ColliderDesc.capsule(PLAYER_HEIGHT / 2 - PLAYER_RADIUS, PLAYER_RADIUS)
+      .setFriction(0.85)
+      .setRestitution(0)
+      .setDensity(1)
+      .setCollisionGroups(PLAYER_GROUPS),
+    body,
+  );
+  return body.handle;
+}
+
+function removeRigidBody(world: RapierWorld, handle: number): void {
+  if (handle < 0) return;
+  const body = world.getRigidBody(handle);
+  if (body) world.removeRigidBody(body);
+}
+
+function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: number, y: number, z: number, rng: () => number): void {
+  // The drop is a real small rigid body, ejected upward so it is visible before pickup.
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(x + 0.5, y + 0.56, z + 0.5)
+      .setLinearDamping(0.25)
+      .setAngularDamping(1.2)
+      .setCcdEnabled(true)
+      .setCanSleep(false),
+  );
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(0.12, 0.12, 0.12)
+      .setFriction(0.75)
+      .setRestitution(0.12)
+      .setDensity(0.18)
+      .setCollisionGroups(DROP_GROUPS),
+    body,
+  );
+  body.setLinvel({ x: (rng() - 0.5) * 2.0, y: 2.6 + rng() * 0.7, z: (rng() - 0.5) * 2.0 }, true);
+  body.setAngvel({ x: (rng() - 0.5) * 4, y: (rng() - 0.5) * 4, z: (rng() - 0.5) * 4 }, true);
+  state.drops.push({ id: state.nextDropId++, item, body: body.handle, x: x + 0.5, y: y + 0.56, z: z + 0.5, age: 0 });
+  if (state.drops.length > 192) {
+    const oldest = state.drops.shift();
+    if (oldest) removeRigidBody(world, oldest.body);
+  }
+}
+
+function miningTicks(block: number, held: number): number {
+  // These durations were tuned at 30 ticks/s; scale them to keep mining time unchanged at 60 Hz.
+  let ticksAt30Hz = 12;
+  if (block === LEAVES) ticksAt30Hz = 3;
+  else if (block === GRASS || block === DIRT || block === SAND) ticksAt30Hz = 9;
+  else if (block === SNOW) ticksAt30Hz = 6;
+  else if (block === LOG) ticksAt30Hz = held === WOODEN_PICKAXE || held === STONE_PICKAXE ? 14 : 22;
+  else if (block === STONE || block === COAL_ORE) ticksAt30Hz = held === STONE_PICKAXE ? 22 : 48;
+  else if (block === PLANKS || block === CRAFTING_TABLE) ticksAt30Hz = 15;
+  else if (block === STONE_BRICKS) ticksAt30Hz = held === STONE_PICKAXE ? 24 : 52;
+  return Math.max(1, Math.round(ticksAt30Hz * TICK_RATE / 30));
+}
+
+function groundedOnVoxel(blocks: Uint8Array, x: number, y: number, z: number, verticalVelocity: number): boolean {
+  return Math.abs(verticalVelocity) < 0.32 && !canOccupy(blocks, x, y - 0.08, z);
+}
+
 function createPlayer(name: string, x: number, y: number, z: number): Player {
   return {
     name,
@@ -462,15 +614,21 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     actionCooldown: 0,
     hurtCooldown: 0,
     notice: 'Mine blocks and build your own place',
-    noticeUntil: 100,
+    noticeUntil: 180,
+    body: -1,
+    mineX: -1, mineY: -1, mineZ: -1, mineBlock: AIR, mineProgress: 0,
   };
 }
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha',
-  tickRate: 20,
+  version: '0.1-alpha.4',
+  tickRate: TICK_RATE,
   maxPlayers: 16,
+  physics: rapier(RAPIER, {
+    gravity: { x: 0, y: -20, z: 0 },
+    timestep: 1 / TICK_RATE,
+  }),
   input: {
     move: ['i8', 'i8'],
     look: ['i16', 'i16'],
@@ -480,19 +638,24 @@ export default defineSim({
   },
 
   init(ctx): ModdcraftState {
-    const blocks = makeWorld(() => ctx.rng());
-    return {
-      blocks,
+    const state: ModdcraftState = {
+      blocks: makeWorld(() => ctx.rng()),
       players: {},
+      drops: [],
       chunkVersions: Array<number>(CHUNKS_PER_AXIS * CHUNKS_PER_AXIS).fill(0),
+      physicsChunkHandles: Array<number>(CHUNKS_PER_AXIS * CHUNKS_PER_AXIS).fill(-1),
+      physicsChunkVersions: Array<number>(CHUNKS_PER_AXIS * CHUNKS_PER_AXIS).fill(-1),
+      nextDropId: 1,
       time: 0,
     };
+    refreshTerrainColliders(state, ctx.physics);
+    return state;
   },
 
   join(state, id, ctx, info) {
     let sx = 32;
     let sz = 32;
-    // If a later map edit blocks the usual spawn, find a clear column nearby.
+    // Spawn near the flat central clearing, avoiding other players.
     for (let radius = 0; radius < 12; radius++) {
       let found = false;
       for (let dx = -radius; dx <= radius && !found; dx++) {
@@ -512,10 +675,15 @@ export default defineSim({
       if (found) break;
     }
     const sy = highestBlock(state.blocks, sx, sz) + 1;
-    state.players[id] = createPlayer(info?.name || 'Player', sx + 0.5, sy, sz + 0.5);
+    const p = createPlayer(info?.name || 'Player', sx + 0.5, sy, sz + 0.5);
+    p.body = createPlayerBody(ctx.physics, p);
+    p.grounded = true;
+    state.players[id] = p;
   },
 
-  leave(state, id) {
+  leave(state, id, ctx) {
+    const p = state.players[id];
+    if (p) removeRigidBody(ctx.physics, p.body);
     delete state.players[id];
   },
 
@@ -527,8 +695,6 @@ export default defineSim({
     p.pitch = Math.max(-1.45, Math.min(1.45, input.look[1] / 1000));
     p.selected = Math.max(0, Math.min(8, Math.trunc(input.selected)));
     p.craft = input.craft;
-    // Treat jump as a press edge, not a held state. This prevents a held touch button
-    // from immediately triggering another jump when the player lands.
     const jumpDown = input.buttons.jump;
     if (jumpDown && !p.jumpHeld) p.jumpRequested = true;
     p.jumpHeld = jumpDown;
@@ -538,22 +704,35 @@ export default defineSim({
 
   step(state, ctx) {
     state.time++;
+    const wasGrounded: Record<string, boolean> = {};
+
     for (const id of Object.keys(state.players).sort()) {
       const p = state.players[id];
+      const body = ctx.physics.getRigidBody(p.body);
+      if (!body) continue;
+      const translation = body.translation();
+      const bodyVelocity = body.linvel();
+      p.x = translation.x;
+      p.y = translation.y - PLAYER_HALF_HEIGHT;
+      p.z = translation.z;
+      p.vx = bodyVelocity.x;
+      p.vy = bodyVelocity.y;
+      p.vz = bodyVelocity.z;
+      wasGrounded[id] = p.grounded;
       p.yaw = p.yaw > Math.PI ? p.yaw - Math.PI * 2 : p.yaw < -Math.PI ? p.yaw + Math.PI * 2 : p.yaw;
       p.pitch = Math.max(-1.45, Math.min(1.45, p.pitch));
       if (p.actionCooldown > 0) p.actionCooldown--;
       if (p.hurtCooldown > 0) p.hurtCooldown--;
 
-      // One hunger point every 60 seconds of real game time. Apples dropped by leaves restore it.
+      // One hunger point every 60 seconds at 60 simulation ticks per second.
       p.hungerTimer++;
-      if (p.hungerTimer >= 1200) {
+      if (p.hungerTimer >= 3600) {
         p.hungerTimer = 0;
         if (p.hunger > 0) p.hunger--;
       }
       if (p.hunger === 0) {
         p.starvationTimer++;
-        if (p.starvationTimer >= 100) {
+        if (p.starvationTimer >= 300) {
           p.starvationTimer = 0;
           p.health = Math.max(1, p.health - 1);
         }
@@ -562,7 +741,7 @@ export default defineSim({
       }
       if (p.hunger >= 18 && p.health < 20) {
         p.regenTimer++;
-        if (p.regenTimer >= 300) {
+        if (p.regenTimer >= 600) {
           p.regenTimer = 0;
           p.health = Math.min(20, p.health + 1);
           p.hunger = Math.max(0, p.hunger - 1);
@@ -570,43 +749,41 @@ export default defineSim({
       } else {
         p.regenTimer = 0;
       }
-
       if (p.craft > 0) {
         craft(p, p.craft, state.time);
         p.craft = 0;
       }
 
-      // Movement relative to the player's view direction.
+      // Determine floor contact from the voxel data and the Rapier capsule velocity.
+      p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, bodyVelocity.y);
+      if (p.grounded) p.coyoteTicks = 6;
+      else if (p.coyoteTicks > 0) p.coyoteTicks--;
+
       let strafe = p.move[0];
       let forward = -p.move[1];
       const moveLength = Math.sqrt(strafe * strafe + forward * forward);
       if (moveLength > 1) { strafe /= moveLength; forward /= moveLength; }
-      // About 3.6 blocks/second at 20 Hz, closer to familiar voxel-game walking.
-      const speed = 0.18;
-      const previousX = p.x;
-      const previousZ = p.z;
-      const dx = (Math.sin(p.yaw) * forward + Math.cos(p.yaw) * strafe) * speed;
-      const dz = (-Math.cos(p.yaw) * forward + Math.sin(p.yaw) * strafe) * speed;
+      const desiredVx = (Math.sin(p.yaw) * forward + Math.cos(p.yaw) * strafe) * WALK_SPEED;
+      const desiredVz = (-Math.cos(p.yaw) * forward + Math.sin(p.yaw) * strafe) * WALK_SPEED;
 
-      const nextX = p.x + dx;
-      if (canOccupy(state.blocks, nextX, p.y, p.z)) p.x = nextX;
-      else if (p.grounded && canOccupy(state.blocks, nextX, p.y + 1, p.z)) { p.x = nextX; p.y += 1; }
-      const nextZ = p.z + dz;
-      if (canOccupy(state.blocks, p.x, p.y, nextZ)) p.z = nextZ;
-      else if (p.grounded && canOccupy(state.blocks, p.x, p.y + 1, nextZ)) { p.z = nextZ; p.y += 1; }
-      // Expose resolved horizontal velocity for render-side prediction and motion animation.
-      p.vx = (p.x - previousX) * ctx.tickRate;
-      p.vz = (p.z - previousZ) * ctx.tickRate;
+      // A one-block step-up keeps voxel movement readable while Rapier resolves the rest.
+      if (p.grounded && moveLength > 0.05) {
+        const nextX = p.x + desiredVx / TICK_RATE;
+        const nextZ = p.z + desiredVz / TICK_RATE;
+        let stepped = false;
+        if (!canOccupy(state.blocks, nextX, p.y, p.z) && canOccupy(state.blocks, nextX, p.y + 1, p.z)) stepped = true;
+        if (!canOccupy(state.blocks, p.x, p.y, nextZ) && canOccupy(state.blocks, p.x, p.y + 1, nextZ)) stepped = true;
+        if (stepped) {
+          p.y += 1;
+          body.setTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z }, true);
+        }
+      }
 
-      // Buffer the jump for a few ticks so a press just before landing never gets lost.
-      // There is no jump cooldown; a fresh press can trigger as soon as the player is grounded.
-      if (p.jumpRequested) p.jumpBuffer = 5;
+      if (p.jumpRequested) p.jumpBuffer = 8;
       p.jumpRequested = false;
-      if (p.grounded) p.coyoteTicks = 3;
-      else if (p.coyoteTicks > 0) p.coyoteTicks--;
+      let verticalVelocity = bodyVelocity.y;
       if (p.jumpBuffer > 0 && (p.grounded || p.coyoteTicks > 0)) {
-        // A slightly stronger launch is more visible in first person at a 20 Hz tick rate.
-        p.vy = 0.46;
+        verticalVelocity = JUMP_SPEED;
         p.grounded = false;
         p.coyoteTicks = 0;
         p.jumpBuffer = 0;
@@ -614,72 +791,43 @@ export default defineSim({
       } else if (p.jumpBuffer > 0) {
         p.jumpBuffer--;
       }
-      p.vy = Math.max(-0.7, p.vy - 0.055);
-      const nextY = p.y + p.vy;
-      const wasGrounded = p.grounded;
-      if (canOccupy(state.blocks, p.x, nextY, p.z)) {
-        p.y = nextY;
-        p.grounded = false;
-      } else {
-        if (p.vy < 0) {
-          // Snap the feet to the block top instead of leaving fractional drift.
-          p.y = Math.ceil(nextY - 0.0001);
-          p.grounded = true;
-        } else if (p.vy > 0) {
-          // If the player hits a ceiling, stop just below it.
-          p.y = Math.floor(p.y + PLAYER_HEIGHT + 0.0001) - PLAYER_HEIGHT;
-          p.grounded = false;
-        }
-        p.vy = 0;
-      }
+      body.setLinvel({ x: desiredVx, y: verticalVelocity, z: desiredVz }, true);
 
-      if (!p.grounded) p.fallTop = Math.max(p.fallTop, p.y);
-      else if (!wasGrounded) {
-        const fall = p.fallTop - p.y;
-        if (fall > 4 && p.hurtCooldown === 0) {
-          p.health = Math.max(0, p.health - Math.ceil((fall - 3) * 2));
-          p.hurtCooldown = 20;
-          setNotice(p, 'Ouch! Watch your step', state.time);
-        }
-        p.fallTop = p.y;
-      }
-
-      if (p.health <= 0 || p.y < -5) {
-        const sx = 32, sz = 32;
-        p.x = sx + 0.5; p.z = sz + 0.5;
-        p.y = highestBlock(state.blocks, sx, sz) + 1;
-        p.vx = 0; p.vy = 0; p.vz = 0;
-        p.health = 20; p.grounded = false; p.fallTop = p.y;
-        setNotice(p, 'Respawned — your inventory is safe', state.time);
-      }
-
-      if (p.actionCooldown === 0 && p.mine) {
+      // Mining requires holding the target. Progress carries only while the same block stays targeted.
+      if (p.mine) {
         const hit = traceBlock(state, p);
-        if (hit && hit.type !== BEDROCK) {
+        if (!hit || hit.type === BEDROCK) {
+          p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
+        } else {
+          const sameTarget = p.mineX === hit.x && p.mineY === hit.y && p.mineZ === hit.z && p.mineBlock === hit.type;
+          if (!sameTarget) {
+            p.mineX = hit.x; p.mineY = hit.y; p.mineZ = hit.z; p.mineBlock = hit.type; p.mineProgress = 0;
+          }
           const held = selectedItem(p);
           const hasPickaxe = held === WOODEN_PICKAXE || held === STONE_PICKAXE;
           if ((hit.type === STONE || hit.type === COAL_ORE) && !hasPickaxe) {
-            setNotice(p, 'You need a pickaxe for stone and coal ore', state.time);
-            p.actionCooldown = 7;
+            p.mineProgress = 0;
+            if (state.time % 60 === 0) setNotice(p, 'You need a pickaxe for stone and coal ore', state.time);
           } else {
-            const drop = dropFor(hit.type);
-            if (drop !== AIR && !p.slots.some((item, slot) => item === drop && p.counts[slot] < MAX_STACK) && !p.slots.some((item, slot) => (item === AIR || p.counts[slot] <= 0))) {
-              setNotice(p, 'Inventory full', state.time);
-              p.actionCooldown = 8;
-            } else {
+            const requiredTicks = miningTicks(hit.type, held);
+            p.mineProgress = Math.min(1, p.mineProgress + 1 / requiredTicks);
+            if (p.mineProgress >= 1) {
+              const drop = dropFor(hit.type);
               setWorldBlock(state, hit.x, hit.y, hit.z, AIR);
-              if (drop !== AIR) addItem(p, drop, 1);
-              setNotice(p, `Mined ${drop === COAL ? 'coal' : hit.type === LOG ? 'wood' : 'block'}`, state.time);
-              if (hit.type === LEAVES && ctx.rng() < 0.16 && addItem(p, APPLE, 1) === 0) {
-                setNotice(p, 'Found an apple! Right-click to eat it', state.time);
+              if (drop !== AIR) spawnDrop(state, ctx.physics, drop, hit.x, hit.y, hit.z, () => ctx.rng());
+              if (hit.type === LEAVES && ctx.rng() < 0.16) {
+                spawnDrop(state, ctx.physics, APPLE, hit.x, hit.y, hit.z, () => ctx.rng());
               }
-              p.actionCooldown = hasPickaxe ? 2 : 5;
+              setNotice(p, `Broke ${hit.type === COAL_ORE ? 'coal ore' : hit.type === LOG ? 'wood' : 'block'} — collect the drop`, state.time);
+              p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
             }
           }
-        } else {
-          p.actionCooldown = 3;
         }
-      } else if (p.actionCooldown === 0 && p.place) {
+      } else {
+        p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
+      }
+
+      if (!p.mine && p.actionCooldown === 0 && p.place) {
         const item = selectedItem(p);
         if (item === APPLE && p.counts[p.selected] > 0 && p.hunger < 20) {
           p.hunger = Math.min(20, p.hunger + 6);
@@ -698,8 +846,92 @@ export default defineSim({
             }
           }
         }
-        p.actionCooldown = 3;
+        p.actionCooldown = 5;
       }
     }
+
+    // Only chunks touched by edits rebuild their collision mesh; other colliders stay in place.
+    refreshTerrainColliders(state, ctx.physics);
+    ctx.physics.step();
+
+    // Copy physics poses into plain serializable data for the renderer and prediction.
+    for (const id of Object.keys(state.players).sort()) {
+      const p = state.players[id];
+      const body = ctx.physics.getRigidBody(p.body);
+      if (!body) continue;
+      const translation = body.translation();
+      const velocity = body.linvel();
+      p.x = translation.x;
+      p.y = translation.y - PLAYER_HALF_HEIGHT;
+      p.z = translation.z;
+      p.vx = velocity.x; p.vy = velocity.y; p.vz = velocity.z;
+      p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, velocity.y);
+      if (!p.grounded) p.fallTop = Math.max(p.fallTop, p.y);
+      else if (!wasGrounded[id]) {
+        const fall = p.fallTop - p.y;
+        if (fall > 4 && p.hurtCooldown === 0) {
+          p.health = Math.max(0, p.health - Math.ceil((fall - 3) * 2));
+          p.hurtCooldown = 30;
+          setNotice(p, 'Ouch! Watch your step', state.time);
+        }
+        p.fallTop = p.y;
+      }
+      if (p.health <= 0 || p.y < -5) {
+        const sx = 32, sz = 32;
+        const sy = highestBlock(state.blocks, sx, sz) + 1;
+        p.x = sx + 0.5; p.y = sy; p.z = sz + 0.5;
+        p.vx = 0; p.vy = 0; p.vz = 0;
+        p.health = 20; p.grounded = true; p.fallTop = p.y;
+        body.setTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z }, true);
+        body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        setNotice(p, 'Respawned — your inventory is safe', state.time);
+      }
+    }
+
+    // Drops have real Rapier bodies, stay visible for at least 0.3 s, and enter inventory only on pickup.
+    const remainingDrops: DroppedItem[] = [];
+    for (const drop of state.drops) {
+      const body = ctx.physics.getRigidBody(drop.body);
+      if (!body) continue;
+      const translation = body.translation();
+      drop.x = translation.x; drop.y = translation.y; drop.z = translation.z;
+      drop.age++;
+      let collected = false;
+      if (drop.age >= 18) {
+        for (const id of Object.keys(state.players).sort()) {
+          const p = state.players[id];
+          const dx = p.x - drop.x;
+          const dy = p.y + 0.65 - drop.y;
+          const dz = p.z - drop.z;
+          if (dx * dx + dy * dy + dz * dz <= 1.55 * 1.55 && addItem(p, drop.item, 1) === 0) {
+            removeRigidBody(ctx.physics, drop.body);
+            collected = true;
+            break;
+          }
+        }
+      }
+      if (collected || drop.age > TICK_RATE * 180) {
+        if (!collected) removeRigidBody(ctx.physics, drop.body);
+      } else {
+        remainingDrops.push(drop);
+      }
+    }
+    state.drops = remainingDrops;
+  },
+
+  fingerprint(state, id, { physics }) {
+    const p = state.players[id];
+    return p ? bodyFingerprint(physics, p.body) : 0;
+  },
+
+  render(state) {
+    // Expose only plain state data. Physics handles remain internal; positions are copied above.
+    return {
+      blocks: state.blocks,
+      players: state.players,
+      drops: state.drops,
+      chunkVersions: state.chunkVersions,
+      time: state.time,
+    };
   },
 });
