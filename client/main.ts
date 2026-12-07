@@ -161,6 +161,9 @@ let fpsFrames = 0;
 let lastFpsTime = performance.now();
 
 const game = await playInWorker({
+  // Keep held inputs flowing while the room/worker finishes starting, so an
+  // early WASD, jump or mining command is not lost during initialization.
+  sendEveryBeat: true,
   input: () => {
     const [sdkMx, sdkMy] = input.move();
     const rawMx = (keyboardDown.has('d') || keyboardDown.has('arrowright') ? 1 : 0) -
