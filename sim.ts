@@ -767,17 +767,17 @@ export default defineSim({
       const desiredVx = (Math.sin(p.yaw) * forward + Math.cos(p.yaw) * strafe) * WALK_SPEED;
       const desiredVz = (-Math.cos(p.yaw) * forward + Math.sin(p.yaw) * strafe) * WALK_SPEED;
 
-      // A one-block step-up keeps voxel movement readable while Rapier resolves the rest.
+      // Detect a one-block obstacle, but never teleport the rigid body upward.
+      // A short physics-driven hop lets Rapier move the player over the block.
+      let shouldAutoStep = false;
       if (p.grounded && moveLength > 0.05) {
         const nextX = p.x + desiredVx / TICK_RATE;
         const nextZ = p.z + desiredVz / TICK_RATE;
-        let stepped = false;
-        if (!canOccupy(state.blocks, nextX, p.y, p.z) && canOccupy(state.blocks, nextX, p.y + 1, p.z)) stepped = true;
-        if (!canOccupy(state.blocks, p.x, p.y, nextZ) && canOccupy(state.blocks, p.x, p.y + 1, nextZ)) stepped = true;
-        if (stepped) {
-          p.y += 1;
-          body.setTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z }, true);
-        }
+        const blockedX = !canOccupy(state.blocks, nextX, p.y, p.z);
+        const blockedZ = !canOccupy(state.blocks, p.x, p.y, nextZ);
+        const clearAboveX = canOccupy(state.blocks, nextX, p.y + 1, p.z);
+        const clearAboveZ = canOccupy(state.blocks, p.x, p.y + 1, nextZ);
+        shouldAutoStep = (blockedX && clearAboveX) || (blockedZ && clearAboveZ);
       }
 
       if (p.jumpRequested) p.jumpBuffer = 8;
@@ -791,6 +791,11 @@ export default defineSim({
         p.fallTop = p.y;
       } else if (p.jumpBuffer > 0) {
         p.jumpBuffer--;
+      } else if (shouldAutoStep && p.grounded) {
+        verticalVelocity = JUMP_SPEED * 0.95;
+        p.grounded = false;
+        p.coyoteTicks = 0;
+        p.fallTop = p.y;
       }
       body.setLinvel({ x: desiredVx, y: verticalVelocity, z: desiredVz }, true);
 
