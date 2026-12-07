@@ -11,8 +11,8 @@ const WORLD_D = 64;
 const WORLD_H = 32;
 const CHUNK_SIZE = 8;
 const TICK_RATE = 60;
-const WALK_SPEED = 4.2;
-const JUMP_SPEED = 7.4;
+const WALK_SPEED = 6.2;
+const JUMP_SPEED = 9.2;
 const TERRAIN_GROUPS = 0x00010006; // terrain collides with players and drops
 const PLAYER_GROUPS = 0x00020003; // players collide with terrain and other players
 const DROP_GROUPS = 0x00040005; // drops collide with terrain and other drops
@@ -626,7 +626,7 @@ export default defineSim({
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
-    gravity: { x: 0, y: -20, z: 0 },
+    gravity: { x: 0, y: -28, z: 0 },
     timestep: 1 / TICK_RATE,
   }),
   input: {
