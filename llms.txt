@@ -201,7 +201,7 @@ corrects them, and it costs more CPU (a rebuild on about 40% of ticks, against 1
     import { defineServer } from '@moddio/server';
 
     export default defineServer({
-      async join(player, room) {           // player: { id, name, avatar, roles, guest, accountDays }
+      async join(player, room) {           // player: { id, name, roles }
         room.event({ type: 'loaded', id: player.id, save: await room.save.get(player) });
       },
       async leave(player, room) {},
@@ -217,28 +217,8 @@ room: `id` (the room's name), `state` (a per-room object for anything the hooks 
 `event(e)` (plain data; returns the frame it applies on, a few frames ahead, the same frame for
 everyone), `private(player, data)` (to one player, outside the state; each event or private message
 at most 64 KB as JSON, 32 of them a frame), `save.get/set` (64 KB per
-player), `shop.purchases(player)` (see Shop), `kick(player, reason?)`, `random()`, `frame`, `players`, `log()`.
+player), `shop.purchases(player)` (see Shop), `random()`, `frame`, `players`, `log()`.
 Hooks never change the state directly: only through room.event.
-
-**Who joined.** `player.guest` is true for a player who isn't signed in (the sim sees the same as
-`info.roles.includes('guest')`). `player.accountDays` is whole days since their account was made;
-for a guest, since that browser first played this game (0: today). Use them to treat brand-new
-guests differently, e.g. keep them off the scoreboard until they have played a while.
-
-**Kicking.** `room.kick(player, reason?)` removes a player now: their page shows the reason (at most
-200 characters), the game gets `leave` for them, and this room turns the same player away for 10
-minutes (they can join another room). Returns whether they were in the room. To turn a join away,
-kick in `join`. For example, cap brand-new guests per room:
-
-    join(player, room) {
-      const fresh = room.players.filter((p) => p.guest && p.accountDays === 0).length;
-      if (player.guest && player.accountDays === 0 && fresh > 20) room.kick(player, 'Too many new guests here. Sign in to join.');
-    },
-
-Platform limits on fake guests, which games needn't repeat: past a few new guests from one network,
-each new guest needs a human check; guests from one network hold at most 5 seats in a room; the
-game's moderators can kick a player, kick every guest from one network and ban a guest's network
-from the Moderate tab. Being idle is never held against a player.
 
 **Saves.** The platform reads a player's save before it lets them into a room. If the save can't
 be read, the player isn't let in (their page says so and offers to try again), so the game never
@@ -391,22 +371,6 @@ over belongs in the sim's state or server.ts. A server keeps the version it star
 list can show older versions; label them with versionLabel. The page allows one switch every
 2 s (joins and switches together), and a refused switch (full, closed, not allowed) leaves the
 player where they are and calls onFailed.
-
-One account plays in one tab. When the same player opens the game again in another tab or window,
-the room keeps the newest connection and closes the older one: there, onRefused gets
-`{ name: 'REPLACED' }` and the game stops. Offer the choice, and take the seat back only on the
-player's click (two tabs retrying on their own would take it from each other):
-
-    import { playHere, roomVersion } from '@moddio/client/browser';
-    onRefused: (r) => {
-      if (r.name === 'REPLACED') showChoice('You are playing in another tab', 'Playing here will disconnect the other tab.',
-        { 'Play here': () => playHere({ onFailed: toast }), 'Not now': () => {} });
-    }
-
-playHere() gets a fresh ticket for the server this game was in and reloads the game there; the
-other tab gets REPLACED in turn. roomVersion() is the version the game's server runs, as players
-see it ("Version 119"), once the game has its ticket: show it small in the game's menu to tell
-copies apart (a portal export and modd.io's).
 
 Regions: every server runs in one of North America ('na'), South America ('sa'), Europe ('eu')
 or Asia ('asia'), and reports it as `region`. Build the region list from pageRooms' `regions`
@@ -565,25 +529,9 @@ for example as speech bubbles over the sender:
 The text is already filtered (no links or slurs, swear words starred out), and messages from
 players this player muted never arrive. Messages come to each browser, not through the sim:
 use them for what the player sees, never for game rules or state. The game can't send chat.
-A game that draws its own chat log (not just bubbles) calls `showsChatLog()` from
-'@moddio/client/browser' once as it starts: where the platform pops messages up over the game
-(the Discord Activity), it then shows only its chat button and message box, so lines don't show twice.
 Under `moddio dev`, the play page stand-in has a chat box at the top right (Enter in the game
 focuses it); it reaches every dev tab of the room, and window.moddioChat(text, player?) sends one
 from a script.
-
-## Moments (optional)
-
-A game may tell modd.io when the player reaches a natural break, so the platform can use that
-moment rather than interrupt play (for example to offer a guest to sign up and keep their progress,
-or to suggest another game):
-
-    import { moment } from '@moddio/client/browser';
-    moment('round_end');   // or 'death', 'win', 'level_complete', 'menu'
-
-It is a hint only: nothing needs it (without it the platform goes by time played), the game keeps
-running, and what the page shows, if anything, is the platform's choice. Call it from the client,
-where the player sees the break; unknown kinds are ignored.
 
 ## Saving to the project from a preview (map editors)
 
@@ -630,49 +578,27 @@ and no server.js is in it. The developer makes one on their own computer, in the
 signed in (`moddio login`), after deploying the version:
 
     npx moddio export --target crazygames     # or --target poki
-    npx moddio export --target poki --show-version   # a small "Version 119" line at the bottom while not in gameplay
-    npx moddio export --target crazygames --crazygames-game-id 20267   # CrazyGames sign-in for that CrazyGames game
-    npx moddio export --target poki --pin           # this build's own client, pinned to its version (below)
 
 Signed in, it also turns portal play on for the game on modd.io (its export's players are turned
 away until an editor has done this once).
 
 That writes export/<target>/ and export/<target>.zip (upload the .zip to the portal):
-index.html (the portal's page: its SDK, then portal.js, then the game in a frame) and portal.js
-(gets the version and room tickets from modd.io and talks to the portal SDK). export/ is never
-part of the uploaded source.
+index.html (the portal's page: its SDK, then portal.js, then the game in a frame), portal.js
+(gets room tickets from modd.io and talks to the portal SDK) and game/ (client/, sim.js and
+assets/ as modd.io serves them, under a CSP that allows only the game's own files, modd.io and
+its room servers). export/ is never part of the uploaded source.
 
-- The export follows the version players get on modd.io (config `"followLive": true`): it loads that
-  version's client from modd.io (the game's own address there, e.g.
-  https://v120-g…--yourgame.moduengine.com/, in the frame) and joins its rooms, with modd.io players.
-  When you deploy a new version, portal players get it too: a player in a room stays there, and their
-  next new join loads the new version's client first, so a client never plays in another version's room.
-  Export again only for a new SDK or a changed portal page. The download is the page and portal.js (a
-  few KB); the game's files load from modd.io as on modd.io. On Poki, allow modd.io, moduengine.com and
-  the room servers in the game's CSP settings.
-- `--pin`: the export carries this build in game/ (client/, sim.js and assets/ as modd.io serves them,
-  under a CSP that allows only the game's own files, modd.io and its room servers) and joins only rooms
-  of the deployed version whose sim.js is the same as its own (a build that differs from every
-  deployed version can't play: "out of date"). After a new version is deployed it keeps playing in rooms
-  of its own version, apart from modd.io players, until it is exported and uploaded again. Exports made
-  before moddio 0.13.0 are pinned, and keep working as they did.
-- Players there are modd.io guests, with their own saves, one per browser. They can't use
-  modd.io's token shop, the text box or watching. Hide token items:
+- The export joins rooms of the deployed version whose sim.js is the same as its own. Export
+  the version players get; a build that differs from every deployed
+  version can't play ("out of date"). After a new version is deployed, an older export keeps
+  playing in rooms of its own version, apart from modd.io players, until it is exported and
+  uploaded again.
+- Players there are modd.io guests (no sign-in), with their own saves, one per browser. They
+  can't use modd.io's token shop, chat, the text box or watching. Hide token items:
 
     import { portal } from '@moddio/client/browser';
     if (!portal.shopAvailable) hideTokenItems();      // false on portals
 
-- CrazyGames: the export has the room chat and CrazyGames sign-in. Players signed in to
-  CrazyGames are signed in at once to a modd.io account linked to their CrazyGames account (made
-  the first time, named from their CrazyGames username); they play and chat under their current
-  CrazyGames username, with that account's saves. Guests play as before and read the chat; the
-  chat panel offers them "Sign in with CrazyGames to chat" (CrazyGames' own prompt; no login wall).
-  The chat is modd.io's: the same filters, rate limits, mutes, reports and bans, a button at the
-  bottom left over the game, Enter in the game opens it, and new lines reach onChat for speech
-  bubbles. A game that draws its own chat log calls showsChatLog() and the panel keeps only the
-  button and the box. Sign-in takes only tokens CrazyGames issued for your CrazyGames game: give
-  its id (the CrazyGames Developer Portal shows it) once with `--crazygames-game-id`; without it
-  players can read the chat but nobody can sign in. Poki exports have no chat (Poki has no accounts).
 - Portals take no outside links: on a portal (`portal.active`), leave out links to other sites
   and anything that loads files from other sites (images from a CDN, fonts): bundle them in assets/.
 - Portal events, the same calls for every portal (nothing happens on modd.io, where the ads resolve
@@ -692,9 +618,6 @@ part of the uploaded source.
   (and `{ player, happytime: true }`) does the same as the calls, for that player. During an ad
   the game's sounds (every AudioContext, audio and video element) are suspended and the keyboard
   leaves the game; the room keeps running, so a player in an ad may be hit.
-- A player who opens the export again in another tab takes the seat there (REPLACED, above). A game
-  with an onRefused draws that choice itself (playHere); for any other game the export's page shows
-  "You are playing in another tab" with Play here and Not now.
 - Test locally: serve export/<target>/ (`npx serve export/crazygames`, then http://localhost:3000):
   on localhost the CrazyGames SDK runs in its local mode (ads are a text overlay) and the Poki
   SDK without ads, and modd.io accepts tickets for localhost pages.
@@ -732,3 +655,78 @@ at those seconds; one is taken at the end. It writes .moddio/play/<run>/: p1-<la
 errors, and anything the game tried to reach outside its files and room (refused, as on modd.io).
 
     npx moddio play --players 2 --seconds 8 --shots 3 --script '[[{"down":"d"},{"wait":2000},{"up":"d"},{"click":[480,300]}],[]]'
+
+# modd.io platform: publishing and playing
+
+Site: https://www.modd.io
+
+## Commands
+
+    npx moddio@latest create my-game --template arena   # arena, soccer, legacy or marble; with AGENTS.md
+    cd my-game && npm install          # Node 22 or later
+    npx moddio login --site https://www.modd.io   # opens https://www.modd.io/cli/login to approve this computer
+    npx moddio dev                     # the room on your machine, two browser windows as two players
+    npx moddio test                    # bots, replays, and the sim in three JS engines
+    npx moddio engines                 # once: installs the other two engines (JavaScriptCore, SpiderMonkey)
+    npx moddio publish                 # build, check, test, upload, and print the play URL
+    npx moddio publish --public        # the same, and make the game playable by anyone with the link
+
+moddio.json may name the game: "game": "<slug or id>". Without it, publish creates a new game.
+
+## What publish checks
+
+- sim.js may import only @moddio/sim; server.js only @moddio/sim and @moddio/server. Bundle the rest.
+- Neither may use require, eval, Function(), import() or import.meta.
+- server.js runs in the room's process, so it also may not use process, fetch, XMLHttpRequest,
+  WebSocket, EventSource, importScripts, document, window, navigator, location or storage.
+- In sim.js those names, and Math.random, Date, performance, timers, Intl, crypto, WeakRef,
+  FinalizationRegistry, SharedArrayBuffer, Atomics, toLocaleString and localeCompare, are warnings:
+  the sim realm removes them, so code that reaches them throws. Fix the warnings in your own code.
+- Limits: 2000 files, 100 MB a file, 100 MB of code in sim.js plus 100 MB of inlined binary data (wasm as base64), 100 MB for server.js, 1024 MB in all.
+- moddio.json: products (the shop: id, name, price 1 to 1,000,000 tokens, at most 500), name (at most 30 characters), playersPerRoom 1-256, tickRate 1-120.
+- Then an automatic review decides: publish, hold (you can re-review it), or reject.
+- Deploying a version restarts the rooms on older versions: their players are disconnected and
+  join a room on the new version. Keep what players must not lose in saves (room.save) as it happens.
+
+## Where the game runs
+
+- client/ is served at the root of the game's own origin; assets/ at /assets/; sim.js at /sim.js.
+  server.js is never sent to browsers.
+- The page is in <iframe sandbox="allow-scripts allow-pointer-lock"> with an opaque origin. No cookies,
+  localStorage or IndexedDB shared with modd.io, no popups, no navigating the page, no forms. Pointer lock
+  (requestPointerLock, for mouse look) works.
+- Content-Security-Policy: scripts only from the game origin (no eval, no inline scripts; WebAssembly
+  is allowed), network only to the game origin and the room host, images, sound and fonts only from
+  the game origin (and data:/blob:). Put every file in the bundle; load nothing from other sites.
+- The page gives the game a room ticket by postMessage. @moddio/client does this for you.
+- Players are identified by a per-game id ("p_..."), with their modd.io username and avatar.
+
+## What the platform does for the game
+
+- Text: ctx.out({ text: 'ask', prompt }) shows modd.io's text box. Emails, phone numbers and links
+  are refused. The answer arrives as a server event { type: 'text', player, requestId, text }.
+- Saves: only server hooks read and write them (room.save), at most 64 KB a player.
+- Shop: moddio.json "products" are sold for tokens with buy(id) from @moddio/client/browser (or
+  ctx.out({ offer: id, player })). modd.io's purchase dialog shows the published name and price; the
+  item arrives as a server event { type: 'purchased', player, product, purchase, price }, which the
+  sim answers on that frame with ctx.out({ purchase, accept: true }) or
+  ctx.out({ purchase, accept: false, reason }). The player pays only for an accept; a decline or no
+  answer gives the tokens back. room.shop.purchases(player) lists what a player bought and the game
+  took. The creator gets 90% of each sale, paid 7 days later.
+- Invites: when a friend a player invited through this game makes an account and plays a while,
+  the sim gets a server event { type: 'invited', player, friend } in the inviter's room (player is
+  the inviter): a moment to give them an in-game thank-you. Nothing to answer.
+- Chat is modd.io's, beside the game. onChat(fn) from @moddio/client/browser calls fn({ id, player, name, text })
+  for each new message (already filtered; players this player muted are left out): use it for speech bubbles
+  over the sender's entity (player is the same "p_..." id the sim uses). It arrives in each browser, not
+  through the sim, so it's for display only, never game rules.
+
+## Who can play
+
+- New games are playable by link, up to 200 players a day.
+- A game is listed on modd.io once a version passes review and the creator's account is at least
+  7 days old with a verified email.
+
+## HTTP API used by the CLI
+
+See https://www.modd.io/docs/api. All calls send "Authorization: Bearer <token from moddio login>".
