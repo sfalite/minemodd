@@ -9,14 +9,20 @@ const CHUNKS = WORLD_W / CHUNK;
 const FOG_NEAR = 30;
 const FOG_FAR = 62;
 
-type PlayerView = { x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number };
+type PlayerView = {
+  x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
+  move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number;
+};
 type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; chunkVersions: number[]; time: number };
 type LookAngles = { yaw: number; pitch: number };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
 type Point = [number, number, number];
 type Color = [number, number, number];
 
-type Avatar = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
+type Avatar = {
+  root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
+  leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number;
+};
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 
 const BLOCK_COLORS: Record<number, Color> = {
@@ -124,14 +130,15 @@ function createAvatar(id: string): Avatar {
     mesh.position.set(x, y, z);
     root.add(mesh);
     geometries.push(geometry);
+    return mesh;
   };
   addPart(new THREE.BoxGeometry(0.48, 0.78, 0.30), shirt, 0, 1.03, 0);
   addPart(new THREE.BoxGeometry(0.40, 0.40, 0.40), skin, 0, 1.64, 0);
-  addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, -0.325, 1.04, 0);
-  addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, 0.325, 1.04, 0);
-  addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, -0.135, 0.31, 0);
-  addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, 0.135, 0.31, 0);
-  return { root, materials, geometries };
+  const leftArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, -0.325, 1.04, 0);
+  const rightArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, 0.325, 1.04, 0);
+  const leftLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, -0.135, 0.31, 0);
+  const rightLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, 0.135, 0.31, 0);
+  return { root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0 };
 }
 
 export function createRenderer(canvas: HTMLCanvasElement) {
@@ -141,7 +148,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     alpha: false,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  // Keep the internal render target modest on integrated GPUs; CSS resolution stays full-size.
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -157,7 +165,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // A stable first-person Euler order avoids the old lookAt/up-vector instability.
   camera.rotation.order = 'YXZ';
 
-  // A blocky first-person arm attached to the camera, similar to a voxel character's hand.
+  // A compact, articulated voxel hand anchored in the lower-right of the view.
+  // The cuff separates the sleeve from the skin and small fingers make the silhouette readable.
   const handRoot = new THREE.Group();
   const sleeveMaterial = new THREE.MeshLambertMaterial({ color: 0x3b76a7 });
   const skinMaterial = new THREE.MeshLambertMaterial({ color: 0xc9946a });
@@ -169,12 +178,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     mesh.position.set(x, y, z);
     handRoot.add(mesh);
     handGeometries.push(geometry);
+    return mesh;
   };
-  addHandPart(new THREE.BoxGeometry(0.23, 0.48, 0.22), sleeveMaterial, 0, 0.02, 0);
-  addHandPart(new THREE.BoxGeometry(0.235, 0.07, 0.225), cuffMaterial, 0, -0.205, 0);
-  addHandPart(new THREE.BoxGeometry(0.205, 0.19, 0.205), skinMaterial, 0, -0.32, -0.005);
-  handRoot.position.set(0.43, -0.39, -0.66);
-  handRoot.rotation.z = -0.34;
+  addHandPart(new THREE.BoxGeometry(0.235, 0.47, 0.23), sleeveMaterial, 0, 0.07, 0);
+  addHandPart(new THREE.BoxGeometry(0.245, 0.075, 0.24), cuffMaterial, 0, -0.18, 0.005);
+  addHandPart(new THREE.BoxGeometry(0.205, 0.18, 0.205), skinMaterial, 0, -0.29, 0.018);
+  // A simple palm and thumb read better at first-person scale than a row of oversized fingers.
+  addHandPart(new THREE.BoxGeometry(0.195, 0.065, 0.07), skinMaterial, 0, -0.387, 0.055);
+  addHandPart(new THREE.BoxGeometry(0.065, 0.115, 0.085), skinMaterial, -0.12, -0.30, 0.005);
+  handRoot.scale.setScalar(0.78);
+  handRoot.position.set(0.48, -0.52, -0.86);
+  handRoot.rotation.set(0.05, 0.02, -0.32);
   camera.add(handRoot);
 
   const hemisphere = new THREE.HemisphereLight(0xc8e5ff, 0x53412d, 1.25);
@@ -189,7 +203,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let canvasWidth = 0;
   let canvasHeight = 0;
   let handAction = false;
-  let handActionUntil = 0;
+  let lastHandSwingAt = -10000;
+  let hasCameraPosition = false;
+  const smoothedCameraPosition = new THREE.Vector3();
+  const targetCameraPosition = new THREE.Vector3();
+  let lastDrawTime = performance.now();
+  let walkPhase = 0;
+  let walkAmount = 0;
+  const skyColor = new THREE.Color();
 
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
@@ -221,7 +242,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
-  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string) {
+  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number) {
     for (const [id, avatar] of avatars) {
       if (id in players && id !== localPlayerId) continue;
       scene.remove(avatar.root);
@@ -241,6 +262,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
       avatar.root.position.set(p.x, p.y, p.z);
       avatar.root.rotation.y = -p.yaw;
+      const movement = p.move ? Math.min(1, Math.hypot(p.move[0], p.move[1])) : 0;
+      const walking = movement > 0.04 && p.grounded !== false ? movement : 0;
+      avatar.walkPhase += dt * (5 + walking * 9);
+      const stride = Math.sin(avatar.walkPhase) * 0.58 * walking;
+      avatar.leftLeg.rotation.x = stride;
+      avatar.rightLeg.rotation.x = -stride;
+      avatar.leftArm.rotation.x = -stride * 0.7;
+      avatar.rightArm.rotation.x = stride * 0.7;
     }
   }
 
@@ -251,27 +280,61 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const self = state.players[localPlayerId];
     if (!self) return;
 
-    camera.position.set(self.x, self.y + 1.62, self.z);
-    // Read the local camera angles directly. Remote/interpolated simulation angles can cross +/-PI,
-    // which is visually equivalent but can interpolate the long way around and cause a sudden spin.
+    const now = performance.now();
+    const dt = Math.max(0.001, Math.min(0.05, (now - lastDrawTime) / 1000));
+    lastDrawTime = now;
+
+    // The local predicted player can advance in 20 Hz simulation steps. Smooth only the
+    // camera translation so those steps become continuous at display refresh rate; look input
+    // remains immediate and is never interpolated across the +/-PI boundary.
+    targetCameraPosition.set(self.x, self.y + 1.62, self.z);
+    if (!hasCameraPosition) {
+      smoothedCameraPosition.copy(targetCameraPosition);
+      hasCameraPosition = true;
+    } else {
+      const follow = 1 - Math.exp(-dt * 30);
+      smoothedCameraPosition.lerp(targetCameraPosition, follow);
+    }
+
+    const move = self.move || [0, 0];
+    const moveAmount = Math.min(1, Math.hypot(move[0], move[1]));
+    const walkingTarget = self.grounded !== false ? moveAmount : 0;
+    walkAmount += (walkingTarget - walkAmount) * (1 - Math.exp(-dt * 12));
+    walkPhase += dt * (5 + moveAmount * 9);
+    const headBob = Math.sin(walkPhase * 2) * 0.026 * walkAmount;
+    const sideBob = Math.cos(walkPhase) * 0.012 * walkAmount;
+
+    // Camera rotation follows the mouse exactly, then subtle local-space head bob adds weight
+    // to walking without modifying the actual deterministic player coordinates.
     const yaw = localLook ? localLook.yaw : self.yaw;
     const pitch = localLook ? localLook.pitch : self.pitch;
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
-    const now = performance.now();
-    const swinging = handAction || now < handActionUntil;
-    handRoot.position.y = -0.39 + Math.sin(state.time * 0.11) * 0.008;
-    handRoot.rotation.z = -0.34 + Math.sin(state.time * 0.09) * 0.018;
-    handRoot.rotation.x = swinging ? -0.48 : Math.sin(state.time * 0.07) * 0.012;
+    camera.position.copy(smoothedCameraPosition);
+    camera.translateX(sideBob);
+    camera.translateY(headBob);
+
+    const swingAge = (now - lastHandSwingAt) / 220;
+    const swing = swingAge >= 0 && swingAge < 1 ? Math.sin(swingAge * Math.PI) : 0;
+    handRoot.position.set(
+      0.48 + Math.sin(walkPhase) * 0.018 * walkAmount,
+      -0.52 + Math.abs(Math.sin(walkPhase)) * 0.026 * walkAmount + Math.sin(now * 0.0014) * 0.004 + swing * 0.035,
+      -0.86,
+    );
+    handRoot.rotation.set(
+      0.08 - swing * 0.88 + (self.grounded === false ? -0.10 : 0),
+      0.04 + Math.cos(walkPhase) * 0.025 * walkAmount,
+      -0.32 + Math.sin(walkPhase) * 0.04 * walkAmount + Math.sin(now * 0.0014) * 0.006,
+    );
 
     const phase = (state.time % 24000) / 24000;
     const daylight = 0.15 + 0.85 * Math.max(0, Math.sin((phase + 0.25) * Math.PI * 2));
-    const sky = nightSky.clone().lerp(daySky, daylight);
-    scene.background = sky;
-    if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(sky);
+    skyColor.copy(nightSky).lerp(daySky, daylight);
+    scene.background = skyColor;
+    if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
     hemisphere.intensity = 0.35 + 0.9 * daylight;
     sun.intensity = 0.12 + 1.55 * daylight;
 
-    syncAvatars(state.players, localPlayerId);
+    syncAvatars(state.players, localPlayerId, dt);
     renderer.render(scene, camera);
   }
 
@@ -290,7 +353,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   function setHandAction(active: boolean) {
-    if (active && !handAction) handActionUntil = performance.now() + 150;
+    const now = performance.now();
+    // Held mining/place input repeats the swing at a readable rate instead of freezing the arm
+    // in a single awkward pose. A fresh click always starts a swing immediately.
+    if (active && (!handAction || now - lastHandSwingAt > 260)) lastHandSwingAt = now;
     handAction = active;
   }
 

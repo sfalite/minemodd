@@ -26,6 +26,8 @@ export async function createBlockPreview(host: HTMLElement): Promise<BlockPrevie
       autoDensity: true,
     });
 
+    // This is only a small UI preview; cap its independent WebGL loop to reduce GPU contention.
+    app.ticker.maxFPS = 30;
     app.canvas.setAttribute('aria-hidden', 'true');
     app.canvas.style.display = 'block';
     app.canvas.style.width = '86px';

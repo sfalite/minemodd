@@ -9,6 +9,7 @@ import { itemInfo } from './items.js';
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   slots: number[]; counts: number[]; selected: number; hunger: number; notice: string; noticeUntil: number;
+  move: [number, number]; grounded: boolean; vy: number;
 };
 type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; chunkVersions: number[]; time: number };
 
@@ -42,6 +43,10 @@ let craftAction = 0;
 let touchMine = false;
 let touchPlace = false;
 let touchJump = false;
+// Hold keyboard jump long enough to survive a 20 Hz simulation tick.
+let jumpLatchUntil = 0;
+let lastPreviewSelected = -1;
+let lastUiUpdate = 0;
 let lastTouchX: number | null = null;
 let lastTouchY: number | null = null;
 let lastMouseX: number | null = null;
@@ -115,7 +120,10 @@ function bindHold(id: string, setter: (value: boolean) => void) {
 }
 bindHold('touch-mine', (value) => { touchMine = value; });
 bindHold('touch-place', (value) => { touchPlace = value; });
-bindHold('touch-jump', (value) => { touchJump = value; });
+bindHold('touch-jump', (value) => {
+  touchJump = value;
+  if (value) jumpLatchUntil = Math.max(jumpLatchUntil, performance.now() + 140);
+});
 
 let fps = 0;
 let fpsFrames = 0;
@@ -124,6 +132,9 @@ let lastFpsTime = performance.now();
 const game = await playInWorker({
   input: () => {
     const [mx, my] = input.move();
+    const inputNow = performance.now();
+    if (input.pressed(' ')) jumpLatchUntil = Math.max(jumpLatchUntil, inputNow + 140);
+    const jumpButton = touchJump || inputNow < jumpLatchUntil;
     for (let slot = 0; slot < 9; slot++) {
       if (input.pressed(String(slot + 1))) selectedSlot = slot;
     }
@@ -152,7 +163,7 @@ const game = await playInWorker({
       selected: selectedSlot,
       craft,
       buttons: {
-        jump: input.pressed(' ') || touchJump,
+        jump: jumpButton,
         mine: mineAction,
         place: placeAction,
       },
@@ -169,8 +180,11 @@ game.onFrame(({ state, self }) => {
   renderer.draw(merged, localPlayerId, { yaw, pitch });
   if (blockPreview) {
     const selectedId = local.slots[local.selected] || 0;
-    const selectedInfo = itemInfo(selectedId);
-    blockPreview.setBlock(selectedId, selectedInfo.color, selectedInfo.name);
+    if (selectedId !== lastPreviewSelected) {
+      const selectedInfo = itemInfo(selectedId);
+      blockPreview.setBlock(selectedId, selectedInfo.color, selectedInfo.name);
+      lastPreviewSelected = selectedId;
+    }
   }
   fpsFrames++;
   const now = performance.now();
@@ -179,7 +193,12 @@ game.onFrame(({ state, self }) => {
     fpsFrames = 0;
     lastFpsTime = now;
   }
-  ui.update(local, fps, merged.time);
+  // HUD writes are deliberately throttled; rewriting every inventory slot at 60 Hz can
+  // cause layout churn without making health or hunger feel more responsive.
+  if (now - lastUiUpdate >= 100) {
+    ui.update(local, fps, merged.time);
+    lastUiUpdate = now;
+  }
 });
 
 // Hide the loading note once the local game has begun rendering.
