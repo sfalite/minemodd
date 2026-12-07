@@ -23,7 +23,7 @@ try {
   renderer = createRenderer(canvas);
 } catch (error) {
   fallback.classList.remove('hidden');
-  fallback.textContent = `MineModd could not start its 3D renderer: ${error instanceof Error ? error.message : String(error)}`;
+  fallback.textContent = `Moddcraft could not start its 3D renderer: ${error instanceof Error ? error.message : String(error)}`;
   throw error;
 }
 
