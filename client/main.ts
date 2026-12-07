@@ -42,7 +42,8 @@ if (previewHost) {
   });
 }
 let yaw = 0;
-let pitch = 0;
+// Start slightly angled down so the crosshair can reach nearby ground blocks.
+let pitch = -0.36;
 let selectedSlot = 0;
 let craftAction = 0;
 let touchMine = false;
@@ -166,9 +167,12 @@ const game = await playInWorker({
       (keyboardDown.has('a') || keyboardDown.has('arrowleft') ? 1 : 0);
     const rawMy = (keyboardDown.has('s') || keyboardDown.has('arrowdown') ? 1 : 0) -
       (keyboardDown.has('w') || keyboardDown.has('arrowup') ? 1 : 0);
-    // Desktop uses raw keyboard state; touch devices keep the SDK's virtual joystick.
-    const mx = input.touch ? sdkMx : rawMx;
-    const my = input.touch ? sdkMy : rawMy;
+    // Prefer direct keyboard state whenever a keyboard direction is held. Some
+    // desktop browsers advertise touch capability, which must not disable WASD.
+    // When no physical key is held, keep the SDK's virtual joystick as fallback.
+    const hasRawMovement = rawMx !== 0 || rawMy !== 0;
+    const mx = hasRawMovement ? rawMx : sdkMx;
+    const my = hasRawMovement ? rawMy : sdkMy;
     const inputNow = performance.now();
     const jumpButton = touchJump || keyboardDown.has(' ') || inputNow < jumpLatchUntil;
     for (let slot = 0; slot < 9; slot++) {
