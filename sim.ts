@@ -581,7 +581,10 @@ export default defineSim({
       let forward = -p.move[1];
       const moveLength = Math.sqrt(strafe * strafe + forward * forward);
       if (moveLength > 1) { strafe /= moveLength; forward /= moveLength; }
-      const speed = 0.145;
+      // About 3.6 blocks/second at 20 Hz, closer to familiar voxel-game walking.
+      const speed = 0.18;
+      const previousX = p.x;
+      const previousZ = p.z;
       const dx = (Math.sin(p.yaw) * forward + Math.cos(p.yaw) * strafe) * speed;
       const dz = (-Math.cos(p.yaw) * forward + Math.sin(p.yaw) * strafe) * speed;
 
@@ -591,6 +594,9 @@ export default defineSim({
       const nextZ = p.z + dz;
       if (canOccupy(state.blocks, p.x, p.y, nextZ)) p.z = nextZ;
       else if (p.grounded && canOccupy(state.blocks, p.x, p.y + 1, nextZ)) { p.z = nextZ; p.y += 1; }
+      // Expose resolved horizontal velocity for render-side prediction and motion animation.
+      p.vx = (p.x - previousX) * ctx.tickRate;
+      p.vz = (p.z - previousZ) * ctx.tickRate;
 
       // Buffer the jump for a few ticks so a press just before landing never gets lost.
       // There is no jump cooldown; a fresh press can trigger as soon as the player is grounded.
@@ -599,7 +605,8 @@ export default defineSim({
       if (p.grounded) p.coyoteTicks = 3;
       else if (p.coyoteTicks > 0) p.coyoteTicks--;
       if (p.jumpBuffer > 0 && (p.grounded || p.coyoteTicks > 0)) {
-        p.vy = 0.44;
+        // A slightly stronger launch is more visible in first person at a 20 Hz tick rate.
+        p.vy = 0.46;
         p.grounded = false;
         p.coyoteTicks = 0;
         p.jumpBuffer = 0;

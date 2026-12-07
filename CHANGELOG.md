@@ -28,3 +28,11 @@ The GitHub repository is intentionally unchanged. Import the full project ZIP ma
 - Pinned package tarball locations and integrity hashes; verified that the lockfile matches `npm/package.json` using `npm install --package-lock-only --offline`.
 - Validated the JSON manifests, required paths, simulation/server restricted-API scan, and TypeScript syntax/transpile checks.
 - The actual modd.io build and server-side Security Check have not been run from this environment; the platform still needs to process the imported project.
+
+## Moddcraft V0.1 ALPHA — movement hotfix
+
+- Latched short keyboard/touch jump requests to avoid losing button taps between 20 Hz simulation ticks.
+- Adjusted jump impulse and gravity for a more visible jump arc, and increased walking speed to 3.6 blocks/second.
+- Smoothed first-person camera translation and added subtle walk bob without smoothing mouse-look.
+- Added arm/leg walk animation to other players and redrew the first-person arm at a smaller scale with a cleaner palm/thumb silhouette.
+- Throttled inventory/HUD DOM updates, reused Three.js sky/camera objects, lowered the maximum world render pixel ratio to 1.25, and capped the small PixiJS 3D preview to 30 FPS.

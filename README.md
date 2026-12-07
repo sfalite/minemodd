@@ -83,3 +83,12 @@ Keep the folder structure intact when importing the project. The game entry is `
 - The Security Check/review is controlled by the modd.io platform. A ZIP cannot start that server-side process by itself; the official build/publish flow starts build/tests and then the automatic review. The package has not been published from this workspace.
 - The missing `npm/package-lock.json` from the previous archive has been added with locked versions and verified integrity hashes for the renderer dependency tree. Its consistency with `npm/package.json` was validated locally.
 - The development environment could not resolve `registry.npmjs.org`, so the full dependency installation and official modd.io build could not be run here. Do not treat local static checks as a successful platform Security Check.
+
+## V0.1 ALPHA hotfix — movement and first-person feel
+
+- Local camera translation is interpolated between the deterministic 20 Hz movement steps; look input remains immediate.
+- Keyboard and touch jump are briefly latched so a short button press cannot be missed between simulation ticks. Jump arc is more visible, and walking speed is closer to a typical voxel survival game.
+- Remote player arms and legs animate while walking. The first-person arm is smaller, moved further from the camera, and now has a clearer sleeve, cuff, palm and thumb with walking/mining motion.
+- The HUD is updated at 10 Hz instead of rewriting every slot on every display frame; the Three.js render target is capped at 1.25 device pixel ratio and the small PixiJS 3D preview at 30 FPS.
+
+The project remains **Moddcraft V0.1 ALPHA**. These local changes have not been pushed to GitHub. Browser play and modd.io's official build/Security Check still need to be verified in the platform.
