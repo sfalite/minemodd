@@ -24,6 +24,7 @@ A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining 
 - Craft planks, sticks, a crafting table, a wooden pickaxe and a stone pickaxe.
 - Day/night lighting, 20-point health and hunger HUD bars above the hotbar, occasional apple drops from leaves and right-click eating, coordinates, FPS, touch controls, a blocky first-person hand and a live 3D item preview.
 - Separate simulation, Three.js renderer, PixiJS 3D preview, item metadata and UI modules.
+- In-game server browser opened with M or the Servers button. It lists region groups from the modd.io SDK, prioritizes the nearest region, displays player counts, supports joining available rooms, refreshing, quick play and creating a server in the selected region.
 
 ## Controls
 
@@ -37,6 +38,10 @@ A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining 
 | Place selected block | Hold right mouse button | Hold Place |
 | Select hotbar slot | 1–9 or click a slot | Tap a slot |
 | Open crafting | E or Crafting button | Crafting button |
+| Open server browser | M or Servers button | Servers button |
+| Join a listed server | Select a region, then Join | Servers button; tap a region and server |
+| Quick play | Server browser → Quick play | Server browser → Quick play |
+| Create a server | Server browser → New server | Server browser → New server |
 
 ## Project layout
 
@@ -65,3 +70,10 @@ The third-party packages listed in `npm/package.json` must be installed/bundled 
 ## Import notes
 
 Keep the folder structure intact when importing the project. The game entry is `client/index.html`, with `client/main.ts` bundled as `main.js` by modd.io. The ZIP is a local project package only: no files were pushed to GitHub.
+
+## Import and Security Check
+
+- For an import into an existing modd.io project, copy the contents of this project folder into the game's project root. `moddio.json`, `sim.ts`, `server.ts`, `client/` and `npm/` must be directly at that root, not nested inside another `minemodd/` directory.
+- The in-game server browser uses `pageRooms()` and `switchRoom()` from `@moddio/client/browser`, as documented by the modd.io SDK.
+- The Security Check/review is controlled by the modd.io platform. A ZIP cannot start that server-side process by itself; the official build/publish flow starts build/tests and then the automatic review. The package has not been published from this workspace.
+- The development environment could not resolve `registry.npmjs.org`, so dependency installation and the official modd.io build could not be run here. Do not treat local static checks as a successful platform Security Check.

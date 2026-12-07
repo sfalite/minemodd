@@ -12,3 +12,12 @@
 - Kept all block dimensions at exactly 1 × 1 × 1.
 
 The GitHub repository is intentionally unchanged. Import the full project ZIP manually. The official modd.io build/review still needs to be run after importing because this development environment did not install the npm dependencies.
+
+## Server browser and project validation
+
+- Added a dedicated server browser reachable with the M key and an in-game Servers button.
+- Added region tabs populated from the platform response, with the nearest region first.
+- Added live refresh, current server status, occupancy/full labels, Join actions, Quick Play, and New Server actions scoped to the chosen region.
+- Added a local-dev fallback so the single regionless dev room is visible and unsupported region switching is explained instead of showing an empty list.
+- Added playersPerRoom and tickRate to moddio.json to match the simulation settings.
+- No GitHub files were changed. Platform-side Security Check/review still must be triggered by modd.io after import/publish; source files cannot force the platform UI to launch it.

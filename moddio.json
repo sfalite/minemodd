@@ -5,5 +5,7 @@
   "server": "server.ts",
   "client": "client/index.html",
   "products": [],
-  "game": "minemodd"
+  "game": "minemodd",
+  "playersPerRoom": 16,
+  "tickRate": 20
 }
