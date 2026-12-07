@@ -4,9 +4,9 @@
  */
 import { defineSim } from '@moddio/sim';
 
-const WORLD_W = 48;
-const WORLD_D = 48;
-const WORLD_H = 24;
+const WORLD_W = 64;
+const WORLD_D = 64;
+const WORLD_H = 32;
 const CHUNK_SIZE = 8;
 const CHUNKS_PER_AXIS = WORLD_W / CHUNK_SIZE;
 const PLAYER_HEIGHT = 1.8;
@@ -31,6 +31,7 @@ const COAL = 12;
 const STICKS = 13;
 const WOODEN_PICKAXE = 14;
 const STONE_PICKAXE = 15;
+const APPLE = 16;
 const BEDROCK = 17;
 
 type Player = {
@@ -46,6 +47,8 @@ type Player = {
   move: [number, number];
   jumpHeld: boolean;
   jumpRequested: boolean;
+  jumpBuffer: number;
+  coyoteTicks: number;
   mine: boolean;
   place: boolean;
   craft: number;
@@ -53,6 +56,10 @@ type Player = {
   slots: number[];
   counts: number[];
   health: number;
+  hunger: number;
+  hungerTimer: number;
+  starvationTimer: number;
+  regenTimer: number;
   grounded: boolean;
   fallTop: number;
   actionCooldown: number;
@@ -297,60 +304,134 @@ function dropFor(block: number): number {
   return block;
 }
 
+function smoothStep(value: number): number {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
+
+function sampleHeightGrid(grid: number[][], x: number, z: number, spacing: number): number {
+  const maxX = grid.length - 1;
+  const maxZ = grid[0].length - 1;
+  const gridX = Math.min(maxX - 1, Math.floor(x / spacing));
+  const gridZ = Math.min(maxZ - 1, Math.floor(z / spacing));
+  const tx = smoothStep((x - gridX * spacing) / spacing);
+  const tz = smoothStep((z - gridZ * spacing) / spacing);
+  const a = grid[gridX][gridZ] * (1 - tx) + grid[gridX + 1][gridZ] * tx;
+  const b = grid[gridX][gridZ + 1] * (1 - tx) + grid[gridX + 1][gridZ + 1] * tx;
+  return a * (1 - tz) + b * tz;
+}
+
+function biomeAt(x: number, z: number, height: number): 'desert' | 'plains' | 'snow' {
+  if (x < 19 && z > 27 && !(Math.abs(x - 32) < 10 && Math.abs(z - 32) < 10)) return 'desert';
+  if ((x > 41 && z < 28) || (height >= 15 && x > 28)) return 'snow';
+  return 'plains';
+}
+
 function makeWorld(rng: () => number): Uint8Array {
   const blocks = new Uint8Array(WORLD_W * WORLD_D * WORLD_H);
-  const heights: number[][] = Array.from({ length: WORLD_W }, () => Array<number>(WORLD_D).fill(0));
+  const heights: number[][] = Array.from({ length: WORLD_W }, () => Array<number>(WORLD_D).fill(10));
+
+  // Broad control points plus a smaller, softer detail grid produce connected hills
+  // rather than independently randomized columns with abrupt 1–3 block spikes.
+  const macroSpacing = 8;
+  const detailSpacing = 4;
+  const macro: number[][] = Array.from(
+    { length: Math.ceil(WORLD_W / macroSpacing) + 1 },
+    () => Array<number>(Math.ceil(WORLD_D / macroSpacing) + 1).fill(0),
+  );
+  const detail: number[][] = Array.from(
+    { length: Math.ceil(WORLD_W / detailSpacing) + 1 },
+    () => Array<number>(Math.ceil(WORLD_D / detailSpacing) + 1).fill(0),
+  );
+  for (let gx = 0; gx < macro.length; gx++) {
+    for (let gz = 0; gz < macro[gx].length; gz++) macro[gx][gz] = Math.floor(rng() * 7) - 3;
+  }
+  for (let gx = 0; gx < detail.length; gx++) {
+    for (let gz = 0; gz < detail[gx].length; gz++) detail[gx][gz] = Math.floor(rng() * 3) - 1;
+  }
 
   for (let x = 0; x < WORLD_W; x++) {
     for (let z = 0; z < WORLD_D; z++) {
-      const h = 7 + Math.floor(rng() * 4);
+      const broad = sampleHeightGrid(macro, x, z, macroSpacing);
+      const small = sampleHeightGrid(detail, x, z, detailSpacing) * 0.65;
+      const mountainDistance = Math.sqrt((x - 51) * (x - 51) + (z - 15) * (z - 15));
+      const mountain = Math.max(0, 1 - mountainDistance / 23) * 3.2;
+      let h = Math.max(6, Math.min(18, Math.round(10 + broad + small + mountain)));
+
+      // A deliberately flat, safe central clearing for player spawns.
+      const spawnDistance = Math.sqrt((x - 32) * (x - 32) + (z - 32) * (z - 32));
+      if (spawnDistance <= 5) h = 10;
+      else if (spawnDistance < 11) {
+        const blend = smoothStep((spawnDistance - 5) / 6);
+        h = Math.round(10 * (1 - blend) + h * blend);
+      }
       heights[x][z] = h;
-      const biome = x < 9 ? 0 : x >= 39 ? 2 : 1; // desert, plains, snowy hills
+      const biome = biomeAt(x, z, h);
       for (let y = 0; y <= h; y++) {
         let type = STONE;
         if (y === 0) type = BEDROCK;
-        else if (y === h) type = biome === 0 ? SAND : biome === 2 ? SNOW : GRASS;
-        else if (y >= h - 2) type = biome === 0 ? SAND : DIRT;
-        else if (y < h - 2 && y > 0 && rng() < 0.035) type = COAL_ORE;
+        else if (y === h) type = biome === 'desert' ? SAND : biome === 'snow' ? SNOW : GRASS;
+        else if (y >= h - (biome === 'desert' ? 4 : 2)) type = biome === 'desert' ? SAND : DIRT;
+        else if (y < h - 3 && rng() < 0.024) type = COAL_ORE;
         setBlock(blocks, x, y, z, type);
       }
+      // A short bedrock rim marks the edge without making a huge artificial wall.
       if (x === 0 || z === 0 || x === WORLD_W - 1 || z === WORLD_D - 1) {
-        for (let y = 1; y < WORLD_H; y++) setBlock(blocks, x, y, z, BEDROCK);
+        const wallTop = Math.min(WORLD_H - 1, h);
+        for (let y = 1; y <= wallTop; y++) setBlock(blocks, x, y, z, BEDROCK);
       }
     }
   }
 
-  // Scatter small trees across the plains, leaving the spawn area clear.
-  for (let x = 10; x < 38; x++) {
-    for (let z = 2; z < WORLD_D - 2; z++) {
-      const nearSpawn = Math.abs(x - 24) < 4 && Math.abs(z - 24) < 4;
-      if (nearSpawn || rng() >= 0.035) continue;
+  // Forests follow the plains and snowy foothills; deserts stay mostly open.
+  // A spacing check prevents overlapping trunks and giant tangled canopies.
+  const treeCenters: { x: number; z: number }[] = [];
+  for (let x = 4; x < WORLD_W - 4; x++) {
+    for (let z = 4; z < WORLD_D - 4; z++) {
       const ground = heights[x][z];
-      const trunkHeight = 3 + Math.floor(rng() * 2);
-      for (let y = ground + 1; y <= ground + trunkHeight; y++) setBlock(blocks, x, y, z, LOG);
+      const biome = biomeAt(x, z, ground);
+      const spawnDistance = Math.sqrt((x - 32) * (x - 32) + (z - 32) * (z - 32));
+      if (spawnDistance < 8) continue;
+      const chance = biome === 'desert' ? 0.002 : biome === 'snow' ? 0.018 : 0.027;
+      if (rng() >= chance) continue;
+      const surface = blockAt(blocks, x, ground, z);
+      if (surface !== GRASS && surface !== SNOW) continue;
+      let tooClose = false;
+      for (const tree of treeCenters) {
+        const dx = tree.x - x, dz = tree.z - z;
+        if (dx * dx + dz * dz < 25) { tooClose = true; break; }
+      }
+      if (tooClose) continue;
+      treeCenters.push({ x, z });
+      const trunkHeight = biome === 'snow' ? 4 + Math.floor(rng() * 3) : 3 + Math.floor(rng() * 3);
+      for (let y = ground + 1; y <= ground + trunkHeight && y < WORLD_H - 2; y++) setBlock(blocks, x, y, z, LOG);
       const crownY = ground + trunkHeight;
-      for (let dx = -2; dx <= 2; dx++) {
-        for (let dz = -2; dz <= 2; dz++) {
-          for (let dy = -1; dy <= 2; dy++) {
-            if (Math.abs(dx) + Math.abs(dz) + Math.max(0, dy) > 4) continue;
+      const radius = biome === 'snow' ? 2 : 2;
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dz = -radius; dz <= radius; dz++) {
+          for (let dy = -2; dy <= 2; dy++) {
+            if (Math.abs(dx) + Math.abs(dz) + Math.max(0, dy) > (biome === 'snow' ? 4 : 5)) continue;
             if (dx === 0 && dz === 0 && dy <= 0) continue;
             const tx = x + dx, ty = crownY + dy, tz = z + dz;
-            if (inside(tx, ty, tz) && blockAt(blocks, tx, ty, tz) === AIR) setBlock(blocks, tx, ty, tz, LEAVES);
+            if (inside(tx, ty, tz) && tx > 0 && tx < WORLD_W - 1 && tz > 0 && tz < WORLD_D - 1 && blockAt(blocks, tx, ty, tz) === AIR) setBlock(blocks, tx, ty, tz, LEAVES);
           }
         }
       }
     }
   }
 
-  // A few shallow, compact caves under the hills.
-  for (let cave = 0; cave < 7; cave++) {
-    const cx = 4 + Math.floor(rng() * (WORLD_W - 8));
-    const cz = 4 + Math.floor(rng() * (WORLD_D - 8));
-    const cy = 2 + Math.floor(rng() * 4);
-    for (let dx = -2; dx <= 2; dx++) {
-      for (let dz = -2; dz <= 2; dz++) {
+  // Small underground cave pockets; never punch through bedrock or the spawn clearing.
+  for (let cave = 0; cave < 14; cave++) {
+    const cx = 5 + Math.floor(rng() * (WORLD_W - 10));
+    const cz = 5 + Math.floor(rng() * (WORLD_D - 10));
+    const spawnDistance = Math.sqrt((cx - 32) * (cx - 32) + (cz - 32) * (cz - 32));
+    if (spawnDistance < 10) continue;
+    const cy = 3 + Math.floor(rng() * 5);
+    const radius = 2 + Math.floor(rng() * 2);
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
         for (let dy = -1; dy <= 1; dy++) {
-          if (dx * dx + dz * dz + dy * dy * 2 > 5) continue;
+          if (dx * dx + dz * dz + dy * dy * 2 > radius * radius) continue;
           const tx = cx + dx, ty = cy + dy, tz = cz + dz;
           if (ty > 0 && blockAt(blocks, tx, ty, tz) === STONE) setBlock(blocks, tx, ty, tz, AIR);
         }
@@ -367,11 +448,15 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     vx: 0, vy: 0, vz: 0,
     yaw: 0, pitch: 0,
     move: [0, 0],
-    jumpHeld: false, jumpRequested: false, mine: false, place: false, craft: 0,
+    jumpHeld: false, jumpRequested: false, jumpBuffer: 0, coyoteTicks: 0, mine: false, place: false, craft: 0,
     selected: 0,
     slots: Array<number>(9).fill(AIR),
     counts: Array<number>(9).fill(0),
     health: 20,
+    hunger: 20,
+    hungerTimer: 0,
+    starvationTimer: 0,
+    regenTimer: 0,
     grounded: false,
     fallTop: y,
     actionCooldown: 0,
@@ -405,14 +490,14 @@ export default defineSim({
   },
 
   join(state, id, ctx, info) {
-    let sx = 24;
-    let sz = 24;
+    let sx = 32;
+    let sz = 32;
     // If a later map edit blocks the usual spawn, find a clear column nearby.
-    for (let radius = 0; radius < 8; radius++) {
+    for (let radius = 0; radius < 12; radius++) {
       let found = false;
       for (let dx = -radius; dx <= radius && !found; dx++) {
         for (let dz = -radius; dz <= radius && !found; dz++) {
-          const x = 24 + dx, z = 24 + dz;
+          const x = 32 + dx, z = 32 + dz;
           if (x < 2 || x >= WORLD_W - 2 || z < 2 || z >= WORLD_D - 2) continue;
           const y = highestBlock(state.blocks, x, z) + 1;
           const occupiedByPlayer = Object.keys(state.players).some((otherId) => {
@@ -451,7 +536,7 @@ export default defineSim({
     p.place = input.buttons.place;
   },
 
-  step(state) {
+  step(state, ctx) {
     state.time++;
     for (const id of Object.keys(state.players).sort()) {
       const p = state.players[id];
@@ -459,6 +544,32 @@ export default defineSim({
       p.pitch = Math.max(-1.45, Math.min(1.45, p.pitch));
       if (p.actionCooldown > 0) p.actionCooldown--;
       if (p.hurtCooldown > 0) p.hurtCooldown--;
+
+      // One hunger point every 60 seconds of real game time. Apples dropped by leaves restore it.
+      p.hungerTimer++;
+      if (p.hungerTimer >= 1200) {
+        p.hungerTimer = 0;
+        if (p.hunger > 0) p.hunger--;
+      }
+      if (p.hunger === 0) {
+        p.starvationTimer++;
+        if (p.starvationTimer >= 100) {
+          p.starvationTimer = 0;
+          p.health = Math.max(1, p.health - 1);
+        }
+      } else {
+        p.starvationTimer = 0;
+      }
+      if (p.hunger >= 18 && p.health < 20) {
+        p.regenTimer++;
+        if (p.regenTimer >= 300) {
+          p.regenTimer = 0;
+          p.health = Math.min(20, p.health + 1);
+          p.hunger = Math.max(0, p.hunger - 1);
+        }
+      } else {
+        p.regenTimer = 0;
+      }
 
       if (p.craft > 0) {
         craft(p, p.craft, state.time);
@@ -481,12 +592,21 @@ export default defineSim({
       if (canOccupy(state.blocks, p.x, p.y, nextZ)) p.z = nextZ;
       else if (p.grounded && canOccupy(state.blocks, p.x, p.y + 1, nextZ)) { p.z = nextZ; p.y += 1; }
 
-      if (p.jumpRequested && p.grounded) {
-        p.vy = 0.42;
-        p.grounded = false;
-        p.fallTop = p.y;
-      }
+      // Buffer the jump for a few ticks so a press just before landing never gets lost.
+      // There is no jump cooldown; a fresh press can trigger as soon as the player is grounded.
+      if (p.jumpRequested) p.jumpBuffer = 5;
       p.jumpRequested = false;
+      if (p.grounded) p.coyoteTicks = 3;
+      else if (p.coyoteTicks > 0) p.coyoteTicks--;
+      if (p.jumpBuffer > 0 && (p.grounded || p.coyoteTicks > 0)) {
+        p.vy = 0.44;
+        p.grounded = false;
+        p.coyoteTicks = 0;
+        p.jumpBuffer = 0;
+        p.fallTop = p.y;
+      } else if (p.jumpBuffer > 0) {
+        p.jumpBuffer--;
+      }
       p.vy = Math.max(-0.7, p.vy - 0.055);
       const nextY = p.y + p.vy;
       const wasGrounded = p.grounded;
@@ -518,7 +638,7 @@ export default defineSim({
       }
 
       if (p.health <= 0 || p.y < -5) {
-        const sx = 24, sz = 24;
+        const sx = 32, sz = 32;
         p.x = sx + 0.5; p.z = sz + 0.5;
         p.y = highestBlock(state.blocks, sx, sz) + 1;
         p.vx = 0; p.vy = 0; p.vz = 0;
@@ -542,10 +662,10 @@ export default defineSim({
             } else {
               setWorldBlock(state, hit.x, hit.y, hit.z, AIR);
               if (drop !== AIR) addItem(p, drop, 1);
-              if (hit.type === LEAVES && drop === LEAVES) {
-                // A small extra chance of sticks from leaves, using the deterministic room RNG is intentionally omitted.
-              }
               setNotice(p, `Mined ${drop === COAL ? 'coal' : hit.type === LOG ? 'wood' : 'block'}`, state.time);
+              if (hit.type === LEAVES && ctx.rng() < 0.16 && addItem(p, APPLE, 1) === 0) {
+                setNotice(p, 'Found an apple! Right-click to eat it', state.time);
+              }
               p.actionCooldown = hasPickaxe ? 2 : 5;
             }
           }
@@ -554,14 +674,21 @@ export default defineSim({
         }
       } else if (p.actionCooldown === 0 && p.place) {
         const item = selectedItem(p);
-        const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS;
-        if (placeable && p.counts[p.selected] > 0) {
-          const hit = traceBlock(state, p);
-          if (hit && canPlaceAt(state, p, hit.placeX, hit.placeY, hit.placeZ)) {
-            setWorldBlock(state, hit.placeX, hit.placeY, hit.placeZ, item);
-            p.counts[p.selected]--;
-            if (p.counts[p.selected] <= 0) { p.counts[p.selected] = 0; p.slots[p.selected] = AIR; }
-            setNotice(p, `Placed ${item === PLANKS ? 'planks' : 'block'}`, state.time);
+        if (item === APPLE && p.counts[p.selected] > 0 && p.hunger < 20) {
+          p.hunger = Math.min(20, p.hunger + 6);
+          p.counts[p.selected]--;
+          if (p.counts[p.selected] <= 0) { p.counts[p.selected] = 0; p.slots[p.selected] = AIR; }
+          setNotice(p, 'Ate an apple (+6 hunger)', state.time);
+        } else {
+          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS;
+          if (placeable && p.counts[p.selected] > 0) {
+            const hit = traceBlock(state, p);
+            if (hit && canPlaceAt(state, p, hit.placeX, hit.placeY, hit.placeZ)) {
+              setWorldBlock(state, hit.placeX, hit.placeY, hit.placeZ, item);
+              p.counts[p.selected]--;
+              if (p.counts[p.selected] <= 0) { p.counts[p.selected] = 0; p.slots[p.selected] = AIR; }
+              setNotice(p, `Placed ${item === PLANKS ? 'planks' : 'block'}`, state.time);
+            }
           }
         }
         p.actionCooldown = 3;

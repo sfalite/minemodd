@@ -15,14 +15,14 @@ A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining 
 
 ## Current features
 
-- Procedurally generated voxel landscape with grassland, desert and snowy regions, trees, coal ore, shallow caves and bedrock.
+- 64×64 procedurally generated voxel landscape with smooth connected hills, a flat safe spawn clearing, grassland, desert and snowy regions, forests, coal ore, shallow caves and bedrock. All block geometry remains exactly 1×1×1.
 - Multiplayer players in the same room with simple blocky avatars.
 - First-person WASD movement, mouse look, collision, jumping, falling and fall damage.
 - Camera rotation is driven by the local mouse-look angles instead of interpolated state angles, preventing the long-way-around spin when yaw crosses the +/-PI boundary.
-- Jump now reacts to a button press edge, has a stronger launch and snaps to block surfaces on landing; holding the touch jump button should not auto-bounce the player.
+- Jump has no cooldown, includes a small input buffer and short coyote-time grace window, and snaps cleanly to block surfaces on landing.
 - Mine blocks, collect drops, place blocks, select nine hotbar slots and manage stacks.
 - Craft planks, sticks, a crafting table, a wooden pickaxe and a stone pickaxe.
-- Day/night lighting, health, coordinates, FPS, touch movement, on-screen touch actions and a live 3D item preview.
+- Day/night lighting, 20-point health and hunger HUD bars above the hotbar, occasional apple drops from leaves and right-click eating, coordinates, FPS, touch controls, a blocky first-person hand and a live 3D item preview.
 - Separate simulation, Three.js renderer, PixiJS 3D preview, item metadata and UI modules.
 
 ## Controls
@@ -33,6 +33,7 @@ A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining 
 | Look | Click the world to capture the mouse, then move it | Drag on the right side of the world |
 | Jump | Space (press once) | Tap Jump |
 | Mine | Hold left mouse button | Hold Mine |
+| Eat apple | Right-click with an apple selected | Tap Place with an apple selected |
 | Place selected block | Hold right mouse button | Hold Place |
 | Select hotbar slot | 1–9 or click a slot | Tap a slot |
 | Open crafting | E or Crafting button | Crafting button |
