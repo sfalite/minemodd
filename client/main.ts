@@ -58,6 +58,36 @@ let lastTouchY: number | null = null;
 let lastMouseX: number | null = null;
 let lastMouseY: number | null = null;
 
+// Make sure the game canvas owns keyboard focus after the player clicks the world
+// or returns to the game tab. This is especially important when modd.io embeds the
+// client in an iframe: the first movement keys can otherwise be swallowed by the host.
+function focusGameCanvas(): void {
+  if (document.visibilityState !== 'visible') return;
+  try {
+    if (document.activeElement !== canvas) canvas.focus({ preventScroll: true });
+  } catch {
+    canvas.focus();
+  }
+}
+canvas.addEventListener('pointerdown', focusGameCanvas);
+window.addEventListener('focus', () => {
+  focusGameCanvas();
+  lastMouseX = null;
+  lastMouseY = null;
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    focusGameCanvas();
+    lastMouseX = null;
+    lastMouseY = null;
+  } else {
+    keyboardDown.clear();
+    rawMouseDown[0] = false;
+    rawMouseDown[1] = false;
+    rawMouseDown[2] = false;
+  }
+});
+
 const ui = createUI(
   (slot) => { selectedSlot = slot; },
   (recipe) => { craftAction = recipe; ui.setCraftOpen(false); },
@@ -75,9 +105,13 @@ function wrapYaw(value: number): number {
 
 // Mouse-look uses pointer lock on desktop. Touch uses the right-side drag read by controls().
 canvas.addEventListener('mousedown', (event) => {
+  focusGameCanvas();
   if (!input.touch && event.button === 0 && document.pointerLockElement !== canvas) {
     try { void canvas.requestPointerLock?.(); } catch { /* Drag-look remains available as a fallback. */ }
   }
+});
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === canvas) focusGameCanvas();
 });
 document.addEventListener('mousemove', (event) => {
   if (document.pointerLockElement === canvas) {
@@ -90,7 +124,7 @@ document.addEventListener('mousemove', (event) => {
   lastMouseX = event.clientX;
   lastMouseY = event.clientY;
 });
-window.addEventListener('keydown', (event) => {
+document.addEventListener('keydown', (event) => {
   const target = event.target;
   const isTyping = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable);
@@ -115,11 +149,11 @@ window.addEventListener('keydown', (event) => {
     if (!event.repeat && !isTyping) ui.toggleCraft();
   }
   if (event.key === ' ' || event.key.startsWith('Arrow')) event.preventDefault();
-});
-window.addEventListener('keyup', (event) => {
+}, true);
+document.addEventListener('keyup', (event) => {
   keyboardDown.delete(event.key.toLowerCase());
   if (event.code === 'Space') keyboardDown.delete(' ');
-});
+}, true);
 window.addEventListener('blur', () => {
   keyboardDown.clear();
   rawMouseDown[0] = false;
