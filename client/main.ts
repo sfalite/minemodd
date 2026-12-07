@@ -30,6 +30,10 @@ try {
 }
 
 const input = controls(canvas);
+// Use direct browser input for desktop as a fallback to the SDK controls listeners.
+// Camera-look already uses raw browser events; movement/mining should use the same reliable path.
+const keyboardDown = new Set<string>();
+const rawMouseDown = [false, false, false];
 let blockPreview: Awaited<ReturnType<typeof createBlockPreview>> | null = null;
 const previewHost = document.getElementById('block-preview');
 if (previewHost) {
@@ -89,6 +93,13 @@ window.addEventListener('keydown', (event) => {
   const target = event.target;
   const isTyping = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable);
+  if (!isTyping) {
+    keyboardDown.add(event.key.toLowerCase());
+    if (event.code === 'Space') {
+      keyboardDown.add(' ');
+      jumpLatchUntil = Math.max(jumpLatchUntil, performance.now() + 140);
+    }
+  }
   if (!isTyping && (event.key === 'm' || event.key === 'M') && !event.repeat) {
     event.preventDefault();
     serverMenu.toggle();
@@ -103,6 +114,24 @@ window.addEventListener('keydown', (event) => {
     if (!event.repeat && !isTyping) ui.toggleCraft();
   }
   if (event.key === ' ' || event.key.startsWith('Arrow')) event.preventDefault();
+});
+window.addEventListener('keyup', (event) => {
+  keyboardDown.delete(event.key.toLowerCase());
+  if (event.code === 'Space') keyboardDown.delete(' ');
+});
+window.addEventListener('blur', () => {
+  keyboardDown.clear();
+  rawMouseDown[0] = false;
+  rawMouseDown[1] = false;
+  rawMouseDown[2] = false;
+});
+document.addEventListener('mousedown', (event) => {
+  if (event.button < 0 || event.button > 2) return;
+  if (event.target !== canvas && document.pointerLockElement !== canvas) return;
+  rawMouseDown[event.button] = true;
+});
+window.addEventListener('mouseup', (event) => {
+  if (event.button >= 0 && event.button <= 2) rawMouseDown[event.button] = false;
 });
 
 function bindHold(id: string, setter: (value: boolean) => void) {
@@ -132,12 +161,18 @@ let lastFpsTime = performance.now();
 
 const game = await playInWorker({
   input: () => {
-    const [mx, my] = input.move();
+    const [sdkMx, sdkMy] = input.move();
+    const rawMx = (keyboardDown.has('d') || keyboardDown.has('arrowright') ? 1 : 0) -
+      (keyboardDown.has('a') || keyboardDown.has('arrowleft') ? 1 : 0);
+    const rawMy = (keyboardDown.has('s') || keyboardDown.has('arrowdown') ? 1 : 0) -
+      (keyboardDown.has('w') || keyboardDown.has('arrowup') ? 1 : 0);
+    // Desktop uses raw keyboard state; touch devices keep the SDK's virtual joystick.
+    const mx = input.touch ? sdkMx : rawMx;
+    const my = input.touch ? sdkMy : rawMy;
     const inputNow = performance.now();
-    if (input.pressed(' ')) jumpLatchUntil = Math.max(jumpLatchUntil, inputNow + 140);
-    const jumpButton = touchJump || inputNow < jumpLatchUntil;
+    const jumpButton = touchJump || keyboardDown.has(' ') || inputNow < jumpLatchUntil;
     for (let slot = 0; slot < 9; slot++) {
-      if (input.pressed(String(slot + 1))) selectedSlot = slot;
+      if (keyboardDown.has(String(slot + 1)) || input.pressed(String(slot + 1))) selectedSlot = slot;
     }
     if (input.touch) {
       const mouse = input.mouse;
@@ -155,8 +190,8 @@ const game = await playInWorker({
     }
     const craft = craftAction;
     craftAction = 0;
-    const mineAction = input.mouse.buttons[0] || touchMine;
-    const placeAction = input.mouse.buttons[2] || touchPlace;
+    const mineAction = rawMouseDown[0] || input.mouse.buttons[0] || touchMine;
+    const placeAction = rawMouseDown[2] || input.mouse.buttons[2] || touchPlace;
     renderer.setHandAction(mineAction || placeAction);
     return {
       move: [Math.max(-127, Math.min(127, Math.round(mx * 127))), Math.max(-127, Math.min(127, Math.round(my * 127)))],
