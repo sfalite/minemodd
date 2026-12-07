@@ -1,16 +1,15 @@
 # MineModd: a modd.io voxel sandbox
 
-This folder is a multiplayer game on modd.io. `llms.txt` contains the SDK reference.
+This folder is a multiplayer game project for modd.io. `llms.txt` contains the SDK reference.
 
-- `sim.ts` contains deterministic world generation, block interactions, movement, inventory and crafting.
-- `client/` contains the WebGL voxel renderer, HUD, hotbar and controls.
-- `server.ts` is reserved for future server-only hooks.
+- `sim.ts` contains deterministic world generation, block interactions, inventory, crafting and movement.
+- `client/renderer.ts` uses Three.js for the primary 3D voxel world.
+- `client/pixi-preview.ts` uses PixiJS 3D for a selected-item preview on a separate small canvas.
+- `client/main.ts` connects the renderer and input to the modd.io SDK.
+- `client/ui.ts` contains the HUD and crafting UI.
+- `server.ts` is reserved for server-only hooks.
 - `moddio.json` keeps the existing game slug `minemodd`.
 
-The game uses only bundled project files and the modd.io SDK. It does not load assets from a CDN.
-The simulation uses `ctx.rng()` for generated terrain and must remain deterministic across JavaScript engines.
-Players can play with keyboard/mouse or touch controls; keep the HUD readable on narrow screens.
+Third-party npm dependencies are listed in `npm/package.json` and must be bundled locally by the modd.io build. Never load runtime libraries or assets from a CDN. The simulation must remain deterministic across JavaScript engines; use `ctx.rng()` instead of `Math.random()` in the simulation.
 
-When a local modd.io SDK environment is available, run `npx moddio test` after rule changes and
-`npx moddio play --players 2 --seconds 12 --shots 3,8` to inspect multiplayer movement and rendering.
-Do not modify the linked GitHub repository as part of preparing a downloadable project package.
+Do not modify the linked GitHub repository when preparing a downloadable project package. When the CLI and dependencies are available, run `npx moddio test` and `npx moddio play --players 2 --seconds 12 --shots 3,8` after edits.

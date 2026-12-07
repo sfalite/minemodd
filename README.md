@@ -1,25 +1,37 @@
-# MineModd — Voxel Survival
+# MineModd V0.1 ALPHA — Voxel Survival
 
-A modd.io multiplayer sandbox inspired by the block-building and mining loop of Minecraft. This is an original, lightweight voxel implementation rather than a copy of Minecraft's proprietary code or assets.
+A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining loop. This is an original voxel implementation, not a copy of Minecraft's proprietary code or assets.
+
+## Version
+
+**V0.1 ALPHA** — an early playable foundation. Browser and modd.io runtime validation is still needed after importing.
+
+## Rendering engines
+
+- **Three.js 0.187.0** renders the first-person voxel world, terrain chunks, lighting, fog and other player avatars.
+- **PixiJS 3D (`pixi.js` 8.23.0 + `@pixi/3d` 0.1.0)** renders the rotating 3D preview of the selected hotbar item in a small transparent canvas over the game.
+- The renderers use separate canvases to avoid WebGL state collisions. PixiJS preview failure is handled as optional; it should not stop the Three.js world from starting.
+- `npm/package.json` records the third-party packages that the modd.io build must bundle. All imports are local package imports; the game does not load scripts or assets from a CDN.
 
 ## Current features
 
-- First-person 3D voxel world rendered with WebGL, without a 3D CDN or external image assets.
-- Procedurally generated grassland, desert and snowy regions, trees, coal ore, shallow caves and a bedrock boundary.
-- Multiplayer players in the same room, with simple blocky avatars for other players.
-- WASD movement, mouse look, jumping, collision, falling and fall damage.
+- Procedurally generated voxel landscape with grassland, desert and snowy regions, trees, coal ore, shallow caves and bedrock.
+- Multiplayer players in the same room with simple blocky avatars.
+- First-person WASD movement, mouse look, collision, jumping, falling and fall damage.
+- Camera rotation is driven by the local mouse-look angles instead of interpolated state angles, preventing the long-way-around spin when yaw crosses the +/-PI boundary.
+- Jump now reacts to a button press edge, has a stronger launch and snaps to block surfaces on landing; holding the touch jump button should not auto-bounce the player.
 - Mine blocks, collect drops, place blocks, select nine hotbar slots and manage stacks.
 - Craft planks, sticks, a crafting table, a wooden pickaxe and a stone pickaxe.
-- Day/night lighting, health, coordinates, FPS, touch movement and on-screen touch actions.
-- Separate simulation, renderer, item metadata and UI modules.
+- Day/night lighting, health, coordinates, FPS, touch movement, on-screen touch actions and a live 3D item preview.
+- Separate simulation, Three.js renderer, PixiJS 3D preview, item metadata and UI modules.
 
 ## Controls
 
 | Action | Keyboard / mouse | Touch |
 |---|---|---|
 | Move | W, A, S, D | Left-side virtual stick from the modd.io controls SDK |
-| Look | Click in the game to capture the mouse, then move it; drag-look is also supported | Drag on the right side of the world |
-| Jump | Space | Jump button |
+| Look | Click the world to capture the mouse, then move it | Drag on the right side of the world |
+| Jump | Space (press once) | Tap Jump |
 | Mine | Hold left mouse button | Hold Mine |
 | Place selected block | Hold right mouse button | Hold Place |
 | Select hotbar slot | 1–9 or click a slot | Tap a slot |
@@ -27,26 +39,28 @@ A modd.io multiplayer sandbox inspired by the block-building and mining loop of 
 
 ## Project layout
 
-- `sim.ts` — deterministic multiplayer rules and world data.
-- `server.ts` — optional server hooks (currently empty).
+- `sim.ts` — deterministic multiplayer rules, world data and movement.
+- `server.ts` — optional server hooks.
 - `client/index.html` — game page.
 - `client/main.ts` — SDK connection and input mapping.
-- `client/renderer.ts` — chunk-cached WebGL renderer and blocky avatars.
+- `client/renderer.ts` — Three.js world/chunk renderer and player avatars.
+- `client/pixi-preview.ts` — PixiJS 3D selected-block preview.
 - `client/ui.ts` — HUD, hotbar and crafting panel.
 - `client/items.ts` — shared item IDs and display metadata.
-- `llms.txt` — modd.io SDK reference retained from the source repository.
+- `npm/package.json` — exact third-party renderer versions for the modd.io bundler.
+- `llms.txt` — modd.io SDK reference retained from the source project.
 
 ## Build and test
 
-The repository uses the modd.io SDK project format. In an environment where the modd.io CLI and its required Node.js version are available:
+With a modd.io CLI environment and network access to the npm registry, test the project with:
 
 ```sh
 npx moddio test
 npx moddio play --players 2 --seconds 12 --shots 3,8
 ```
 
-The package deliberately adds no third-party npm dependencies. The game uses only the SDK modules already listed in `package.json` and WebGL APIs provided by the browser.
+The third-party packages listed in `npm/package.json` must be installed/bundled by the modd.io project build. The current generation environment could not reach the npm registry, so the complete modd.io build/test has not been run here.
 
 ## Import notes
 
-Keep the folder structure intact when importing the project. The modd.io client entry point is `client/index.html`, and its TypeScript entry point is `client/main.ts`; the SDK bundles it as `main.js`. This ZIP is a local download only: no files were pushed to GitHub by its generator.
+Keep the folder structure intact when importing the project. The game entry is `client/index.html`, with `client/main.ts` bundled as `main.js` by modd.io. The ZIP is a local project package only: no files were pushed to GitHub.

@@ -44,7 +44,8 @@ type Player = {
   yaw: number;
   pitch: number;
   move: [number, number];
-  jump: boolean;
+  jumpHeld: boolean;
+  jumpRequested: boolean;
   mine: boolean;
   place: boolean;
   craft: number;
@@ -366,7 +367,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     vx: 0, vy: 0, vz: 0,
     yaw: 0, pitch: 0,
     move: [0, 0],
-    jump: false, mine: false, place: false, craft: 0,
+    jumpHeld: false, jumpRequested: false, mine: false, place: false, craft: 0,
     selected: 0,
     slots: Array<number>(9).fill(AIR),
     counts: Array<number>(9).fill(0),
@@ -381,8 +382,8 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 }
 
 export default defineSim({
-  name: 'blank',
-  version: '2',
+  name: 'minemodd',
+  version: '0.1-alpha',
   tickRate: 20,
   maxPlayers: 16,
   input: {
@@ -441,7 +442,11 @@ export default defineSim({
     p.pitch = Math.max(-1.45, Math.min(1.45, input.look[1] / 1000));
     p.selected = Math.max(0, Math.min(8, Math.trunc(input.selected)));
     p.craft = input.craft;
-    p.jump = input.buttons.jump;
+    // Treat jump as a press edge, not a held state. This prevents a held touch button
+    // from immediately triggering another jump when the player lands.
+    const jumpDown = input.buttons.jump;
+    if (jumpDown && !p.jumpHeld) p.jumpRequested = true;
+    p.jumpHeld = jumpDown;
     p.mine = input.buttons.mine;
     p.place = input.buttons.place;
   },
@@ -476,11 +481,12 @@ export default defineSim({
       if (canOccupy(state.blocks, p.x, p.y, nextZ)) p.z = nextZ;
       else if (p.grounded && canOccupy(state.blocks, p.x, p.y + 1, nextZ)) { p.z = nextZ; p.y += 1; }
 
-      if (p.jump && p.grounded) {
-        p.vy = 0.36;
+      if (p.jumpRequested && p.grounded) {
+        p.vy = 0.42;
         p.grounded = false;
         p.fallTop = p.y;
       }
+      p.jumpRequested = false;
       p.vy = Math.max(-0.7, p.vy - 0.055);
       const nextY = p.y + p.vy;
       const wasGrounded = p.grounded;
@@ -488,7 +494,15 @@ export default defineSim({
         p.y = nextY;
         p.grounded = false;
       } else {
-        if (p.vy < 0) p.grounded = true;
+        if (p.vy < 0) {
+          // Snap the feet to the block top instead of leaving fractional drift.
+          p.y = Math.ceil(nextY - 0.0001);
+          p.grounded = true;
+        } else if (p.vy > 0) {
+          // If the player hits a ceiling, stop just below it.
+          p.y = Math.floor(p.y + PLAYER_HEIGHT + 0.0001) - PLAYER_HEIGHT;
+          p.grounded = false;
+        }
         p.vy = 0;
       }
 
