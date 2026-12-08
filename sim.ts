@@ -987,8 +987,11 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.18',
-  predict: 'self',
+  version: '0.1-alpha.19',
+  // Predict the shared world so remote-player motion starts from the latest received inputs,
+  // rather than waiting for the SDK's self-only remote playout interpolation. This costs more
+  // CPU and can produce corrections if the room disagrees, so keep the simulation at 20 Hz.
+  predict: 'world',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {

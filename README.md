@@ -8,7 +8,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.18** — a multiplayer latency pass on the C17 bitECS foundation. Inputs are sent immediately rather than scheduled into the adaptive input lead, and remote avatars follow the modd.io SDK interpolation directly to avoid a second layer of visual lag. A live two-device test is still required.
+**V0.1 ALPHA.19** — a low-latency multiplayer pass on the C17 bitECS foundation. The modd.io SDK now uses `predict: 'world'` so the whole deterministic world, including remote players, is predicted rather than drawing remote players only from the self-mode playout interpolation. `inputLead: false` keeps changed inputs flowing to the room immediately, and the client draws the shared predicted state without redundant `mergeSelf` work. The room remains at 20 ticks/s to avoid multiplying CPU cost before testing.
 
 ## Rendering engines
 
@@ -106,6 +106,10 @@ Note: test with the official modd.io build and `moddio test` after importing. Ra
 
 The project pins `bitecs` 0.4.0. Player identity, position, velocity, input and vitals are represented in ECS components and active players are enumerated through an ECS query while retaining stable player-ID ordering. Dropped items are now ECS entities with stable drop IDs, item type, Rapier body handle, position and age; the ECS query drives their pickup/expiration lifecycle. Rapier still simulates the physical bodies, while `state.drops` remains a plain serializable snapshot for rendering and multiplayer state. Terrain blocks remain stored in per-chunk arrays rather than one ECS entity per block. ECS registries are held in `WeakMap`s outside serializable state and rebuilt from plain records if the state object is restored. This is a staged integration; it does not replace Three.js, Rapier or modd.io networking, and it does not by itself guarantee higher FPS or eliminate movement/network bugs. See `README-BITECS-C17.txt`.
 
+
+## Multiplayer latency pass (Alpha 0.1.19)
+
+The simulation now uses the SDK's `predict: 'world'` mode, which draws a shared predicted world including remote players instead of relying only on remote snapshot interpolation. This trades higher CPU use and possible correction snaps for reduced remote input playout delay. The client draws `state` directly without redundant `mergeSelf` work. `inputLead: false` remains for immediate input propagation; simulation tick rate stays at 20 Hz until live performance can be measured. See `README-MULTIPLAYER-C19.txt`.
 
 ## Multiplayer latency pass (Alpha 0.1.18)
 

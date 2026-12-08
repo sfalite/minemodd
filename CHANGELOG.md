@@ -1,3 +1,11 @@
+## V0.1 ALPHA.19 — shared-world prediction for lower remote latency
+
+- Switched the modd.io simulation from `predict: 'self'` to `predict: 'world'` so remote player movement is drawn from the SDK's shared predicted world instead of only the self-mode interpolated room snapshots.
+- Kept `inputLead: false` so changed inputs are sent immediately instead of targeted at a future adaptive frame.
+- Removed `mergeSelf` from the per-display-frame renderer callback because the official SDK documentation states that `state` and `self` are the same world in `predict: 'world'` mode.
+- Kept simulation tick rate at 20 Hz to limit the extra CPU cost of world prediction; no second change to voxel movement, Rapier physics, or bitECS lifecycle.
+- Trade-offs: the SDK documents higher CPU use and potential visible corrections when its authoritative room corrects a predicted world. Package/static checks do not replace a live PC + phone room test.
+
 ## V0.1 ALPHA.18 — lower-latency multiplayer rendering
 
 - Set `playInWorker({ inputLead: false })` so changed inputs are sent to the room immediately instead of targeting an adaptive future frame; local `predict: 'self'` remains enabled.
