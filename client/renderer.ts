@@ -367,39 +367,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         scene.add(avatar.root);
       }
       const target = new THREE.Vector3(p.x, p.y, p.z);
-      const respawnNotice = 'Respawned — your inventory is safe';
-      const newRespawn = p.notice === respawnNotice && avatar.lastNotice !== respawnNotice;
-      if (avatar.hasTarget) {
-        const jumpDistance = target.distanceTo(avatar.lastTarget);
-        const normalFrameDistance = Math.max(0.22, dt * 9.5 + 0.06);
-        if (jumpDistance >= 2.5 && newRespawn) {
-          // A confirmed respawn is intentional; only this case should snap across the map.
-          avatar.visualOffset.set(0, 0, 0);
-        } else if (jumpDistance > normalFrameDistance) {
-          // Preserve the rendered pose through both small corrections and larger netcode
-          // corrections. Large corrections ease more slowly instead of visibly teleporting.
-          avatar.visualOffset.set(
-            avatar.root.position.x - target.x,
-            avatar.root.position.y - target.y,
-            avatar.root.position.z - target.z,
-          );
-        }
-      } else {
-        avatar.visualOffset.set(0, 0, 0);
-        avatar.hasTarget = true;
-      }
-      const avatarCorrectionRate = avatar.visualOffset.length() > 0.5 ? 5.5 : VISUAL_CORRECTION_RATE;
-      avatar.visualOffset.multiplyScalar(Math.exp(-dt * avatarCorrectionRate));
-      avatar.root.position.set(
-        target.x + avatar.visualOffset.x,
-        target.y + avatar.visualOffset.y,
-        target.z + avatar.visualOffset.z,
-      );
+      // The modd.io SDK already interpolates remote state between room ticks.
+      // Do not layer another position smoother over that delayed stream: it made remote
+      // players trail behind by another fraction of a second, especially after jitter.
+      avatar.root.position.copy(target);
       avatar.lastTarget.copy(target);
+      avatar.visualOffset.set(0, 0, 0);
+      avatar.hasTarget = true;
       avatar.lastNotice = p.notice || '';
+      // Keep the shortest angular path, but do not add a second exponential rotation delay.
       const desiredYaw = -p.yaw;
       const yawDelta = Math.atan2(Math.sin(desiredYaw - avatar.root.rotation.y), Math.cos(desiredYaw - avatar.root.rotation.y));
-      avatar.root.rotation.y += yawDelta * (1 - Math.exp(-dt * 20));
+      avatar.root.rotation.y += yawDelta;
       const movement = p.move ? Math.min(1, Math.hypot(p.move[0], p.move[1])) : 0;
       const walking = movement > 0.04 && p.grounded !== false ? movement : 0;
       avatar.walkPhase += dt * (5 + walking * 9);
