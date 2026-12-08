@@ -1,4 +1,4 @@
-# Moddcraft Alpha 0.1.24
+# Moddcraft Alpha 0.1.30 — Security validation isolation
 
 C24 focuses on the inventory mouse and world exploration. Opening the E inventory releases pointer lock and UI mouse movement cannot rotate the camera while a panel is open. World generation adds deterministic ocean shelves, island landmasses, lakes, sharper mountains, short/tall grass and translucent water chunk meshes. Water is non-solid and gives basic buoyancy/swimming movement. Animal yaw is corrected to match their movement direction and their leg gait is paired diagonally.
 
@@ -16,7 +16,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.23** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain and rollback-safe simulation data. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
+**V0.1 ALPHA.30** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain and rollback-safe simulation data. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
 
 ## Rendering engines
 
@@ -169,3 +169,23 @@ This version adds an air-bubble HUD, animated tiled water, mining-crack visuals,
 - Added `yuka@0.7.8` for client-only `Vehicle` + `ArriveBehavior` visual steering on animals. Authoritative animal movement and state still come from `sim.ts`; Yuka objects never enter modd.io replicated state, preserving deterministic server simulation.
 - Dependencies and integrity-pinned npm lock entries updated.
 - This package is not yet verified by the official modd.io build or live multiplayer session in this environment.
+
+
+## V0.1 ALPHA.29 — combat, placement, collision and world-generation fixes
+
+- Added descending mid-air critical hits: players take 4 damage instead of 2 and receive a stronger horizontal impulse; animals receive a stronger knockback and flee.
+- Strengthened player/player contact impulses and kept player/animal collision resolution authoritative on the simulation side.
+- Rain continues to use textured water-drop particles in a compact Points render pass.
+- First-person held block/item rendering follows the selected hotbar item and disappears for an empty slot; remote avatars also show their selected item.
+- Added monotonic 16-bit `placeAction` input sequencing end-to-end. A physical right click places at most one block, even if a button state is repeated across several simulation frames. Mining cancels a queued placement action.
+- Re-queue unsupported sand for all block edits that leave a non-solid support cell; falling sand is stored as deterministic coordinate state.
+- Added granite, obsidian, diamond ore, copper ore, diamond and raw-copper content with generation, mining requirements, item metadata and textures.
+- Added extra mining requirements for ores and adjusted XP rewards. Stone drops cobblestone; diamond ore drops diamond.
+- Chunk edits replace sparse maps and increment dirty neighbour versions; renderer signatures also detect stale chunk mesh/data so removing or placing blocks does not leave visible ghost blocks.
+
+Static checks were completed for TypeScript syntax, JSON manifests, ID consistency, input schema wiring and ZIP integrity. The official modd.io SDK build and live multiplayer still need testing in the editor; no GitHub files were changed and nothing was published.
+
+
+## Alpha 0.1.30 — security validation isolation
+
+The authoritative simulation no longer imports FastNoise Lite through worldgen.ts. Terrain generation uses stateless deterministic hash/value noise; FastNoise Lite remains client-only for decorative cloud variation, while three-mesh-bvh and Yuka are also client-only. This isolates client rendering helpers from the deterministic sim dependency graph. Static validation passed, but the official modd.io CLI and Security Check could not be run in this environment.

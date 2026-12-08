@@ -55,6 +55,22 @@ const RAW_MUTTON = 28;
 const SHORT_GRASS = SHORT_GRASS_BLOCK;
 const TALL_GRASS = TALL_GRASS_BLOCK;
 const WATER = WATER_BLOCK;
+const SANDSTONE = 40;
+const COBBLESTONE = 41;
+const BRICK_BLOCK = 42;
+const IRON_ORE = 43;
+const GOLD_ORE = 44;
+const TORCH = 45;
+const MOSSY_STONE = 46;
+const FURNACE = 47;
+const RAW_IRON = 48;
+const RAW_GOLD = 49;
+const GRANITE = 50;
+const OBSIDIAN = 51;
+const DIAMOND_ORE = 52;
+const COPPER_ORE = 53;
+const DIAMOND = 54;
+const RAW_COPPER = 55;
 
 type Player = {
   name: string;
@@ -74,6 +90,9 @@ type Player = {
   coyoteTicks: number;
   mine: boolean;
   place: boolean;
+  // Rising-edge latch: one physical right-click may place at most one block.
+  placePressed: boolean;
+  lastPlaceAction: number;
   craft: number;
   craftingTableOpen: boolean;
   lastInteractAction: number;
@@ -402,7 +421,7 @@ function blockAt(blocks: TerrainWorld, x: number, y: number, z: number): number 
 }
 
 function isDecorationBlock(type: number): boolean {
-  return type === YELLOW_FLOWER || type === RED_FLOWER || type === SHORT_GRASS || type === TALL_GRASS;
+  return type === YELLOW_FLOWER || type === RED_FLOWER || type === SHORT_GRASS || type === TALL_GRASS || type === TORCH;
 }
 
 function isNonSolidBlock(type: number): boolean {
@@ -495,6 +514,60 @@ function spawnWildlifeNearPlayers(state: ModdcraftState, rng: () => number): voi
   }
 }
 
+function animalRadius(kind: AnimalKind): number {
+  return kind === 'chicken' ? 0.22 : kind === 'cow' ? 0.43 : kind === 'sheep' ? 0.37 : 0.36;
+}
+function animalHeight(kind: AnimalKind): number {
+  return kind === 'chicken' ? 0.92 : kind === 'cow' ? 1.30 : kind === 'sheep' ? 1.20 : 1.10;
+}
+
+function animalCanOccupyAt(blocks: TerrainWorld, kind: AnimalKind, x: number, feetY: number, z: number): boolean {
+  const radius = animalRadius(kind);
+  const minX = Math.floor(x - radius + 0.002), maxX = Math.floor(x + radius - 0.002);
+  const minZ = Math.floor(z - radius + 0.002), maxZ = Math.floor(z + radius - 0.002);
+  const minY = Math.floor(feetY + 0.025), maxY = Math.floor(feetY + animalHeight(kind) - 0.025);
+  for (let y = minY; y <= maxY; y++) {
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let bz = minZ; bz <= maxZ; bz++) {
+        if (!isNonSolidBlock(blockAt(blocks, bx, y, bz))) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function findAnimalFeetY(blocks: TerrainWorld, kind: AnimalKind, x: number, z: number, referenceY: number): number | null {
+  const bx = Math.floor(x), bz = Math.floor(z);
+  const start = Math.min(WORLD_H - 2, Math.floor(referenceY) + 1);
+  const end = Math.max(0, Math.floor(referenceY) - 5);
+  for (let y = start; y >= end; y--) {
+    const support = blockAt(blocks, bx, y, bz);
+    // Wildlife cannot use leaves, trunks, cactus or bedrock as walkable ground.
+    if (isNonSolidBlock(support) || support === LOG || support === LEAVES || support === CACTUS || support === BEDROCK) continue;
+    const feetY = y + 1;
+    if (animalCanOccupyAt(blocks, kind, x, feetY, z)) return feetY;
+  }
+  return null;
+}
+
+function moveAnimalWithCollision(state: ModdcraftState, animal: Animal, dx: number, dz: number): boolean {
+  const distance = Math.max(Math.abs(dx), Math.abs(dz));
+  const steps = Math.max(1, Math.ceil(distance / 0.035));
+  const sx = dx / steps, sz = dz / steps;
+  let blocked = false;
+  const attempt = (nx: number, nz: number): boolean => {
+    const feetY = findAnimalFeetY(state.blocks, animal.kind, nx, nz, animal.y);
+    if (feetY === null || Math.abs(feetY - animal.y) > 1.05 || !animalCanOccupyAt(state.blocks, animal.kind, nx, feetY, nz)) return false;
+    animal.x = nx; animal.z = nz; animal.y = feetY;
+    return true;
+  };
+  for (let i = 0; i < steps; i++) {
+    if (Math.abs(sx) > 0.000001 && !attempt(animal.x + sx, animal.z)) blocked = true;
+    if (Math.abs(sz) > 0.000001 && !attempt(animal.x, animal.z + sz)) blocked = true;
+  }
+  return !blocked;
+}
+
 function simulateAnimals(state: ModdcraftState, rng: () => number): void {
   spawnWildlifeNearPlayers(state, rng);
   const dt = 1 / TICK_RATE;
@@ -516,20 +589,13 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
     if (animal.speed > 0.05 || Math.abs(animal.knockbackX) + Math.abs(animal.knockbackZ) > 0.08) {
       const direction = ANIMAL_DIRECTIONS[animal.direction] || ANIMAL_DIRECTIONS[0];
       const step = animal.speed * dt * direction.scale;
-      const nx = animal.x + direction.dx * step + animal.knockbackX * dt;
-      const nz = animal.z + direction.dz * step + animal.knockbackZ * dt;
-      animal.knockbackX *= 0.78;
-      animal.knockbackZ *= 0.78;
-      const gx = Math.floor(nx), gz = Math.floor(nz);
-      const groundY = terrainHeight(state.blocks.seed, gx, gz);
-      const surface = blockAt(state.blocks, gx, groundY, gz);
-      const obstacle = blockAt(state.blocks, gx, groundY + 1, gz);
-      const verticalDifference = Math.abs((groundY + 1) - animal.y);
-      if ((surface === GRASS || surface === SNOW) && verticalDifference <= 1.25 &&
-          (obstacle === AIR || isDecorationBlock(obstacle))) {
-        animal.x = nx; animal.z = nz; animal.y = groundY + 1;
-      } else {
-        // Turn to another fixed direction when blocked, rather than accumulating a random float angle.
+      const dx = direction.dx * step + animal.knockbackX * dt;
+      const dz = direction.dz * step + animal.knockbackZ * dt;
+      animal.knockbackX *= 0.72;
+      animal.knockbackZ *= 0.72;
+      const moved = moveAnimalWithCollision(state, animal, dx, dz);
+      if (!moved) {
+        // Collision-aware substeps prevent mobs from being pushed through walls or left inside blocks.
         animal.direction = (animal.direction + 2 + Math.floor(rng() * 5)) % ANIMAL_DIRECTIONS.length;
         animal.yaw = ANIMAL_DIRECTIONS[animal.direction].yaw;
         animal.dirX = ANIMAL_DIRECTIONS[animal.direction].dx;
@@ -664,6 +730,7 @@ function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, t
     [key]: { ...(state.blocks.modified[key] || {}), [String(index)]: type },
   };
   markChunkDirty(state, x, z);
+  if (isNonSolidBlock(type)) scheduleFallingSand(state, x, y + 1, z);
 }
 
 function scheduleFallingSand(state: ModdcraftState, x: number, y: number, z: number): void {
@@ -678,6 +745,9 @@ function plantSupportDrop(block: number): number {
 }
 
 function releaseUnsupportedPlants(state: ModdcraftState, world: RapierWorld, x: number, y: number, z: number, rng: () => number): void {
+  // Queue the sand directly above the broken block even when no plant sits in between.
+  // This was the missing path that left unsupported sand floating until another edit.
+  scheduleFallingSand(state, x, y + 1, z);
   // Uproot consecutive plants sitting on the removed support (including cactus stacks).
   // Each removed plant dirties its chunk, so its visible mesh is rebuilt on the next frame.
   let plantY = y + 1;
@@ -892,8 +962,16 @@ function craft(p: Player, recipe: number, time: number): void {
     removeItem(p, PLANKS, 4); addItem(p, CRAFTING_TABLE, 1); made = true;
   } else if (recipe === 4 && itemCount(p, PLANKS) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, WOODEN_PICKAXE, 1, [{ item: PLANKS, count: 3 }, { item: STICKS, count: 2 }])) {
     removeItem(p, PLANKS, 3); removeItem(p, STICKS, 2); addItem(p, WOODEN_PICKAXE, 1); made = true;
-  } else if (recipe === 5 && itemCount(p, STONE) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, STONE_PICKAXE, 1, [{ item: STONE, count: 3 }, { item: STICKS, count: 2 }])) {
-    removeItem(p, STONE, 3); removeItem(p, STICKS, 2); addItem(p, STONE_PICKAXE, 1); made = true;
+  } else if (recipe === 5 && itemCount(p, COBBLESTONE) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, STONE_PICKAXE, 1, [{ item: COBBLESTONE, count: 3 }, { item: STICKS, count: 2 }])) {
+    removeItem(p, COBBLESTONE, 3); removeItem(p, STICKS, 2); addItem(p, STONE_PICKAXE, 1); made = true;
+  } else if (recipe === 6 && itemCount(p, COAL) >= 1 && itemCount(p, STICKS) >= 1 && hasOutputSpace(p, TORCH, 4, [{ item: COAL, count: 1 }, { item: STICKS, count: 1 }])) {
+    removeItem(p, COAL, 1); removeItem(p, STICKS, 1); addItem(p, TORCH, 4); made = true;
+  } else if (recipe === 7 && itemCount(p, SAND) >= 4 && hasOutputSpace(p, SANDSTONE, 4, [{ item: SAND, count: 4 }])) {
+    removeItem(p, SAND, 4); addItem(p, SANDSTONE, 4); made = true;
+  } else if (recipe === 8 && itemCount(p, COBBLESTONE) >= 4 && hasOutputSpace(p, STONE_BRICKS, 4, [{ item: COBBLESTONE, count: 4 }])) {
+    removeItem(p, COBBLESTONE, 4); addItem(p, STONE_BRICKS, 4); made = true;
+  } else if (recipe === 9 && itemCount(p, COBBLESTONE) >= 8 && hasOutputSpace(p, FURNACE, 1, [{ item: COBBLESTONE, count: 8 }])) {
+    removeItem(p, COBBLESTONE, 8); addItem(p, FURNACE, 1); made = true;
   }
   setNotice(p, made ? 'Crafted!' : 'Need materials and inventory space', time);
 }
@@ -926,9 +1004,39 @@ function getCraftGridRecipe(p: Player): CraftGridRecipe | null {
     if (adjacent) return { item: STICKS, amount: 4, consumed: occupied };
   }
 
+  if (occupied.length === 2 && p.craftCounts.some((count) => count > 0)) {
+    const width = p.craftingTableOpen ? 3 : 2;
+    const coalIndex = occupied.find((index) => grid[index] === COAL);
+    const stickIndex = occupied.find((index) => grid[index] === STICKS);
+    if (coalIndex !== undefined && stickIndex !== undefined && Math.abs(coalIndex - stickIndex) === width && Math.floor(coalIndex / width) < Math.floor(stickIndex / width)) {
+      return { item: TORCH, amount: 4, consumed: [coalIndex, stickIndex] };
+    }
+  }
+
+  if (occupied.length === 4) {
+    const squareStarts = p.craftingTableOpen ? [0, 1, 3, 4] : [0];
+    for (const topLeft of squareStarts) {
+      const row = p.craftingTableOpen ? Math.floor(topLeft / 3) : 0;
+      const col = p.craftingTableOpen ? topLeft % 3 : 0;
+      const indices = p.craftingTableOpen
+        ? [row * 3 + col, row * 3 + col + 1, (row + 1) * 3 + col, (row + 1) * 3 + col + 1]
+        : [0, 1, 2, 3];
+      if (!indices.every((index) => occupied.includes(index))) continue;
+      if (indices.every((index) => grid[index] === COBBLESTONE)) return { item: STONE_BRICKS, amount: 4, consumed: indices };
+      if (indices.every((index) => grid[index] === SAND)) return { item: SANDSTONE, amount: 4, consumed: indices };
+    }
+  }
+
+  if (p.craftingTableOpen && occupied.length === 8) {
+    const ring = [0, 1, 2, 3, 5, 6, 7, 8];
+    if (ring.every((index) => grid[index] === COBBLESTONE) && (grid[4] || AIR) === AIR) {
+      return { item: FURNACE, amount: 1, consumed: ring };
+    }
+  }
+
   if (p.craftingTableOpen && occupied.length === 5) {
     const woodPick = grid[0] === PLANKS && grid[1] === PLANKS && grid[2] === PLANKS && grid[4] === STICKS && grid[7] === STICKS;
-    const stonePick = grid[0] === STONE && grid[1] === STONE && grid[2] === STONE && grid[4] === STICKS && grid[7] === STICKS;
+    const stonePick = grid[0] === COBBLESTONE && grid[1] === COBBLESTONE && grid[2] === COBBLESTONE && grid[4] === STICKS && grid[7] === STICKS;
     if (woodPick) return { item: WOODEN_PICKAXE, amount: 1, consumed: [0, 1, 2, 4, 7] };
     if (stonePick) return { item: STONE_PICKAXE, amount: 1, consumed: [0, 1, 2, 4, 7] };
   }
@@ -1077,7 +1185,14 @@ function canPlaceAt(state: ModdcraftState, p: Player, x: number, y: number, z: n
 function dropFor(block: number): number {
   if (block === SHORT_GRASS || block === TALL_GRASS) return AIR;
   if (block === GRASS) return DIRT;
+  if (block === STONE) return COBBLESTONE;
   if (block === COAL_ORE) return COAL;
+  if (block === IRON_ORE) return RAW_IRON;
+  if (block === GOLD_ORE) return RAW_GOLD;
+  if (block === GRANITE) return GRANITE;
+  if (block === OBSIDIAN) return OBSIDIAN;
+  if (block === DIAMOND_ORE) return DIAMOND;
+  if (block === COPPER_ORE) return RAW_COPPER;
   if (block === BEDROCK) return AIR;
   if (block === YELLOW_FLOWER || block === RED_FLOWER) return SEEDS;
   return block;
@@ -1279,8 +1394,15 @@ function miningTicks(block: number, held: number): number {
   else if (block === LOG) ticksAt30Hz = held === WOODEN_PICKAXE || held === STONE_PICKAXE ? 14 : 22;
   else if (block === STONE) ticksAt30Hz = held === STONE_PICKAXE ? 18 : held === WOODEN_PICKAXE ? 30 : 48;
   else if (block === COAL_ORE) ticksAt30Hz = held === STONE_PICKAXE ? 22 : 36;
+  else if (block === GRANITE) ticksAt30Hz = held === STONE_PICKAXE ? 19 : 47;
+  else if (block === OBSIDIAN) ticksAt30Hz = held === STONE_PICKAXE ? 64 : 180;
+  else if (block === COPPER_ORE) ticksAt30Hz = held === STONE_PICKAXE ? 23 : 56;
+  else if (block === DIAMOND_ORE) ticksAt30Hz = held === STONE_PICKAXE ? 26 : 72;
   else if (block === PLANKS || block === CRAFTING_TABLE) ticksAt30Hz = 15;
-  else if (block === STONE_BRICKS) ticksAt30Hz = held === STONE_PICKAXE ? 24 : 52;
+  else if (block === STONE_BRICKS || block === BRICK_BLOCK || block === MOSSY_STONE) ticksAt30Hz = held === STONE_PICKAXE ? 24 : 52;
+  else if (block === SANDSTONE || block === COBBLESTONE) ticksAt30Hz = held === STONE_PICKAXE ? 16 : 40;
+  else if (block === IRON_ORE || block === GOLD_ORE || block === FURNACE) ticksAt30Hz = held === STONE_PICKAXE ? 24 : 54;
+  else if (block === TORCH) ticksAt30Hz = 5;
   return Math.max(1, Math.round(ticksAt30Hz * TICK_RATE / 30));
 }
 
@@ -1383,6 +1505,58 @@ function movePlayerOnVoxels(
   return { x, y, z, blockedX, blockedY, blockedZ };
 }
 
+function resolvePlayerCollisions(state: ModdcraftState, playerIds: string[]): void {
+  const minimum = PLAYER_RADIUS * 2;
+  for (let i = 0; i < playerIds.length; i++) {
+    const a = state.players[playerIds[i]];
+    if (!a) continue;
+    for (let j = i + 1; j < playerIds.length; j++) {
+      const b = state.players[playerIds[j]];
+      if (!b || a.y >= b.y + PLAYER_HEIGHT || b.y >= a.y + PLAYER_HEIGHT) continue;
+      let dx = b.x - a.x, dz = b.z - a.z;
+      let distance = Math.sqrt(dx * dx + dz * dz);
+      if (distance >= minimum) continue;
+      if (distance < 0.0001) { dx = playerIds[i] < playerIds[j] ? -1 : 1; dz = 0; distance = 1; }
+      const nx = dx / distance, nz = dz / distance;
+      const separation = (minimum - distance + 0.006) * 0.5;
+      const aMove = movePlayerOnVoxels(state.blocks, a.x, a.y, a.z, -nx * separation, 0, -nz * separation, (x, y, z) => canOccupy(state.blocks, x, y, z), false);
+      const bMove = movePlayerOnVoxels(state.blocks, b.x, b.y, b.z, nx * separation, 0, nz * separation, (x, y, z) => canOccupy(state.blocks, x, y, z), false);
+      a.x = aMove.x; a.z = aMove.z; b.x = bMove.x; b.z = bMove.z;
+      // Separation is authoritative and deterministic. The small impulse makes touching
+      // avatars push against each other rather than endlessly occupying the same cylinder.
+      a.knockbackX = Math.max(-8, Math.min(8, a.knockbackX - nx * 0.65));
+      a.knockbackZ = Math.max(-8, Math.min(8, a.knockbackZ - nz * 0.65));
+      b.knockbackX = Math.max(-8, Math.min(8, b.knockbackX + nx * 0.65));
+      b.knockbackZ = Math.max(-8, Math.min(8, b.knockbackZ + nz * 0.65));
+    }
+  }
+}
+
+function resolvePlayerAnimalCollisions(state: ModdcraftState, playerIds: string[]): void {
+  const animals = state.animals.slice().sort((a, b) => a.id - b.id);
+  for (const playerId of playerIds) {
+    const player = state.players[playerId];
+    if (!player) continue;
+    for (const animal of animals) {
+      if (!state.animals.some((entry) => entry.id === animal.id)) continue;
+      if (player.y >= animal.y + animalHeight(animal.kind) || animal.y >= player.y + PLAYER_HEIGHT) continue;
+      let dx = animal.x - player.x, dz = animal.z - player.z;
+      let distance = Math.sqrt(dx * dx + dz * dz);
+      const minimum = PLAYER_RADIUS + animalRadius(animal.kind);
+      if (distance >= minimum) continue;
+      if (distance < 0.0001) { dx = (playerId.length + animal.id) % 2 ? 1 : -1; dz = 0; distance = 1; }
+      const nx = dx / distance, nz = dz / distance;
+      const push = minimum - distance + 0.01;
+      const oldX = animal.x, oldZ = animal.z;
+      moveAnimalWithCollision(state, animal, nx * push, nz * push);
+      if (Math.hypot(animal.x - oldX, animal.z - oldZ) < push * 0.2) {
+        const moved = movePlayerOnVoxels(state.blocks, player.x, player.y, player.z, -nx * push * 0.7, 0, -nz * push * 0.7, (x, y, z) => canOccupy(state.blocks, x, y, z), false);
+        player.x = moved.x; player.z = moved.z;
+      }
+    }
+  }
+}
+
 function createPlayer(name: string, x: number, y: number, z: number): Player {
   return {
     name,
@@ -1391,7 +1565,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     yaw: 0, pitch: 0,
     move: [0, 0],
     lastInputTick: 0,
-    jumpHeld: false, jumpRequested: false, jumpBuffer: 0, coyoteTicks: 0, mine: false, place: false, craft: 0,
+    jumpHeld: false, jumpRequested: false, jumpBuffer: 0, coyoteTicks: 0, mine: false, place: false, placePressed: false, lastPlaceAction: 0, craft: 0,
     craftingTableOpen: false, lastInteractAction: 0, lastCloseCraftAction: 0,
     craftSlots: Array<number>(9).fill(AIR), craftCounts: Array<number>(9).fill(0), lastInventoryAction: 0, inventoryFrom: 0, inventoryTo: 0,
     selected: 0,
@@ -1415,7 +1589,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.28',
+  version: '0.1-alpha.30',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -1431,6 +1605,7 @@ export default defineSim({
     selected: 'u8',
     craft: 'u8',
     heartbeat: 'u16',
+    placeAction: 'u16',
     inventoryAction: 'u8',
     interact: 'u8',
     closeCraft: 'u8',
@@ -1535,7 +1710,13 @@ export default defineSim({
     if (jumpDown && !p.jumpHeld) p.jumpRequested = true;
     p.jumpHeld = jumpDown;
     p.mine = input.buttons.mine;
-    p.place = input.buttons.place;
+    const placeDown = input.buttons.place;
+    const placeSequence = (Number(input.placeAction) || 0) & 0xffff;
+    if (placeSequence !== p.lastPlaceAction) {
+      p.lastPlaceAction = placeSequence;
+      p.placePressed = true;
+    }
+    p.place = placeDown;
     const playerEcs = playerEcsByState.get(state) || synchronizePlayerEcs(state);
     writePlayerToEcs(playerEcs, id, p);
   },
@@ -1570,6 +1751,7 @@ export default defineSim({
         p.jumpBuffer = 0;
         p.mine = false;
         p.place = false;
+        p.placePressed = false;
         p.craft = 0;
       }
       // p.x/y/z and velocities are the authoritative voxel-simulation state.
@@ -1736,31 +1918,37 @@ export default defineSim({
             const target = playerHit.player;
             const dx = target.x - p.x, dz = target.z - p.z;
             const length = Math.sqrt(dx * dx + dz * dz) || 1;
-            target.health = Math.max(0, target.health - 2);
-            target.hurtTicks = Math.max(target.hurtTicks, 12);
+            const critical = !p.grounded && p.vy < -0.6;
+            const damage = critical ? 4 : 2;
+            const impulse = critical ? 24 : 17.0;
+            target.health = Math.max(0, target.health - damage);
+            target.hurtTicks = Math.max(target.hurtTicks, critical ? 18 : 12);
             target.hurtCooldown = Math.max(target.hurtCooldown, 6);
-            target.knockbackX = Math.max(-14, Math.min(14, target.knockbackX + (dx / length) * 13.2));
-            target.knockbackZ = Math.max(-14, Math.min(14, target.knockbackZ + (dz / length) * 13.2));
-            target.vy = Math.max(target.vy, 5.1);
+            target.knockbackX = Math.max(-20, Math.min(20, target.knockbackX + (dx / length) * impulse));
+            target.knockbackZ = Math.max(-20, Math.min(20, target.knockbackZ + (dz / length) * impulse));
+            target.vy = Math.max(target.vy, critical ? 6.4 : 3.8);
             target.grounded = false;
             target.fallTop = Math.max(target.fallTop, target.y);
             p.attackCooldown = Math.round(TICK_RATE * 0.45);
-            setNotice(target, `Punched by ${p.name} (-2 HP)`, state.time);
-            setNotice(p, `Hit ${target.name} (-2 HP)`, state.time);
+            setNotice(target, `${critical ? 'CRITICAL HIT! ' : ''}Punched by ${p.name} (-${damage} HP)`, state.time);
+            setNotice(p, `${critical ? 'Critical hit! ' : ''}Hit ${target.name} (-${damage} HP)`, state.time);
           }
         } else if (animalHit && animalHit.distance < blockDistance - 0.15) {
           p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
           if (p.attackCooldown <= 0) {
             const target = animalHit.animal;
-            target.hp--;
+            const critical = !p.grounded && p.vy < -0.6;
+            const damage = critical ? 2 : 1;
+            target.hp -= damage;
             p.attackCooldown = Math.round(TICK_RATE * 0.45);
             if (target.hp <= 0) killAnimal(state, ctx.physics, target, p, () => ctx.rng());
             else {
-              target.hurtTicks = Math.max(target.hurtTicks, 10);
+              target.hurtTicks = Math.max(target.hurtTicks, critical ? 16 : 10);
               const dx = target.x - p.x, dz = target.z - p.z;
               const length = Math.sqrt(dx * dx + dz * dz) || 1;
-              target.knockbackX = Math.max(-10, Math.min(10, target.knockbackX + (dx / length) * 7.3));
-              target.knockbackZ = Math.max(-10, Math.min(10, target.knockbackZ + (dz / length) * 7.3));
+              const animalImpulse = critical ? 16 : 10.5;
+              target.knockbackX = Math.max(-14, Math.min(14, target.knockbackX + (dx / length) * animalImpulse));
+              target.knockbackZ = Math.max(-14, Math.min(14, target.knockbackZ + (dz / length) * animalImpulse));
               // Pick the fixed direction most aligned with the vector away from the attacker.
               // Animals flee for three seconds using deterministic directions, then resume wandering.
               let fleeDirection = 0;
@@ -1776,7 +1964,7 @@ export default defineSim({
               target.dirZ = ANIMAL_DIRECTIONS[fleeDirection].dz;
               target.speed = animalSpeed(target.kind) * 2.5;
               target.nextWanderAt = state.time + TICK_RATE * 3;
-              setNotice(p, `${target.kind[0].toUpperCase()}${target.kind.slice(1)} startled!`, state.time);
+              setNotice(p, `${critical ? 'Critical hit! ' : ''}${target.kind[0].toUpperCase()}${target.kind.slice(1)} startled (-${damage} HP)`, state.time);
             }
           }
         } else if (!hit || hit.type === BEDROCK) {
@@ -1790,9 +1978,15 @@ export default defineSim({
           const hasWoodenPickaxe = held === WOODEN_PICKAXE;
           const hasStonePickaxe = held === STONE_PICKAXE;
           const hasPickaxe = hasWoodenPickaxe || hasStonePickaxe;
-          if (hit.type === COAL_ORE && !hasPickaxe) {
+          const needsAnyPickaxe = hit.type === COAL_ORE || hit.type === COPPER_ORE;
+          const needsStonePickaxe = hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === DIAMOND_ORE || hit.type === OBSIDIAN;
+          const canMineOre = needsStonePickaxe ? hasStonePickaxe : (needsAnyPickaxe ? hasPickaxe : true);
+          if ((needsAnyPickaxe || needsStonePickaxe) && !canMineOre) {
             p.mineProgress = 0;
-            if (state.time % TICK_RATE === 0) setNotice(p, 'You need a pickaxe for coal ore', state.time);
+            if (state.time % TICK_RATE === 0) {
+              const needed = needsStonePickaxe ? 'a stone pickaxe' : 'a pickaxe';
+              setNotice(p, `You need ${needed} for this block`, state.time);
+            }
           } else {
             // Stone can be broken by hand, but it takes 8 seconds and yields no stone item.
             const handMiningStone = hit.type === STONE && !hasPickaxe;
@@ -1801,6 +1995,7 @@ export default defineSim({
             if (p.mineProgress >= 1) {
               const drop = handMiningStone ? AIR : dropFor(hit.type);
               setWorldBlock(state, hit.x, hit.y, hit.z, AIR);
+              scheduleFallingSand(state, hit.x, hit.y + 1, hit.z);
               if (drop !== AIR) spawnDrop(state, ctx.physics, drop, hit.x, hit.y, hit.z, () => ctx.rng());
               scheduleWaterFlow(state, hit.x, hit.y, hit.z);
               releaseUnsupportedPlants(state, ctx.physics, hit.x, hit.y, hit.z, () => ctx.rng());
@@ -1810,7 +2005,7 @@ export default defineSim({
                 if (ctx.rng() < 0.001) spawnDrop(state, ctx.physics, APPLE, hit.x, hit.y, hit.z, () => ctx.rng());
               }
               if (hit.type === GRASS && ctx.rng() < 0.12) spawnDrop(state, ctx.physics, SEEDS, hit.x, hit.y, hit.z, () => ctx.rng());
-              p.xp += hit.type === COAL_ORE ? 5 : 1;
+              p.xp += hit.type === COAL_ORE || hit.type === DIAMOND_ORE ? 5 : hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === COPPER_ORE ? 3 : 1;
               const message = handMiningStone ? 'Stone broken by hand — no drop' : `Broke ${hit.type === COAL_ORE ? 'coal ore' : hit.type === LOG ? 'wood' : 'block'} — collect the drop`;
               setNotice(p, message, state.time);
               p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
@@ -1821,7 +2016,7 @@ export default defineSim({
         p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
       }
 
-      if (!p.mine && p.actionCooldown === 0 && p.place) {
+      if (!p.mine && p.actionCooldown === 0 && p.placePressed) {
         const item = selectedItem(p);
         const foodValue = item === APPLE ? 6 : item === RAW_PORK || item === RAW_BEEF || item === RAW_MUTTON ? 4 : item === RAW_CHICKEN ? 3 : 0;
         if (foodValue > 0 && p.counts[p.selected] > 0 && p.hunger < 20) {
@@ -1830,7 +2025,7 @@ export default defineSim({
           if (p.counts[p.selected] <= 0) { p.counts[p.selected] = 0; p.slots[p.selected] = AIR; }
           setNotice(p, `Ate food (+${foodValue} hunger)`, state.time);
         } else {
-          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL;
+          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL || item === SANDSTONE || item === COBBLESTONE || item === BRICK_BLOCK || item === IRON_ORE || item === GOLD_ORE || item === TORCH || item === MOSSY_STONE || item === FURNACE || item === GRANITE || item === OBSIDIAN || item === DIAMOND_ORE || item === COPPER_ORE;
           if (placeable && p.counts[p.selected] > 0) {
             const hit = traceBlock(state, p);
             if (hit && canPlaceAt(state, p, hit.placeX, hit.placeY, hit.placeZ)) {
@@ -1841,6 +2036,8 @@ export default defineSim({
             }
           }
         }
+        // Consume this click exactly once even if it was a food-use or invalid placement attempt.
+        p.placePressed = false;
         p.actionCooldown = Math.max(1, Math.round(TICK_RATE * (5 / 60)));
       }
       writePlayerToEcs(playerEcs, id, p);
@@ -1849,6 +2046,16 @@ export default defineSim({
     simulateFallingSand(state);
     simulateWaterFlow(state);
     simulateAnimals(state, () => ctx.rng());
+    resolvePlayerCollisions(state, playerIds);
+    resolvePlayerAnimalCollisions(state, playerIds);
+    // Resync collision-free Rapier fingerprint anchors after authoritative separation.
+    for (const id of playerIds) {
+      const p = state.players[id];
+      if (!p) continue;
+      const body = ctx.physics.getRigidBody(p.body);
+      body?.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z });
+      writePlayerToEcs(playerEcs, id, p);
+    }
 
     // Only chunks touched by edits rebuild their collision mesh; other colliders stay in place.
     refreshTerrainColliders(state, ctx.physics);

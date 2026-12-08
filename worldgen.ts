@@ -1,5 +1,4 @@
 /** Shared deterministic voxel terrain generation used by the sim and client renderer. */
-import FastNoiseLite from 'fastnoise-lite';
 export const TERRAIN_CHUNK_SIZE = 8;
 export const TERRAIN_WORLD_HEIGHT = 32;
 export const AIR_BLOCK = 0;
@@ -18,37 +17,32 @@ export const RED_FLOWER_BLOCK = 20;
 export const SHORT_GRASS_BLOCK = 29;
 export const TALL_GRASS_BLOCK = 30;
 export const WATER_BLOCK = 32;
+// New block IDs intentionally start at 40: atlas tiles 33–35 are reserved for
+// grass-side, grass-top and log-end textures used by the original blocks.
+export const SANDSTONE_BLOCK = 40;
+export const COBBLESTONE_BLOCK = 41;
+export const BRICK_BLOCK = 42;
+export const IRON_ORE_BLOCK = 43;
+export const GOLD_ORE_BLOCK = 44;
+export const TORCH_BLOCK = 45;
+export const MOSSY_STONE_BLOCK = 46;
+export const FURNACE_BLOCK = 47;
+export const GRANITE_BLOCK = 50;
+export const OBSIDIAN_BLOCK = 51;
+export const DIAMOND_ORE_BLOCK = 52;
+export const COPPER_ORE_BLOCK = 53;
 export const SEA_LEVEL = 8;
 export const LAKE_LEVEL = 8;
 
 export type TerrainModifications = Record<string, Record<string, number>>;
 
-// FastNoise Lite profiles are immutable after setup and keyed only by world seed + scale + salt.
-// This cache is a pure-function optimization: it never stores mutable terrain edits or world state.
-const FAST_NOISE_CACHE_LIMIT = 96;
-const fastNoiseProfiles = new Map<string, FastNoiseLite>();
-
-function fastNoise2D(seed: number, x: number, z: number, scale: number, salt: number): number {
-  const normalizedScale = Math.max(1, Math.trunc(scale));
-  const key = `${seed | 0}:${normalizedScale}:${salt | 0}`;
-  let noise = fastNoiseProfiles.get(key);
-  if (noise) {
-    fastNoiseProfiles.delete(key);
-    fastNoiseProfiles.set(key, noise);
-  } else {
-    noise = new FastNoiseLite();
-    noise.SetSeed(((seed | 0) ^ Math.imul(salt | 0, 0x9e3779b1)) | 0);
-    noise.SetNoiseType(FastNoiseLite.NoiseType.OpenSimplex2);
-    noise.SetFrequency(1 / normalizedScale);
-    fastNoiseProfiles.set(key, noise);
-    while (fastNoiseProfiles.size > FAST_NOISE_CACHE_LIMIT) {
-      const oldestKey = fastNoiseProfiles.keys().next().value;
-      if (oldestKey === undefined) break;
-      fastNoiseProfiles.delete(oldestKey);
-    }
-  }
-  // Quantize the sample to keep biome and water thresholds stable across JS engines.
-  return Math.round(noise.GetNoise(x, z) * 32768) / 32768;
+// Stateless noise for the authoritative simulation. FastNoise Lite's class instances
+// used to live in a module-level cache shared by the sim's execution realm. Although
+// intended as a performance optimization, that cache sits outside rollback snapshots.
+// Use pure arithmetic/hash value noise for all authoritative terrain fields instead;
+// it depends only on (seed, coordinates, scale, salt) and has no mutable generator state.
+function noise2D(seed: number, x: number, z: number, scale: number, salt: number): number {
+  return valueNoise2D(seed, x, z, Math.max(1, Math.trunc(scale)), salt);
 }
 
 export function terrainChunkKey(cx: number, cz: number): string {
@@ -109,19 +103,19 @@ function valueNoise3D(seed: number, x: number, y: number, z: number, sx: number,
 export type TerrainBiome = 'desert' | 'plains' | 'forest' | 'snow';
 
 function continentField(seed: number, x: number, z: number): number {
-  return fastNoise2D(seed, x, z, 248, 51) * 0.68 + fastNoise2D(seed, x, z, 116, 52) * 0.32;
+  return noise2D(seed, x, z, 248, 51) * 0.68 + noise2D(seed, x, z, 116, 52) * 0.32;
 }
 
 function lakeField(seed: number, x: number, z: number): number {
-  return fastNoise2D(seed, x, z, 54, 61) * 0.58 + valueNoise2D(seed, x, z, 23, 62) * 0.42;
+  return noise2D(seed, x, z, 54, 61) * 0.58 + valueNoise2D(seed, x, z, 23, 62) * 0.42;
 }
 
 function islandField(seed: number, x: number, z: number): number {
-  return fastNoise2D(seed, x, z, 38, 97) * 0.68 + fastNoise2D(seed, x, z, 16, 98) * 0.32;
+  return noise2D(seed, x, z, 38, 97) * 0.68 + noise2D(seed, x, z, 16, 98) * 0.32;
 }
 
 function mountainFieldAt(seed: number, x: number, z: number): number {
-  return fastNoise2D(seed, x, z, 160, 70) * 0.72 + fastNoise2D(seed, x, z, 64, 71) * 0.28;
+  return noise2D(seed, x, z, 160, 70) * 0.72 + noise2D(seed, x, z, 64, 71) * 0.28;
 }
 
 export function isOceanLocation(seed: number, x: number, z: number): boolean {
@@ -156,10 +150,9 @@ export function terrainWaterLevel(seed: number, x: number, z: number, height = t
 }
 
 export function terrainHeight(seed: number, x: number, z: number): number {
-  const broad = valueNoise2D(seed, x, z, 76, 11) * 4.9 + fastNoise2D(seed, x, z, 88, 111) * 1.45;
-  const hills = valueNoise2D(seed, x, z, 31, 12) * 3.2 + fastNoise2D(seed, x, z, 34, 112) * 1.15;
-  const detail = valueNoise2D(seed, x, z, 10, 13) * 1.05 + fastNoise2D(seed, x, z, 12, 113) * 0.42;
-  const ridgeNoise = fastNoise2D(seed, x, z, 112, 14);
+  const broad = valueNoise2D(seed, x, z, 76, 11) * 4.9 + noise2D(seed, x, z, 88, 111) * 1.45;
+  const hills = valueNoise2D(seed, x, z, 31, 12) * 3.2 + noise2D(seed, x, z, 34, 112) * 1.15;
+  const detail = valueNoise2D(seed, x, z, 10, 13) * 1.05 + noise2D(seed, x, z, 12, 113) * 0.42;
   // A separate, multi-scale ridge field avoids seed-specific broad noise bias and creates distinct mountain chains.
   const mountainField = mountainFieldAt(seed, x, z);
   const mountains = Math.pow(Math.max(0, mountainField - 0.18), 1.25) * 32;
@@ -228,8 +221,8 @@ export function terrainHeight(seed: number, x: number, z: number): number {
 }
 
 export function terrainBiome(seed: number, x: number, z: number, height: number): TerrainBiome {
-  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + fastNoise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, height - 13) * 0.035;
-  const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + fastNoise2D(seed, x, z, 61, 122) * 0.22;
+  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, height - 13) * 0.035;
+  const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
   if (temperature < -0.28 || height >= 18) return 'snow';
   if (temperature > 0.25 && moisture < 0.04) return 'desert';
   if (moisture > 0.24 && temperature > -0.15) return 'forest';
@@ -260,6 +253,14 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         if (y === 0) type = BEDROCK_BLOCK;
         else if (y === h) type = underwater || biome === 'desert' ? SAND_BLOCK : biome === 'snow' ? SNOW_BLOCK : GRASS_BLOCK;
         else if (y >= h - (biome === 'desert' ? 4 : 2)) type = biome === 'desert' ? SAND_BLOCK : DIRT_BLOCK;
+        else if (biome === 'desert' && y >= h - 7) type = SANDSTONE_BLOCK;
+        else if (y >= 3 && y < h - 3 && y <= 6 && hash01(seed, x, y, z, 152) < 0.003) type = OBSIDIAN_BLOCK;
+        else if (y >= 3 && y < h - 3 && y <= 7 && hash01(seed, x, y, z, 151) < 0.005) type = DIAMOND_ORE_BLOCK;
+        else if (y >= 3 && y < h - 3 && y <= 18 && valueNoise3D(seed, x, y, z, 7, 4, 7, 153) > 0.16 && hash01(seed, x, y, z, 154) < 0.06) type = COPPER_ORE_BLOCK;
+        else if (y >= 3 && y < h - 3 && hash01(seed, x, y, z, 155) < 0.085) type = GRANITE_BLOCK;
+        else if (y >= 3 && y < h - 3 && y <= 9 && valueNoise3D(seed, x, y, z, 5, 3, 5, 104) > 0.42 && hash01(seed, x, y, z, 105) < 0.075) type = GOLD_ORE_BLOCK;
+        else if (y >= 3 && y < h - 3 && valueNoise3D(seed, x, y, z, 6, 3, 6, 102) > 0.34 && hash01(seed, x, y, z, 103) < 0.09) type = IRON_ORE_BLOCK;
+        else if (y >= 3 && y < h - 3 && y <= 12 && hash01(seed, x, y, z, 106) < 0.0035) type = MOSSY_STONE_BLOCK;
         else if (y >= 3 && y < h - 3 && hash01(seed, x, y, z, 31) > 0.988) type = COAL_ORE_BLOCK;
         if (y >= 3 && y < h - 3) {
           const caveWide = valueNoise3D(seed, x, y, z, 8, 4, 8, 41);

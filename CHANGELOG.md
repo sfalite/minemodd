@@ -1,3 +1,11 @@
+## V0.1 ALPHA.30 — Security validation isolation
+
+- Removed FastNoise Lite class instances and their module-level LRU cache from the authoritative simulation dependency graph.
+- Replaced shared terrain noise samples with stateless deterministic hash/value noise to reduce cross-engine replay risk.
+- Preserved FastNoise Lite as a client-only visual-noise helper for cloud shape variation; sim.ts does not import it.
+- Confirmed package.json/lockfile dependency parity and retained the previous modd.io project slug and SDK pin.
+- The environment could not run the official modd.io CLI because npm registry DNS resolution failed. Security Check restoration is not claimed as confirmed.
+
 ## V0.1 ALPHA.24 — inventory mouse, water bodies, grass, mountain and animal direction fixes
 
 - Opening the inventory immediately releases pointer lock; mouse movement over an open panel no longer rotates the world or interferes with drag-to-move item slots.
@@ -225,3 +233,11 @@ Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generat
 - Integrated `three-mesh-bvh` accelerated raycasting and built BVH indexes for sufficiently large terrain chunk meshes; disposed the tree with the chunk geometry. The authoritative server voxel DDA stays intact.
 - Integrated Yuka `Vehicle` + `ArriveBehavior` into client-only animal visualization to smooth animal motion between the authoritative modd.io states without changing server simulation or replicated data.
 - Added pinned dependencies and official registry integrity hashes to `npm/package-lock.json`.
+
+
+## V0.1 ALPHA.29 — combat, placement, collision and world-generation fixes
+- Added descending critical hits and stronger bounded knockback against players and animals, plus player/player body-contact impulses.
+- Replaced rain line streaks with textured water-drop particles and kept selected held-item rendering for local and remote players.
+- Added rising-edge input sequence IDs to guarantee one block placement per right-click input action.
+- Strengthened chunk cache invalidation and requeued unsupported sand after edits leave non-solid cells underneath.
+- Added granite, obsidian, diamond ore, copper ore, diamond and raw copper with textures, generation, drops, mining requirements and item metadata.
