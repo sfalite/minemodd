@@ -4,5 +4,14 @@
   "type": "module",
   "devDependencies": {
     "moddio": "0.13.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "preflight": "node scripts/moddio-preflight.mjs",
+    "security-check": "npm run preflight && moddio test",
+    "play:multiplayer": "moddio play --players 2 --seconds 12 --shots 3,8",
+    "publish": "npm run preflight && moddio publish"
   }
 }

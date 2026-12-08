@@ -8,7 +8,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.21** — inventory expansion, 2×2 crafting, wildlife, XP HUD and biome polish layered over deterministic infinite horizontal chunk terrain. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits separately, and keeps generated voxel buffers in a non-serialized side cache. This avoids replicating terrain buffers with player state. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
+**V0.1 ALPHA.22** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain and an SDK validation preflight. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits separately, and keeps generated voxel buffers in a non-serialized side cache. This avoids replicating terrain buffers with player state. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
 
 ## Rendering engines
 
@@ -71,12 +71,16 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Build and test
 
-With a modd.io CLI environment and network access to the npm registry, test the project with:
+The project now includes a source preflight and explicit official SDK scripts. In an environment with Node.js 22+, the official CLI dependencies and an authorized modd.io session, run:
 
 ```sh
-npx moddio test
-npx moddio play --players 2 --seconds 12 --shots 3,8
+npm run preflight
+npm run security-check
+npm run play:multiplayer
+npm run publish
 ```
+
+`npm run preflight` checks local manifests and restricted-source patterns only. `npm run security-check` calls the official `moddio test`; `npm run publish` calls the official `moddio publish`, which builds/tests and asks the platform to begin its automatic review. A source ZIP or preflight command cannot force the editor's separate Security Check panel to appear.
 
 The third-party packages listed in `npm/package.json` and pinned in `npm/package-lock.json` must be installed/bundled by the modd.io project build. The lockfile was validated with `npm install --package-lock-only --offline`; the current generation environment could not reach the npm registry, so the complete modd.io build/test has not been run here.
 
@@ -88,9 +92,9 @@ Keep the folder structure intact when importing the project. The game entry is `
 
 - For an import into an existing modd.io project, copy the contents of this project folder into the game's project root. `moddio.json`, `sim.ts`, `server.ts`, `client/` and `npm/` must be directly at that root, not nested inside another `minemodd/` directory.
 - The in-game server browser uses `pageRooms()` and `switchRoom()` from `@moddio/client/browser`, as documented by the modd.io SDK.
-- The Security Check/review is controlled by the modd.io platform. A ZIP cannot start that server-side process by itself; the official build/publish flow starts build/tests and then the automatic review. The package has not been published from this workspace.
+- The Security Check/review is controlled by the modd.io platform. The project now has explicit scripts to invoke the official SDK test and publish flow, but simply importing a ZIP still cannot start the platform-owned panel by itself. The package has not been published from this workspace.
 - The missing `npm/package-lock.json` from the previous archive has been added with locked versions and verified integrity hashes for the renderer dependency tree. Its consistency with `npm/package.json` was validated locally.
-- The development environment could not resolve `registry.npmjs.org`, so the full dependency installation and official modd.io build could not be run here. Do not treat local static checks as a successful platform Security Check.
+- The development environment could not resolve `registry.npmjs.org`, so the official SDK test/build could not be executed here. Do not treat local preflight as a successful platform Security Check.
 
 ## V0.1 ALPHA hotfix — movement and first-person feel
 

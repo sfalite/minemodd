@@ -1,4 +1,12 @@
-## V0.1 ALPHA.21 — inventory, crafting, wildlife and biome improvements
+## V0.1 ALPHA.22 — deterministic SDK preflight
+
+- Added project-root npm scripts for local source preflight, `moddio test`, two-player smoke testing, and `moddio publish` so the official SDK validation flow is explicit and repeatable.
+- Added `scripts/moddio-preflight.mjs` to check the game manifest paths, package/lockfile agreement, common forbidden APIs in simulation/server source, and the bundled client entry point.
+- Changed wildlife wandering to use a fixed eight-direction table and integer-grid spawn candidates. This reduces newly introduced cross-engine floating-point/trigonometric divergence in the animal simulation; player movement behavior and terrain generation are unchanged.
+- Kept the existing game slug `minemodd`, npm dependency pins, Three.js/Rapier/bitECS, 20 Hz simulation and gameplay features.
+- This source preflight does not pretend to launch modd.io's UI Security Check; official `moddio test` and publish/review still must execute in the connected modd.io environment.
+
+## V0.1 ALPHA.22 — inventory, crafting, wildlife and biome improvements
 
 - Expanded player inventory from 9 slots to 36 slots while preserving the 9-slot hotbar and selection.
 - Added an E-toggle classic-style inventory panel with equipment/character preview, a live 2×2 crafting grid, result slot, item moving/swapping and the existing quick recipes.

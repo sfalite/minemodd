@@ -103,7 +103,7 @@ type Player = {
 
 type DroppedItem = { id: number; item: number; body: number; x: number; y: number; z: number; age: number };
 type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken';
-type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; hp: number; nextWanderAt: number; speed: number };
+type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; hp: number; nextWanderAt: number; speed: number };
 type TerrainWorld = {
   seed: number;
   // Sparse player edits persist even after distant chunks are unloaded.
@@ -391,6 +391,33 @@ function highestBlock(blocks: TerrainWorld, x: number, z: number): number {
 function animalHealth(kind: AnimalKind): number { return kind === 'chicken' ? 2 : 4; }
 function animalSpeed(kind: AnimalKind): number { return kind === 'chicken' ? 1.25 : kind === 'pig' ? 1.05 : 0.92; }
 
+// Use a small, fixed direction table inside the authoritative simulation. This avoids
+// introducing new cross-engine trig differences in wildlife movement during rollback/replay.
+const ANIMAL_DIAGONAL = 0.7071067811865476;
+const ANIMAL_DIRECTIONS = [
+  { dx: 0, dz: -1, yaw: 0, scale: 1 },
+  { dx: 1, dz: -1, yaw: Math.PI / 4, scale: ANIMAL_DIAGONAL },
+  { dx: 1, dz: 0, yaw: Math.PI / 2, scale: 1 },
+  { dx: 1, dz: 1, yaw: Math.PI * 3 / 4, scale: ANIMAL_DIAGONAL },
+  { dx: 0, dz: 1, yaw: Math.PI, scale: 1 },
+  { dx: -1, dz: 1, yaw: -Math.PI * 3 / 4, scale: ANIMAL_DIAGONAL },
+  { dx: -1, dz: 0, yaw: -Math.PI / 2, scale: 1 },
+  { dx: -1, dz: -1, yaw: -Math.PI / 4, scale: ANIMAL_DIAGONAL },
+] as const;
+
+function randomGridOffset(rng: () => number, minimumRadius: number, maximumRadius: number): { x: number; z: number } {
+  const max = Math.max(minimumRadius, Math.floor(maximumRadius));
+  const minSquared = minimumRadius * minimumRadius;
+  const maxSquared = max * max;
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const x = Math.floor(rng() * (max * 2 + 1)) - max;
+    const z = Math.floor(rng() * (max * 2 + 1)) - max;
+    const distanceSquared = x * x + z * z;
+    if (distanceSquared >= minSquared && distanceSquared <= maxSquared) return { x, z };
+  }
+  return { x: minimumRadius, z: 0 };
+}
+
 function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: number, rng: () => number): boolean {
   const bx = Math.floor(x), bz = Math.floor(z);
   const groundY = terrainHeight(state.blocks.seed, bx, bz);
@@ -399,10 +426,11 @@ function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: n
   const above = blockAt(state.blocks, bx, groundY + 1, bz);
   if (above !== AIR && above !== YELLOW_FLOWER && above !== RED_FLOWER) return false;
   if (state.animals.some((animal) => (animal.x - (bx + 0.5)) ** 2 + (animal.z - (bz + 0.5)) ** 2 < 2.4 ** 2)) return false;
+  const direction = Math.floor(rng() * ANIMAL_DIRECTIONS.length);
   state.animals.push({
     id: state.nextAnimalId++, kind,
     x: bx + 0.5, y: groundY + 1, z: bz + 0.5,
-    yaw: rng() * Math.PI * 2 - Math.PI,
+    direction, yaw: ANIMAL_DIRECTIONS[direction].yaw,
     hp: animalHealth(kind),
     nextWanderAt: state.time + 30 + Math.floor(rng() * 150), speed: animalSpeed(kind),
   });
@@ -414,12 +442,9 @@ function seedStartingAnimals(state: ModdcraftState, rng: () => number): void {
   let attempts = 0;
   while (state.animals.length < 10 && attempts < 200) {
     attempts++;
-    const angle = rng() * Math.PI * 2;
-    const radius = 9 + rng() * 25;
-    const x = Math.cos(angle) * radius;
-    const z = Math.sin(angle) * radius;
+    const offset = randomGridOffset(rng, 9, 34);
     const kind = kinds[Math.floor(rng() * kinds.length)];
-    trySpawnAnimal(state, kind, x, z, rng);
+    trySpawnAnimal(state, kind, offset.x, offset.z, rng);
   }
 }
 
@@ -431,10 +456,9 @@ function spawnWildlifeNearPlayers(state: ModdcraftState, rng: () => number): voi
   for (const playerId of playerIds) {
     if (rng() > 0.7) continue;
     const player = state.players[playerId];
-    const angle = rng() * Math.PI * 2;
-    const radius = 9 + rng() * 19;
-    const x = player.x + Math.cos(angle) * radius;
-    const z = player.z + Math.sin(angle) * radius;
+    const offset = randomGridOffset(rng, 9, 28);
+    const x = Math.floor(player.x) + offset.x;
+    const z = Math.floor(player.z) + offset.z;
     const kinds: AnimalKind[] = ['pig', 'sheep', 'cow', 'chicken'];
     if (trySpawnAnimal(state, kinds[Math.floor(rng() * kinds.length)], x, z, rng)) return;
   }
@@ -450,13 +474,16 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
     // Keep only a fixed next-change time in replicated state; don't mutate countdowns every tick.
     if (state.time >= animal.nextWanderAt) {
       animal.nextWanderAt = state.time + 50 + Math.floor(rng() * 130);
-      animal.yaw = rng() * Math.PI * 2 - Math.PI;
+      animal.direction = Math.floor(rng() * ANIMAL_DIRECTIONS.length);
+      animal.yaw = ANIMAL_DIRECTIONS[animal.direction].yaw;
       if (rng() < 0.22) animal.speed = 0;
       else animal.speed = animalSpeed(animal.kind) * (0.75 + rng() * 0.35);
     }
     if (animal.speed > 0.05) {
-      const nx = animal.x + Math.sin(animal.yaw) * animal.speed * dt;
-      const nz = animal.z - Math.cos(animal.yaw) * animal.speed * dt;
+      const direction = ANIMAL_DIRECTIONS[animal.direction] || ANIMAL_DIRECTIONS[0];
+      const step = animal.speed * dt * direction.scale;
+      const nx = animal.x + direction.dx * step;
+      const nz = animal.z + direction.dz * step;
       const gx = Math.floor(nx), gz = Math.floor(nz);
       const groundY = terrainHeight(state.blocks.seed, gx, gz);
       const surface = blockAt(state.blocks, gx, groundY, gz);
@@ -466,7 +493,9 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
           (obstacle === AIR || obstacle === YELLOW_FLOWER || obstacle === RED_FLOWER)) {
         animal.x = nx; animal.z = nz; animal.y = groundY + 1;
       } else {
-        animal.yaw += Math.PI * (0.55 + rng() * 0.5);
+        // Turn to another fixed direction when blocked, rather than accumulating a random float angle.
+        animal.direction = (animal.direction + 2 + Math.floor(rng() * 5)) % ANIMAL_DIRECTIONS.length;
+        animal.yaw = ANIMAL_DIRECTIONS[animal.direction].yaw;
         animal.nextWanderAt = state.time + 20 + Math.floor(rng() * 40);
       }
     }
@@ -1169,7 +1198,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.21',
+  version: '0.1-alpha.22',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
