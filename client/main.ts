@@ -231,9 +231,71 @@ bindHold('touch-jump', (value) => {
   if (value) jumpLatchUntil = Math.max(jumpLatchUntil, performance.now() + 140);
 });
 
+// Temporary runtime profiler: the old HUD called onFrame callback frequency "FPS",
+// which is not the browser's actual requestAnimationFrame/render rate.
+const profilerPanel = document.createElement('div');
+profilerPanel.id = 'moddcraft-runtime-profiler';
+profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
+profilerPanel.textContent = 'Moddcraft runtime profiler starting…';
+document.body.appendChild(profilerPanel);
+
 let fps = 0;
-let fpsFrames = 0;
-let lastFpsTime = performance.now();
+let rafFramesSinceSample = 0;
+let stateFramesSinceSample = 0;
+let simTicksSinceSample = 0;
+let inputCallsSinceSample = 0;
+let lastProfilerSampleAt = performance.now();
+let stateRate = 0;
+let simRate = 0;
+let inputRate = 0;
+let lastStateAt = performance.now();
+let lastStateTick = -1;
+let lastObservedSimTick = -1;
+let lastDrawMs = 0;
+let maxDrawMsSinceSample = 0;
+let longTasksSinceSample = 0;
+let maxLongTaskMsSinceSample = 0;
+
+try {
+  const longTaskObserver = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      longTasksSinceSample++;
+      maxLongTaskMsSinceSample = Math.max(maxLongTaskMsSinceSample, entry.duration);
+    }
+  });
+  longTaskObserver.observe({ entryTypes: ['longtask'] });
+} catch {
+  // Long-task entries are not supported in every embedded browser; other timings still work.
+}
+
+function sampleRuntimeProfiler(now: number): void {
+  rafFramesSinceSample++;
+  const elapsed = now - lastProfilerSampleAt;
+  if (elapsed >= 500) {
+    fps = rafFramesSinceSample * 1000 / elapsed;
+    stateRate = stateFramesSinceSample * 1000 / elapsed;
+    simRate = simTicksSinceSample * 1000 / elapsed;
+    inputRate = inputCallsSinceSample * 1000 / elapsed;
+    const stateAgeMs = now - lastStateAt;
+    const perfWithMemory = performance as Performance & { memory?: { usedJSHeapSize?: number } };
+    const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
+    const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
+    profilerPanel.textContent =
+      `RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
+      `LONG TASKS ${longTasksSinceSample} (max ${maxLongTaskMsSinceSample.toFixed(1)} ms) | JS HEAP ${heapText}`;
+    rafFramesSinceSample = 0;
+    stateFramesSinceSample = 0;
+    simTicksSinceSample = 0;
+    inputCallsSinceSample = 0;
+    maxDrawMsSinceSample = 0;
+    longTasksSinceSample = 0;
+    maxLongTaskMsSinceSample = 0;
+    lastProfilerSampleAt = now;
+  }
+  requestAnimationFrame(sampleRuntimeProfiler);
+}
+requestAnimationFrame(sampleRuntimeProfiler);
 
 // Do not send meaningful input until the worker has produced the local player's
 // first render state. This avoids losing the first key press during startup without
@@ -241,6 +303,7 @@ let lastFpsTime = performance.now();
 let controlsReady = false;
 const game = await playInWorker({
   input: () => {
+    inputCallsSinceSample++;
     // In the modd.io sandbox the iframe may not have keyboard focus on first load.
     // Keep gameplay input neutral until an actual click/key gesture activates it.
     if (!controlsReady || !gameActivated) {
@@ -308,7 +371,19 @@ game.onFrame(({ state, self }) => {
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];
   if (!local) return;
+  const receivedAt = performance.now();
+  stateFramesSinceSample++;
+  lastStateAt = receivedAt;
+  lastStateTick = Number(merged.time) || 0;
+  if (lastObservedSimTick >= 0) {
+    const tickDelta = lastStateTick - lastObservedSimTick;
+    if (tickDelta > 0 && tickDelta < 1000) simTicksSinceSample += tickDelta;
+  }
+  lastObservedSimTick = lastStateTick;
+  const drawStartedAt = performance.now();
   renderer.draw(merged, localPlayerId, { yaw, pitch });
+  lastDrawMs = performance.now() - drawStartedAt;
+  maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
   const selectedId = local.slots[local.selected] || 0;
   if (selectedId !== lastPreviewSelected) {
     const selectedInfo = itemInfo(selectedId);
@@ -316,13 +391,7 @@ game.onFrame(({ state, self }) => {
     if (previewCube) previewCube.style.backgroundColor = selectedInfo.color;
     lastPreviewSelected = selectedId;
   }
-  fpsFrames++;
   const now = performance.now();
-  if (now - lastFpsTime >= 500) {
-    fps = fpsFrames * 1000 / (now - lastFpsTime);
-    fpsFrames = 0;
-    lastFpsTime = now;
-  }
   // HUD writes are deliberately throttled; rewriting every inventory slot at 60 Hz can
   // cause layout churn without making health or hunger feel more responsive.
   if (now - lastUiUpdate >= 100) {
