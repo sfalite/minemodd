@@ -8,10 +8,82 @@ import { itemInfo } from './items.js';
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   slots: number[]; counts: number[]; selected: number; hunger: number; notice: string; noticeUntil: number;
-  move: [number, number]; grounded: boolean; vy: number; mineProgress: number;
+  move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
 type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; drops: DropView[]; chunkVersions: number[]; time: number };
+type TimedRenderState = { state: RenderState; receivedAt: number };
+
+let previousRenderState: TimedRenderState | null = null;
+let latestRenderState: TimedRenderState | null = null;
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+function angleDelta(from: number, to: number): number {
+  return ((to - from + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+}
+
+function cloneRenderState(state: RenderState): RenderState {
+  const players: Record<string, PlayerView> = {};
+  for (const [id, player] of Object.entries(state.players)) {
+    players[id] = {
+      ...player,
+      move: [player.move[0], player.move[1]],
+      slots: [...player.slots],
+      counts: [...player.counts],
+    };
+  }
+  return {
+    ...state,
+    players,
+    drops: state.drops.map((drop) => ({ ...drop })),
+    chunkVersions: [...state.chunkVersions],
+  };
+}
+
+function interpolateRenderState(previous: RenderState, current: RenderState, alpha: number): RenderState {
+  const t = clamp01(alpha);
+  const players: Record<string, PlayerView> = {};
+  for (const [id, nowPlayer] of Object.entries(current.players)) {
+    const oldPlayer = previous.players[id];
+    if (!oldPlayer) {
+      players[id] = { ...nowPlayer, move: [...nowPlayer.move] as [number, number] };
+      continue;
+    }
+    const dx = nowPlayer.x - oldPlayer.x;
+    const dy = nowPlayer.y - oldPlayer.y;
+    const dz = nowPlayer.z - oldPlayer.z;
+    // Never tween a genuine respawn/teleport across the map; treat it as a new pose.
+    if (Math.hypot(dx, dy, dz) > 1.8) {
+      players[id] = { ...nowPlayer, move: [...nowPlayer.move] as [number, number] };
+      continue;
+    }
+    players[id] = {
+      ...nowPlayer,
+      x: oldPlayer.x + dx * t,
+      y: oldPlayer.y + dy * t,
+      z: oldPlayer.z + dz * t,
+      yaw: oldPlayer.yaw + angleDelta(oldPlayer.yaw, nowPlayer.yaw) * t,
+      pitch: oldPlayer.pitch + (nowPlayer.pitch - oldPlayer.pitch) * t,
+      move: [...nowPlayer.move] as [number, number],
+    };
+  }
+
+  const previousDrops = new Map(previous.drops.map((drop) => [drop.id, drop]));
+  const drops = current.drops.map((drop) => {
+    const oldDrop = previousDrops.get(drop.id);
+    if (!oldDrop || Math.hypot(drop.x - oldDrop.x, drop.y - oldDrop.y, drop.z - oldDrop.z) > 2.5) return { ...drop };
+    return {
+      ...drop,
+      x: oldDrop.x + (drop.x - oldDrop.x) * t,
+      y: oldDrop.y + (drop.y - oldDrop.y) * t,
+      z: oldDrop.z + (drop.z - oldDrop.z) * t,
+    };
+  });
+  return { ...current, players, drops };
+}
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const statusElement = document.getElementById('status') as HTMLDivElement;
@@ -380,10 +452,18 @@ game.onFrame(({ state, self }) => {
     if (tickDelta > 0 && tickDelta < 1000) simTicksSinceSample += tickDelta;
   }
   lastObservedSimTick = lastStateTick;
-  const drawStartedAt = performance.now();
-  renderer.draw(merged, localPlayerId, { yaw, pitch });
-  lastDrawMs = performance.now() - drawStartedAt;
-  maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
+
+  // Keep the latest two immutable snapshots. Rendering is now driven by RAF below,
+  // instead of only drawing when the SDK emits a state frame (which can run slower
+  // than the browser's 75 FPS and makes movement visibly step between positions).
+  const snapshot = cloneRenderState(merged);
+  if (latestRenderState && receivedAt - latestRenderState.receivedAt < 120) {
+    previousRenderState = latestRenderState;
+  } else {
+    previousRenderState = null;
+  }
+  latestRenderState = { state: snapshot, receivedAt };
+
   const selectedId = local.slots[local.selected] || 0;
   if (selectedId !== lastPreviewSelected) {
     const selectedInfo = itemInfo(selectedId);
@@ -399,6 +479,69 @@ game.onFrame(({ state, self }) => {
     lastUiUpdate = now;
   }
 });
+
+let renderErrorLogged = false;
+function renderSmoothFrame(now: number): void {
+  try {
+    const latest = latestRenderState;
+    if (latest) {
+    let frameState = latest.state;
+    const previous = previousRenderState;
+    let discontinuity = false;
+    if (previous) {
+      const interval = latest.receivedAt - previous.receivedAt;
+      if (interval > 0 && interval < 120) {
+        // A one-state interpolation buffer creates smooth in-between poses even
+        // when state callbacks arrive at 30/40 Hz while the browser renders at 75 Hz.
+        const renderTime = now - interval;
+        const alpha = clamp01((renderTime - previous.receivedAt) / interval);
+        frameState = interpolateRenderState(previous.state, latest.state, alpha);
+      }
+      const before = previous.state.players[localPlayerId];
+      const current = latest.state.players[localPlayerId];
+      if (before && current && Math.hypot(current.x - before.x, current.y - before.y, current.z - before.z) > 1.8) {
+        discontinuity = true;
+      }
+    }
+
+    // Extrapolate only the local predicted player by the fraction of a frame since
+    // the latest snapshot. This removes a tiny hold without smoothing away input.
+    const localCurrent = latest.state.players[localPlayerId];
+    const localFrame = frameState.players[localPlayerId];
+    if (localCurrent && localFrame) {
+      const extrapolation = discontinuity ? 0 : Math.max(0, Math.min(0.018, (now - latest.receivedAt) / 1000));
+      frameState = {
+        ...frameState,
+        players: {
+          ...frameState.players,
+          [localPlayerId]: {
+            ...localFrame,
+            x: localCurrent.x + (localCurrent.vx || 0) * extrapolation,
+            y: localCurrent.y + localCurrent.vy * extrapolation - 0.5 * 28 * extrapolation * extrapolation,
+            z: localCurrent.z + (localCurrent.vz || 0) * extrapolation,
+            yaw,
+            pitch,
+          },
+        },
+      };
+    }
+
+      const drawStartedAt = performance.now();
+      renderer.draw(frameState, localPlayerId, { yaw, pitch });
+      lastDrawMs = performance.now() - drawStartedAt;
+      maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
+    }
+  } catch (error) {
+    if (!renderErrorLogged) {
+      renderErrorLogged = true;
+      console.error('Moddcraft render loop error:', error);
+    }
+  } finally {
+    // Keep scheduling the next visual frame even if one draw fails.
+    requestAnimationFrame(renderSmoothFrame);
+  }
+}
+requestAnimationFrame(renderSmoothFrame);
 
 // Focus is only requested from the visible start button or a real pointer interaction.
 
