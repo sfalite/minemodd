@@ -1,3 +1,13 @@
+## V0.1 ALPHA.16 — bitECS player data layer
+
+- Added bitECS 0.4.0 to the modd.io npm dependency manifest and lockfile.
+- Created a per-simulation ECS registry in a WeakMap, outside the serializable game state, to avoid sending ECS internals through state snapshots.
+- Added ECS components for player identity, position, velocity, input and vitals, with automatic registration/removal when players join or leave.
+- The simulation queries active player entities in bitECS and keeps the prior stable player-ID order for deterministic multiplayer interactions.
+- The voxel movement calculation now reads position, velocity and movement input through ECS component arrays, then writes the authoritative result back to the existing serializable player records.
+- Kept Three.js, Rapier, the modd.io SDK, current voxel collision, 20 ticks/s, and existing gameplay rules. This staged integration is architectural groundwork; it is not claimed as an automatic FPS or teleport fix.
+- Static TypeScript/package checks are performed locally, but the official modd.io build and published multiplayer test still need to be run.
+
 ## V0.1 ALPHA.15 — input resume and heartbeat guard
 
 - Re-focus the canvas over several bounded retries after startup, focus return, page show, and pointer-lock loss.

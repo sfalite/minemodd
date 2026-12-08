@@ -8,7 +8,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA** — an early playable foundation. Browser and modd.io runtime validation is still needed after importing.
+**V0.1 ALPHA.16** — an early playable foundation with a staged bitECS player data layer. Browser and modd.io runtime validation is still needed after importing.
 
 ## Rendering engines
 
@@ -49,7 +49,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Project layout
 
-- `sim.ts` — deterministic multiplayer rules, world data and movement.
+- `sim.ts` — deterministic multiplayer rules, world data, voxel movement and the initial bitECS player registry.
 - `server.ts` — optional server hooks.
 - `client/index.html` — game page.
 - `client/main.ts` — SDK connection and input mapping.
@@ -57,7 +57,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 - `client/pixi-preview.ts` — PixiJS 3D selected-block preview.
 - `client/ui.ts` — HUD, hotbar and crafting panel.
 - `client/items.ts` — shared item IDs and display metadata.
-- `npm/package.json` — exact third-party renderer versions for the modd.io bundler.
+- `npm/package.json` — exact third-party renderer and bitECS versions for the modd.io bundler.
 - `npm/package-lock.json` — locked renderer dependency tree, including transitive packages and integrity hashes.
 - `llms.txt` — modd.io SDK reference retained from the source project.
 
@@ -101,3 +101,7 @@ This package integrates `@dimforge/rapier3d-deterministic-compat` through the mo
 Mining now progresses while a block remains targeted and the mine input is held. Block type and selected pickaxe determine break duration; broken blocks become physical drops which must be collected, and drops expire after a limited lifetime. The renderer includes slowly drifting voxel clouds and day/night sun and hemisphere lighting.
 
 Note: test with the official modd.io build and `moddio test` after importing. Rapier's deterministic wrapper is configured in the project, but cross-engine and browser validation needs to be run by the platform's build/test environment.
+
+## bitECS integration (Alpha 0.1.16)
+
+The project pins `bitecs` 0.4.0. Player identity, position, velocity, input and vitals are mirrored into ECS components, and active players are enumerated through an ECS query while retaining the stable player-ID ordering needed by the existing deterministic rules. The ECS registry is kept outside the serializable game state. This is a staged integration; it does not replace Three.js, Rapier or modd.io networking, and it does not by itself guarantee higher FPS or eliminate movement/network bugs. See `README-BITECS-C16.txt`.

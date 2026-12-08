@@ -4,6 +4,7 @@
  */
 import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
+import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
 
 const WORLD_W = 64;
@@ -96,6 +97,120 @@ type ModdcraftState = {
   time: number;
 };
 type RapierWorld = InstanceType<typeof RAPIER.World>;
+
+// bitECS phase 1: maintain a data-oriented index for player position, velocity,
+// input and vitals, while preserving the existing authoritative Player records.
+// Each simulation gets its own component objects and world; ECS internals live in
+// a WeakMap rather than ModdcraftState, so no non-serializable data enters snapshots.
+// If rollback creates a new state object, the registry is rebuilt from Player records.
+type PlayerEcsComponents = {
+  player: { active: number[] };
+  position: { x: number[]; y: number[]; z: number[] };
+  velocity: { x: number[]; y: number[]; z: number[] };
+  input: {
+    moveX: number[];
+    moveY: number[];
+    yaw: number[];
+    pitch: number[];
+    jumpHeld: number[];
+    jumpRequested: number[];
+    mine: number[];
+    place: number[];
+  };
+  vitals: { health: number[]; hunger: number[] };
+};
+
+type PlayerEcs = {
+  world: ReturnType<typeof createWorld>;
+  components: PlayerEcsComponents;
+  entityByPlayerId: Map<string, number>;
+  playerIdByEntity: Map<number, string>;
+};
+const playerEcsByState = new WeakMap<ModdcraftState, PlayerEcs>();
+
+function createPlayerEcs(): PlayerEcs {
+  return {
+    world: createWorld(),
+    components: {
+      player: { active: [] },
+      position: { x: [], y: [], z: [] },
+      velocity: { x: [], y: [], z: [] },
+      input: {
+        moveX: [], moveY: [], yaw: [], pitch: [], jumpHeld: [], jumpRequested: [], mine: [], place: [],
+      },
+      vitals: { health: [], hunger: [] },
+    },
+    entityByPlayerId: new Map<string, number>(),
+    playerIdByEntity: new Map<number, string>(),
+  };
+}
+
+function writePlayerToEcs(ecs: PlayerEcs, playerId: string, p: Player): number {
+  let eid = ecs.entityByPlayerId.get(playerId);
+  if (eid === undefined) {
+    eid = addEntity(ecs.world);
+    addComponent(ecs.world, eid, ecs.components.player);
+    addComponent(ecs.world, eid, ecs.components.position);
+    addComponent(ecs.world, eid, ecs.components.velocity);
+    addComponent(ecs.world, eid, ecs.components.input);
+    addComponent(ecs.world, eid, ecs.components.vitals);
+    ecs.entityByPlayerId.set(playerId, eid);
+    ecs.playerIdByEntity.set(eid, playerId);
+  }
+  const { player, position, velocity, input, vitals } = ecs.components;
+  player.active[eid] = 1;
+  position.x[eid] = p.x;
+  position.y[eid] = p.y;
+  position.z[eid] = p.z;
+  velocity.x[eid] = p.vx;
+  velocity.y[eid] = p.vy;
+  velocity.z[eid] = p.vz;
+  input.moveX[eid] = p.move[0];
+  input.moveY[eid] = p.move[1];
+  input.yaw[eid] = p.yaw;
+  input.pitch[eid] = p.pitch;
+  input.jumpHeld[eid] = p.jumpHeld ? 1 : 0;
+  input.jumpRequested[eid] = p.jumpRequested ? 1 : 0;
+  input.mine[eid] = p.mine ? 1 : 0;
+  input.place[eid] = p.place ? 1 : 0;
+  vitals.health[eid] = p.health;
+  vitals.hunger[eid] = p.hunger;
+  return eid;
+}
+
+function synchronizePlayerEcs(state: ModdcraftState): PlayerEcs {
+  let ecs = playerEcsByState.get(state);
+  if (!ecs) {
+    ecs = createPlayerEcs();
+    playerEcsByState.set(state, ecs);
+  }
+  const playerIds = Object.keys(state.players).sort();
+  const liveIds = new Set(playerIds);
+  for (const [playerId, eid] of ecs.entityByPlayerId) {
+    if (!liveIds.has(playerId)) {
+      removeEntity(ecs.world, eid);
+      ecs.entityByPlayerId.delete(playerId);
+      ecs.playerIdByEntity.delete(eid);
+    }
+  }
+  for (const playerId of playerIds) {
+    const p = state.players[playerId];
+    if (p) writePlayerToEcs(ecs, playerId, p);
+  }
+  return ecs;
+}
+
+function queryOrderedPlayerIds(state: ModdcraftState, ecs: PlayerEcs): string[] {
+  const playerIds: string[] = [];
+  const { player, position, velocity, input, vitals } = ecs.components;
+  for (const eid of query(ecs.world, [player, position, velocity, input, vitals])) {
+    const playerId = ecs.playerIdByEntity.get(eid);
+    if (playerId && state.players[playerId]) playerIds.push(playerId);
+  }
+  // Preserve the prior deterministic order used by multiplayer interactions.
+  playerIds.sort();
+  return playerIds;
+}
 
 type Hit = { x: number; y: number; z: number; placeX: number; placeY: number; placeZ: number; type: number };
 
@@ -767,7 +882,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.15',
+  version: '0.1-alpha.16',
   predict: 'self',
   tickRate: TICK_RATE,
   maxPlayers: 16,
@@ -828,12 +943,14 @@ export default defineSim({
     p.body = createPlayerBody(ctx.physics, p);
     p.grounded = true;
     state.players[id] = p;
+    writePlayerToEcs(synchronizePlayerEcs(state), id, p);
   },
 
   leave(state, id, ctx) {
     const p = state.players[id];
     if (p) removeRigidBody(ctx.physics, p.body);
     delete state.players[id];
+    synchronizePlayerEcs(state);
   },
 
   onInput(state, id, input) {
@@ -850,14 +967,21 @@ export default defineSim({
     p.jumpHeld = jumpDown;
     p.mine = input.buttons.mine;
     p.place = input.buttons.place;
+    const playerEcs = playerEcsByState.get(state) || synchronizePlayerEcs(state);
+    writePlayerToEcs(playerEcs, id, p);
   },
 
   step(state, ctx) {
     state.time++;
+    const playerEcs = synchronizePlayerEcs(state);
+    const playerIds = queryOrderedPlayerIds(state, playerEcs);
+    const { position: ecsPosition, velocity: ecsVelocity, input: ecsInput } = playerEcs.components;
     const wasGrounded: Record<string, boolean> = {};
 
-    for (const id of Object.keys(state.players).sort()) {
+    for (const id of playerIds) {
       const p = state.players[id];
+      const eid = playerEcs.entityByPlayerId.get(id);
+      if (!p || eid === undefined) continue;
       let body = ctx.physics.getRigidBody(p.body);
       // Physics fingerprints use a collider-free anchor. If rollback/restoration ever drops
       // its handle, rebuild it at the authoritative pose rather than freezing player simulation.
@@ -883,6 +1007,15 @@ export default defineSim({
       wasGrounded[id] = p.grounded;
       p.yaw = p.yaw > Math.PI ? p.yaw - Math.PI * 2 : p.yaw < -Math.PI ? p.yaw + Math.PI * 2 : p.yaw;
       p.pitch = Math.max(-1.45, Math.min(1.45, p.pitch));
+      // Reflect focus-loss timeout and angle normalization into the ECS input components.
+      ecsInput.moveX[eid] = p.move[0];
+      ecsInput.moveY[eid] = p.move[1];
+      ecsInput.yaw[eid] = p.yaw;
+      ecsInput.pitch[eid] = p.pitch;
+      ecsInput.jumpHeld[eid] = p.jumpHeld ? 1 : 0;
+      ecsInput.jumpRequested[eid] = p.jumpRequested ? 1 : 0;
+      ecsInput.mine[eid] = p.mine ? 1 : 0;
+      ecsInput.place[eid] = p.place ? 1 : 0;
       if (p.actionCooldown > 0) p.actionCooldown--;
       if (p.hurtCooldown > 0) p.hurtCooldown--;
 
@@ -921,12 +1054,13 @@ export default defineSim({
       if (p.grounded) p.coyoteTicks = Math.max(1, Math.round(TICK_RATE * 0.1));
       else if (p.coyoteTicks > 0) p.coyoteTicks--;
 
-      let strafe = p.move[0];
-      let forward = -p.move[1];
+      let strafe = ecsInput.moveX[eid];
+      let forward = -ecsInput.moveY[eid];
       const moveLength = Math.sqrt(strafe * strafe + forward * forward);
       if (moveLength > 1) { strafe /= moveLength; forward /= moveLength; }
-      const desiredVx = (Math.sin(p.yaw) * forward + Math.cos(p.yaw) * strafe) * WALK_SPEED;
-      const desiredVz = (-Math.cos(p.yaw) * forward + Math.sin(p.yaw) * strafe) * WALK_SPEED;
+      const ecsYaw = ecsInput.yaw[eid];
+      const desiredVx = (Math.sin(ecsYaw) * forward + Math.cos(ecsYaw) * strafe) * WALK_SPEED;
+      const desiredVz = (-Math.cos(ecsYaw) * forward + Math.sin(ecsYaw) * strafe) * WALK_SPEED;
 
       // Jump is edge-triggered and buffered for a short window, so a quick SPACE
       // press is not lost between ticks. No automatic hopping on block faces.
@@ -953,15 +1087,21 @@ export default defineSim({
       p.vz = desiredVz;
       if (!p.grounded || p.vy > 0) p.vy = Math.max(-PLAYER_TERMINAL_SPEED, p.vy - PLAYER_GRAVITY * dt);
       const moved = movePlayerOnVoxels(
-        state.blocks, p.x, p.y, p.z,
+        state.blocks, ecsPosition.x[eid], ecsPosition.y[eid], ecsPosition.z[eid],
         p.vx * dt, p.vy * dt, p.vz * dt,
         (x, y, z) => canOccupy(state.blocks, x, y, z),
         p.grounded && p.vy <= 0 && moveLength > 0.01,
       );
       p.x = moved.x; p.y = moved.y; p.z = moved.z;
+      ecsPosition.x[eid] = p.x;
+      ecsPosition.y[eid] = p.y;
+      ecsPosition.z[eid] = p.z;
       if (moved.blockedX) p.vx = 0;
       if (moved.blockedZ) p.vz = 0;
       if (moved.blockedY) p.vy = 0;
+      ecsVelocity.x[eid] = p.vx;
+      ecsVelocity.y[eid] = p.vy;
+      ecsVelocity.z[eid] = p.vz;
       p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, p.vy);
       if (p.grounded && p.vy <= 0) {
         // Eliminate sub-pixel foot gaps while preserving the exact voxel surface.
@@ -1026,6 +1166,7 @@ export default defineSim({
         }
         p.actionCooldown = Math.max(1, Math.round(TICK_RATE * (5 / 60)));
       }
+      writePlayerToEcs(playerEcs, id, p);
     }
 
     // Only chunks touched by edits rebuild their collision mesh; other colliders stay in place.
@@ -1033,7 +1174,7 @@ export default defineSim({
     ctx.physics.step();
 
     // Copy physics poses into plain serializable data for the renderer and prediction.
-    for (const id of Object.keys(state.players).sort()) {
+    for (const id of playerIds) {
       const p = state.players[id];
       let body = ctx.physics.getRigidBody(p.body);
       if (!body) {
@@ -1062,6 +1203,7 @@ export default defineSim({
         body.setTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z }, true);
         setNotice(p, 'Respawned — your inventory is safe', state.time);
       }
+      writePlayerToEcs(playerEcs, id, p);
     }
 
     // Drops have real Rapier bodies, stay visible for at least 0.3 s, and enter inventory only on pickup.
@@ -1074,7 +1216,7 @@ export default defineSim({
       drop.age++;
       let collected = false;
       if (drop.age >= Math.max(1, Math.round(TICK_RATE * 0.3))) {
-        for (const id of Object.keys(state.players).sort()) {
+        for (const id of playerIds) {
           const p = state.players[id];
           const dx = p.x - drop.x;
           const dy = p.y + 0.65 - drop.y;
