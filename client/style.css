@@ -64,6 +64,8 @@ button { font: inherit; color: inherit; }
 .recipe-icon.stick { background: #b1854d; }
 .recipe-icon.table { background: #735036; }
 .recipe-icon.stone { background: #70777b; }
+.recipe-icon.torch { background: #f0ad3c; color: #502a11; }
+.recipe-icon.sand { background: #c8ad72; color: #4a3820; }
 .recipe strong, .recipe small { display: block; }
 .recipe strong { font-size: 13px; }
 .recipe small { margin-top: 3px; color: var(--muted); font-size: 11px; }

@@ -34,6 +34,22 @@ export const ITEMS: Record<number, ItemInfo> = {
   29: { id: 29, name: 'Short Grass', short: 'SG', color: '#409e2e', placeable: false },
   30: { id: 30, name: 'Tall Grass', short: 'TG', color: '#328a25', placeable: false },
   32: { id: 32, name: 'Water', short: 'WA', color: '#2e83b8', placeable: false },
+  40: { id: 40, name: 'Sandstone', short: 'SS', color: '#c8ad72', placeable: true },
+  41: { id: 41, name: 'Cobblestone', short: 'CB', color: '#777c80', placeable: true },
+  42: { id: 42, name: 'Brick Block', short: 'BB', color: '#a34e3e', placeable: true },
+  43: { id: 43, name: 'Iron Ore', short: 'IO', color: '#aaa9a1', placeable: true },
+  44: { id: 44, name: 'Gold Ore', short: 'GO', color: '#d6ae43', placeable: true },
+  45: { id: 45, name: 'Torch', short: 'TO', color: '#f0ad3c', placeable: true },
+  46: { id: 46, name: 'Mossy Stone', short: 'MS', color: '#65785c', placeable: true },
+  47: { id: 47, name: 'Furnace', short: 'FU', color: '#5e6268', placeable: true },
+  48: { id: 48, name: 'Raw Iron', short: 'RI', color: '#b8b9b4', placeable: false },
+  49: { id: 49, name: 'Raw Gold', short: 'RG', color: '#edc34c', placeable: false },
+  50: { id: 50, name: 'Granite', short: 'GR', color: '#a77b72', placeable: true },
+  51: { id: 51, name: 'Obsidian', short: 'OB', color: '#28243d', placeable: true },
+  52: { id: 52, name: 'Diamond Ore', short: 'DO', color: '#4f8586', placeable: true },
+  53: { id: 53, name: 'Copper Ore', short: 'CU', color: '#9e704e', placeable: true },
+  54: { id: 54, name: 'Diamond', short: 'DI', color: '#55e6df', placeable: false },
+  55: { id: 55, name: 'Raw Copper', short: 'RC', color: '#c87949', placeable: false },
 };
 
 export function itemInfo(id: number): ItemInfo {

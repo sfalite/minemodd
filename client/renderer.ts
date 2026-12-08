@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
 import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
+import { cloudVisualNoise } from './visual-noise.js';
+import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, type TerrainModifications } from '../worldgen.js';
 
 // three-mesh-bvh accelerates Three.js raycasts over voxel chunk meshes. The server's
@@ -40,13 +42,14 @@ type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number;
   air?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
+  slots?: number[]; counts?: number[]; selected?: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; chunkVersions: Record<string, number>; time: number };
 type LookAngles = { yaw: number; pitch: number };
-type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
-type ChunkDataCache = { blocks: Uint8Array; version: number };
+type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number; signature: string };
+type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
 type Point = [number, number, number];
 type Color = [number, number, number];
 
@@ -54,6 +57,7 @@ type Avatar = {
   root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
   leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number; baseColors: number[];
   lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean; lastNotice: string;
+  heldRoot: THREE.Group; heldMesh: THREE.Mesh | null; heldItemId: number;
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
@@ -92,6 +96,18 @@ const BLOCK_COLORS: Record<number, Color> = {
   29: [0.25, 0.62, 0.18], // short grass tuft
   30: [0.19, 0.54, 0.14], // tall grass tuft
   32: [0.18, 0.49, 0.72], // water
+  40: [0.78, 0.67, 0.43], // sandstone
+  41: [0.47, 0.49, 0.51], // cobblestone
+  42: [0.64, 0.29, 0.23], // brick block
+  43: [0.63, 0.61, 0.56], // iron ore
+  44: [0.80, 0.62, 0.21], // gold ore
+  45: [1.00, 0.66, 0.19], // torch
+  46: [0.36, 0.45, 0.33], // mossy stone
+  47: [0.39, 0.41, 0.44], // furnace
+  50: [0.63, 0.43, 0.39], // granite
+  51: [0.16, 0.14, 0.24], // obsidian
+  52: [0.30, 0.54, 0.55], // diamond ore
+  53: [0.58, 0.39, 0.26], // copper ore
 };
 
 const FACE_NORMALS: Point[] = [
@@ -121,7 +137,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 }
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 5;
+const ATLAS_ROWS = 8;
 const ATLAS_TILE_SIZE = 32;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
@@ -184,6 +200,28 @@ function createCrackTexture(): THREE.CanvasTexture {
     for (const point of path.slice(1)) ctx.lineTo(point[0], point[1]);
     ctx.strokeStyle = '#e2ddd0'; ctx.lineWidth = 1; ctx.stroke();
   }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false; texture.needsUpdate = true;
+  return texture;
+}
+
+function createRainDropletTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 16; canvas.height = 24;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D is unavailable for rain droplets.');
+  ctx.clearRect(0, 0, 16, 24);
+  ctx.beginPath();
+  ctx.moveTo(8, 1);
+  ctx.bezierCurveTo(6, 5, 2, 10, 2, 14);
+  ctx.bezierCurveTo(2, 19, 4.5, 22, 8, 22);
+  ctx.bezierCurveTo(11.5, 22, 14, 19, 14, 14);
+  ctx.bezierCurveTo(14, 10, 10, 5, 8, 1);
+  ctx.closePath(); ctx.fillStyle = '#a8dfff'; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(7, 5); ctx.bezierCurveTo(5, 9, 4.5, 11, 4.5, 13);
+  ctx.strokeStyle = '#e8f8ff'; ctx.lineWidth = 1.4; ctx.stroke();
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
@@ -267,6 +305,12 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
           appendGrassPlant(positions, colors, normals, uvs, x, y, z, 1.45, TALL_GRASS_BLOCK);
           continue;
         }
+        if (type === 45) {
+          // Torch is a non-solid decoration: draw a small stem and flame, not a collision cube.
+          appendBox(positions, colors, normals, uvs, x + 0.43, y + 0.08, z + 0.43, x + 0.57, y + 0.66, z + 0.57, [0.46, 0.28, 0.14], 45);
+          appendBox(positions, colors, normals, uvs, x + 0.34, y + 0.58, z + 0.34, x + 0.66, y + 0.86, z + 0.66, [1.0, 0.72, 0.28], 45);
+          continue;
+        }
         const base = BLOCK_COLORS[type] || [0.5, 0.5, 0.5];
         const neighbors = [
           getBlockAt(x + 1, y, z), getBlockAt(x - 1, y, z),
@@ -276,7 +320,7 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
 
         for (let face = 0; face < 6; face++) {
           // Water and plants are non-solid: terrain faces bordering them remain visible.
-          if (neighbors[face] !== 0 && neighbors[face] !== WATER_BLOCK && neighbors[face] !== SHORT_GRASS_BLOCK && neighbors[face] !== TALL_GRASS_BLOCK && neighbors[face] !== 19 && neighbors[face] !== 20) continue;
+          if (neighbors[face] !== 0 && neighbors[face] !== WATER_BLOCK && neighbors[face] !== SHORT_GRASS_BLOCK && neighbors[face] !== TALL_GRASS_BLOCK && neighbors[face] !== 19 && neighbors[face] !== 20 && neighbors[face] !== 45) continue;
           let textureId = type;
           if (type === 1) textureId = face === 2 ? 34 : face === 3 ? 2 : 33;
           if (type === 4 && (face === 2 || face === 3)) textureId = 35;
@@ -310,7 +354,7 @@ function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => numb
   const uvs: number[] = [];
   const startX = chunkX * CHUNK;
   const startZ = chunkZ * CHUNK;
-  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20;
+  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45;
 
   for (let y = 0; y < WORLD_H; y++) {
     for (let z = startZ; z < startZ + CHUNK; z++) {
@@ -383,10 +427,15 @@ function createAvatar(id: string): Avatar {
   const rightArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, 0.325, 1.04, 0);
   const leftLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, -0.135, 0.31, 0);
   const rightLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, 0.135, 0.31, 0);
+  const heldRoot = new THREE.Group();
+  heldRoot.position.set(0.39, 0.83, -0.17);
+  heldRoot.rotation.set(0.15, 0.18, -0.2);
+  root.add(heldRoot);
   return {
     root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0,
     baseColors: [shirt.color.getHex(), skin.color.getHex(), pants.color.getHex()],
     lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false, lastNotice: '',
+    heldRoot, heldMesh: null, heldItemId: 0,
   };
 }
 
@@ -447,6 +496,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   handRoot.position.set(0.48, -0.52, -0.86);
   handRoot.rotation.set(0.05, 0.02, -0.32);
   camera.add(handRoot);
+  const heldItemRoot = new THREE.Group();
+  heldItemRoot.position.set(0.33, -0.34, -0.70);
+  heldItemRoot.rotation.set(-0.17, 0.28, 0.08);
+  heldItemRoot.visible = false;
+  camera.add(heldItemRoot);
 
   const hemisphere = new THREE.HemisphereLight(0xc8e5ff, 0x53412d, 1.25);
   scene.add(hemisphere);
@@ -520,9 +574,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   for (let i = 0; i < cloudSeeds.length; i++) {
     const seed = cloudSeeds[i];
     const cloud = new THREE.Group();
-    cloud.position.set(seed[0], seed[1], seed[2]);
+    const heightVariation = cloudVisualNoise(seed[0], seed[2]);
+    const sizeVariation = cloudVisualNoise(seed[2] + 37, seed[0] - 19);
+    cloud.position.set(seed[0], seed[1] + heightVariation * 1.35, seed[2]);
     const shapes = cloudShapes[seed[4] % cloudShapes.length];
-    const scale = seed[3] * 1.55;
+    const scale = seed[3] * 1.55 * (1 + sizeVariation * 0.06);
     for (const shape of shapes) {
       const mesh = new THREE.Mesh(cloudGeometry, cloudMaterial);
       mesh.position.set(shape[0] * scale, shape[1] * scale, shape[2] * scale);
@@ -541,22 +597,93 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   blockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();
   const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true });
+  const heldItemTextures = new Map<number, THREE.CanvasTexture>();
+  function heldTexture(itemId: number): THREE.CanvasTexture {
+    let texture = heldItemTextures.get(itemId);
+    if (!texture) {
+      texture = new THREE.CanvasTexture(createItemIconCanvas(itemId, 32));
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false; texture.needsUpdate = true;
+      heldItemTextures.set(itemId, texture);
+    }
+    return texture;
+  }
+  const planeHeldItems = new Set([12,13,14,15,16,19,20,22,23,24,25,26,27,28,29,30,45,48,49,54,55]);
+  function makeHeldMesh(itemId: number): THREE.Mesh {
+    const isBlock = itemInfo(itemId).placeable && !planeHeldItems.has(itemId);
+    const geometry = isBlock ? new THREE.BoxGeometry(0.26, 0.26, 0.26) : new THREE.PlaneGeometry(0.30, 0.30);
+    const material = new THREE.MeshLambertMaterial({ map: heldTexture(itemId), transparent: true, alphaTest: 0.04, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.userData.itemId = itemId;
+    mesh.castShadow = false; mesh.receiveShadow = false;
+    if (!isBlock) mesh.rotation.set(0.12, 0.2, -0.12);
+    return mesh;
+  }
+  function removeHeldMesh(rootGroup: THREE.Group, mesh: THREE.Mesh | null): void {
+    if (!mesh) return;
+    rootGroup.remove(mesh);
+    mesh.geometry.dispose();
+    const material = mesh.material;
+    if (Array.isArray(material)) material.forEach((entry) => entry.dispose()); else material.dispose();
+  }
+  function syncLocalHeldItem(itemId: number): void {
+    if (itemId <= 0) {
+      if (heldItemRoot.children.length) {
+        for (const child of [...heldItemRoot.children]) {
+          if (child instanceof THREE.Mesh) removeHeldMesh(heldItemRoot, child);
+        }
+      }
+      heldItemRoot.visible = false;
+      return;
+    }
+    const current = heldItemRoot.children.find((child) => child instanceof THREE.Mesh && child.userData.itemId === itemId) as THREE.Mesh | undefined;
+    if (current) { heldItemRoot.visible = true; return; }
+    for (const child of [...heldItemRoot.children]) if (child instanceof THREE.Mesh) removeHeldMesh(heldItemRoot, child);
+    const mesh = makeHeldMesh(itemId);
+    heldItemRoot.add(mesh);
+    heldItemRoot.visible = true;
+  }
+  function syncAvatarHeldItem(avatar: Avatar, itemId: number): void {
+    if (avatar.heldItemId === itemId && avatar.heldMesh) { avatar.heldMesh.visible = itemId > 0; return; }
+    removeHeldMesh(avatar.heldRoot, avatar.heldMesh);
+    avatar.heldMesh = null;
+    avatar.heldItemId = itemId;
+    if (itemId <= 0) { avatar.heldRoot.visible = false; return; }
+    avatar.heldMesh = makeHeldMesh(itemId);
+    avatar.heldRoot.add(avatar.heldMesh);
+    avatar.heldRoot.visible = true;
+    if (avatar.heldMesh.geometry instanceof THREE.BoxGeometry) avatar.heldMesh.scale.setScalar(0.75);
+  }
   const waterTexture = createWaterTexture();
   const waterMaterial = new THREE.MeshLambertMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
   const crackTexture = createCrackTexture();
   const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
   const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.012, 1.012, 1.012), crackMaterial);
   crackMesh.visible = false; crackMesh.frustumCulled = false; crackMesh.renderOrder = 2; scene.add(crackMesh);
-  // A shared line system produces rain without allocating an object per raindrop each frame.
-  const RAIN_COUNT = 220;
-  const rainPositions = new Float32Array(RAIN_COUNT * 2 * 3);
+  // One Points draw call renders textured water drops around the camera instead of line streaks.
+  const RAIN_COUNT = 240;
+  const rainPositions = new Float32Array(RAIN_COUNT * 3);
   const rainGeometry = new THREE.BufferGeometry();
   rainGeometry.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
-  const rainMaterial = new THREE.LineBasicMaterial({ color: 0xb8d8ef, transparent: true, opacity: 0.5, depthWrite: false });
-  const rainLines = new THREE.LineSegments(rainGeometry, rainMaterial);
-  rainLines.frustumCulled = false; rainLines.visible = false; rainLines.renderOrder = 5; scene.add(rainLines);
+  const rainDropletTexture = createRainDropletTexture();
+  const rainMaterial = new THREE.PointsMaterial({ map: rainDropletTexture, color: 0xd9efff, size: 0.26, sizeAttenuation: true, transparent: true, opacity: 0.56, alphaTest: 0.04, depthWrite: false });
+  const rainDrops = new THREE.Points(rainGeometry, rainMaterial);
+  rainDrops.frustumCulled = false; rainDrops.visible = false; rainDrops.renderOrder = 5; scene.add(rainDrops);
   const chunks = new Map<string, ChunkCache>();
   const chunkData = new Map<string, ChunkDataCache>();
+  const chunkSignatureCache = new WeakMap<object, Map<string, string>>();
+  function chunkEditSignature(state: RenderState, key: string): string {
+    const owner = state.modifiedChunks && typeof state.modifiedChunks === 'object' ? state.modifiedChunks : {};
+    let signatures = chunkSignatureCache.get(owner);
+    if (!signatures) { signatures = new Map<string, string>(); chunkSignatureCache.set(owner, signatures); }
+    const cached = signatures.get(key);
+    if (cached !== undefined) return cached;
+    const edits = owner[key] || {};
+    const signature = Object.keys(edits).sort((a, b) => Number(a) - Number(b)).map((index) => `${index}:${edits[index]}`).join('|');
+    signatures.set(key, signature);
+    return signature;
+  }
   // The local block outline uses the accelerated BVH raycast against chunk meshes.
   // Actual block edits are still validated by the authoritative server voxel ray.
   const blockRaycaster = new THREE.Raycaster();
@@ -607,11 +734,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function getChunkData(state: RenderState, chunkX: number, chunkZ: number): Uint8Array {
     const key = terrainChunkKey(chunkX, chunkZ);
     const version = Math.round(state.chunkVersions?.[key] || 0);
+    const signature = chunkEditSignature(state, key);
     let entry = chunkData.get(key);
-    if (!entry || entry.version !== version) {
+    if (!entry || entry.version !== version || entry.signature !== signature) {
       const blocks = generateTerrainChunk(state.worldSeed, chunkX, chunkZ);
       applyTerrainModifications(blocks, chunkX, chunkZ, state.modifiedChunks);
-      entry = { blocks, version };
+      entry = { blocks, version, signature };
       chunkData.set(key, entry);
     }
     return entry.blocks;
@@ -651,11 +779,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         desired.add(key);
         let entry = chunks.get(key);
         if (!entry) {
-          entry = { mesh: null, waterMesh: null, version: -1 };
+          entry = { mesh: null, waterMesh: null, version: -1, signature: '' };
           chunks.set(key, entry);
         }
         const version = Math.round(state.chunkVersions?.[key] || 0);
-        if (entry.version !== version && (entry.mesh || entry.waterMesh)) disposeChunkMesh(entry);
+        const signature = chunkEditSignature(state, key);
+        if ((entry.version !== version || entry.signature !== signature) && (entry.mesh || entry.waterMesh)) disposeChunkMesh(entry);
       }
     }
 
@@ -676,12 +805,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
     // Build only a few meshes per display frame. This avoids freezing the tab when a new
     // biome region streams in and prioritizes the chunks nearest the camera.
-    const pending: { key: string; cx: number; cz: number; distance: number; version: number; entry: ChunkCache }[] = [];
+    const pending: { key: string; cx: number; cz: number; distance: number; version: number; signature: string; entry: ChunkCache }[] = [];
     for (const key of desired) {
       const entry = chunks.get(key);
       if (!entry || entry.mesh) continue;
       const [cx, cz] = key.split(',').map(Number);
-      pending.push({ key, cx, cz, distance: (cx - centerX) ** 2 + (cz - centerZ) ** 2, version: Math.round(state.chunkVersions?.[key] || 0), entry });
+      pending.push({ key, cx, cz, distance: (cx - centerX) ** 2 + (cz - centerZ) ** 2, version: Math.round(state.chunkVersions?.[key] || 0), signature: chunkEditSignature(state, key), entry });
     }
     pending.sort((a, b) => a.distance - b.distance || a.key.localeCompare(b.key));
     for (const item of pending.slice(0, MAX_CHUNK_BUILDS_PER_FRAME)) {
@@ -709,6 +838,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         item.entry.waterMesh = null;
       }
       item.entry.version = item.version;
+      item.entry.signature = item.signature;
     }
   }
 
@@ -897,27 +1027,20 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const distanceToCameraSquared = (animal.x - cameraX) ** 2 + (animal.z - cameraZ) ** 2;
       entry.root.visible = distanceToCameraSquared <= 90 ** 2;
       const vehicle = agent.vehicle;
-      agent.target.set(animal.x, animal.y, animal.z);
-      // This is visual-only steering: server positions remain authoritative. Snap only on
-      // large corrections (spawn/chunk unload) and otherwise let Yuka Arrive smooth small updates.
-      const targetDx = animal.x - vehicle.position.x;
-      const targetDz = animal.z - vehicle.position.z;
-      if (targetDx * targetDx + targetDz * targetDz > 16) {
-        vehicle.position.set(animal.x, animal.y, animal.z);
-        vehicle.velocity.set(animal.dirX * Math.max(0, animal.speed), 0, animal.dirZ * Math.max(0, animal.speed));
-      } else {
-        vehicle.maxSpeed = Math.max(1.45, animal.speed + 0.65);
-        vehicle.maxForce = 14;
-        vehicle.update(Math.min(0.05, Math.max(0.001, dt)));
-        // Keep vertical position authoritative; the steering agent only eases horizontal motion.
-        vehicle.position.y = animal.y;
-        vehicle.velocity.y = 0;
-      }
-      entry.root.position.set(vehicle.position.x, animal.y, vehicle.position.z);
-      if (Math.abs(vehicle.velocity.x) + Math.abs(vehicle.velocity.z) > 0.08) {
-        entry.root.rotation.y = Math.atan2(-vehicle.velocity.x, -vehicle.velocity.z);
-      } else if (Math.abs(animal.dirX) + Math.abs(animal.dirZ) > 0.01) {
+      // Let Yuka maintain a steering/turning signal, but never integrate its position
+      // independently from the authoritative interpolated animal pose. This prevents
+      // client-only steering from pushing a mob through voxel walls after knockback.
+      agent.target.set(animal.x + animal.dirX * Math.max(0.1, animal.speed) * 0.28, animal.y, animal.z + animal.dirZ * Math.max(0.1, animal.speed) * 0.28);
+      vehicle.position.set(animal.x, animal.y, animal.z);
+      vehicle.velocity.set(animal.dirX * Math.max(0, animal.speed), 0, animal.dirZ * Math.max(0, animal.speed));
+      vehicle.maxSpeed = Math.max(0.1, animal.speed + 0.35);
+      vehicle.maxForce = 14;
+      vehicle.update(Math.min(0.05, Math.max(0.001, dt)));
+      entry.root.position.set(animal.x, animal.y, animal.z);
+      if (animal.speed > 0.05 && Math.abs(animal.dirX) + Math.abs(animal.dirZ) > 0.01) {
         entry.root.rotation.y = Math.atan2(-animal.dirX, -animal.dirZ);
+      } else if (Math.abs(vehicle.velocity.x) + Math.abs(vehicle.velocity.z) > 0.08) {
+        entry.root.rotation.y = Math.atan2(-vehicle.velocity.x, -vehicle.velocity.z);
       }
       const hurt = (animal.hurtTicks || 0) > 0;
       for (let i = 0; i < entry.materials.length; i++) (entry.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : entry.baseColors[i]);
@@ -959,6 +1082,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       // Do not layer another position smoother over that delayed stream: it made remote
       // players trail behind by another fraction of a second, especially after jitter.
       avatar.root.position.copy(target);
+      const heldIndex = Math.max(0, Math.min(8, Math.trunc(p.selected || 0)));
+      const heldId = (p.slots?.[heldIndex] || 0) > 0 && (p.counts?.[heldIndex] || 0) > 0 ? p.slots![heldIndex] : 0;
+      syncAvatarHeldItem(avatar, heldId);
       avatar.lastTarget.copy(target);
       avatar.visualOffset.set(0, 0, 0);
       avatar.hasTarget = true;
@@ -1097,6 +1223,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       0.04 + Math.cos(walkPhase) * 0.025 * walkAmount,
       -0.32 + Math.sin(walkPhase) * 0.04 * walkAmount + Math.sin(now * 0.0014) * 0.006,
     );
+    heldItemRoot.position.set(0.33 + Math.sin(walkPhase) * 0.015 * walkAmount, -0.34 + swing * 0.035, -0.70);
+    heldItemRoot.rotation.set(-0.17 - swing * 0.55, 0.28 + Math.cos(walkPhase) * 0.02 * walkAmount, 0.08 - swing * 0.12);
+    const selectedIndex = Math.max(0, Math.min(8, Math.trunc(self.selected || 0)));
+    const selectedCount = self.counts?.[selectedIndex] || 0;
+    const selectedItemId = selectedCount > 0 ? (self.slots?.[selectedIndex] || 0) : 0;
+    syncLocalHeldItem(selectedItemId);
 
     const phase = (state.time % DAY_TICKS) / DAY_TICKS;
     const sunAngle = (phase + 0.25) * Math.PI * 2;
@@ -1119,19 +1251,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudMaterial.color.setHex(storm ? 0x48535f : raining ? 0x74818e : daylight < 0.2 ? 0x687487 : 0xffffff);
     hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
     sun.intensity = (0.04 + 1.95 * daylight) * (raining ? (storm ? 0.42 : 0.68) : 1) + (lightning ? 1.7 : 0);
-    rainLines.visible = raining;
-    rainMaterial.opacity = storm ? 0.72 : 0.48;
+    rainDrops.visible = raining;
+    rainMaterial.opacity = storm ? 0.82 : 0.62;
+    rainMaterial.size = storm ? 0.30 : 0.23;
     if (raining) {
       for (let i = 0; i < RAIN_COUNT; i++) {
         const ox = ((i * 37 + (state.worldSeed & 255)) % 49) - 24;
         const oz = ((i * 61 + ((state.worldSeed >>> 8) & 255)) % 49) - 24;
-        const fallPhase = (state.time * 0.62 + i * 7.31) % 16;
-        const x = camera.position.x + ox;
-        const z = camera.position.z + oz;
-        const topY = camera.position.y + 10 - fallPhase;
-        const offset = i * 6;
-        rainPositions[offset] = x; rainPositions[offset + 1] = topY; rainPositions[offset + 2] = z;
-        rainPositions[offset + 3] = x - (storm ? 0.14 : 0.06); rainPositions[offset + 4] = topY - (storm ? 0.95 : 0.62); rainPositions[offset + 5] = z + 0.02;
+        const fallPhase = (state.time * (storm ? 0.92 : 0.64) + i * 7.31) % 18;
+        const offset = i * 3;
+        rainPositions[offset] = camera.position.x + ox;
+        rainPositions[offset + 1] = camera.position.y + 11 - fallPhase;
+        rainPositions[offset + 2] = camera.position.z + oz;
       }
       (rainGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     }
@@ -1205,11 +1336,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     chunks.clear();
     chunkData.clear();
     for (const avatar of avatars.values()) {
+      removeHeldMesh(avatar.heldRoot, avatar.heldMesh);
       for (const material of avatar.materials) material.dispose();
       for (const geometry of avatar.geometries) geometry.dispose();
     }
     for (const material of handMaterials) material.dispose();
     for (const geometry of handGeometries) geometry.dispose();
+    if (heldItemRoot.children.length) for (const child of [...heldItemRoot.children]) if (child instanceof THREE.Mesh) removeHeldMesh(heldItemRoot, child);
+    for (const texture of heldItemTextures.values()) texture.dispose();
+    heldItemTextures.clear();
     for (const entry of dropMeshes.values()) {
       entry.mesh.geometry.dispose();
       if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
@@ -1223,7 +1358,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     scene.remove(targetOutline); targetOutlineGeometry.dispose(); targetOutlineMaterial.dispose();
     cloudGeometry.dispose();
     cloudMaterial.dispose();
-    scene.remove(rainLines); rainGeometry.dispose(); rainMaterial.dispose();
+    scene.remove(rainDrops); rainGeometry.dispose(); rainMaterial.dispose(); rainDropletTexture.dispose();
     scene.remove(crackMesh); crackMesh.geometry.dispose(); crackMaterial.dispose(); crackTexture.dispose();
     sunDisc.geometry.dispose();
     sunDiscMaterial.dispose();

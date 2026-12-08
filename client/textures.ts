@@ -1,7 +1,7 @@
 import { ITEMS, itemInfo } from './items.js';
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 5;
+const ATLAS_ROWS = 8;
 const TILE_SIZE = 32;
 const BLOCK_ATLAS_OVERRIDES: Record<number, string> = {
   33: '#765037', // grass block side (top border painted green)
@@ -115,13 +115,62 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
   } else if (id === 21) {
     pixelNoise(ctx, id + 27, parseHex('#f1eee5'), size, Math.max(2, Math.floor(s)));
     ctx.fillStyle = '#ffffff'; ctx.fillRect(s * 2, s * 2, s * 4, s * 3);
+  } else if (id === 40) {
+    ctx.fillStyle = '#c8ad72'; ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#e0c68d'; ctx.fillRect(0, s * 2, size, s * 3); ctx.fillRect(0, s * 10, size, s * 3);
+    ctx.fillStyle = '#a88c57'; ctx.fillRect(0, s * 5, size, s); ctx.fillRect(0, s * 13, size, s);
+  } else if (id === 41 || id === 46) {
+    const stone = id === 46 ? '#65785c' : '#777c80';
+    ctx.fillStyle = stone; ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = id === 46 ? '#354d31' : '#50565b'; ctx.lineWidth = Math.max(1, s);
+    for (let i = 0; i < 7; i++) {
+      const x = ((i * 7 + 2) % 16) * s, y = ((i * 11 + 3) % 16) * s;
+      ctx.strokeRect(x, y, s * (2 + i % 3), s * (1 + i % 2));
+    }
+    if (id === 46) {
+      ctx.fillStyle = '#4c9a44';
+      for (let i = 0; i < 12; i++) ctx.fillRect(((i * 5 + 1) % 16) * s, ((i * 9 + 2) % 16) * s, s * (1 + i % 2), s);
+    }
+  } else if (id === 42) {
+    ctx.fillStyle = '#a34e3e'; ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#67352e'; ctx.lineWidth = Math.max(1, s * 0.8);
+    for (let y = s * 4; y < size; y += s * 4) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke(); }
+    for (let y = 0; y < size; y += s * 8) for (let x = ((y / s) % 8 ? 0 : s * 4); x < size; x += s * 8) {
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + s * 4); ctx.stroke();
+    }
+  } else if (id === 43 || id === 44) {
+    const rock = '#777c80'; ctx.fillStyle = rock; ctx.fillRect(0, 0, size, size);
+    pixelNoise(ctx, id + 41, parseHex(rock), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = id === 43 ? '#c5a68c' : '#edc34c';
+    for (let i = 0; i < 8; i++) ctx.fillRect(((i * 7 + 3) % 15) * s, ((i * 11 + 4) % 15) * s, s * (1 + i % 2), s * (1 + (i + 1) % 2));
+  } else if (id === 45) {
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#8d5c31'; ctx.fillRect(s * 7, s * 7, s * 2, s * 8); ctx.fillRect(s * 6, s * 6, s * 4, s * 2);
+    ctx.fillStyle = '#ffb82e'; ctx.fillRect(s * 5, s * 2, s * 6, s * 5);
+    ctx.fillStyle = '#fff0a1'; ctx.fillRect(s * 7, s, s * 3, s * 4); ctx.fillStyle = '#ee6d28'; ctx.fillRect(s * 6, s * 5, s * 4, s * 2);
+  } else if (id === 47) {
+    ctx.fillStyle = '#626970'; ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#34393e'; ctx.lineWidth = Math.max(1, s); ctx.strokeRect(s, s, size - s * 2, size - s * 2);
+    ctx.fillStyle = '#30343a'; ctx.fillRect(s * 4, s * 4, s * 8, s * 7);
+    ctx.fillStyle = '#aeb6bc'; ctx.fillRect(s * 5, s * 12, s * 2, s * 2); ctx.fillRect(s * 9, s * 12, s * 2, s * 2);
+  } else if (id === 50) {
+    ctx.fillStyle = '#a77b72'; ctx.fillRect(0, 0, size, size); pixelNoise(ctx, id + 57, parseHex('#a77b72'), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = '#d0a39a'; for (let i = 0; i < 8; i++) ctx.fillRect(((i * 7 + 1) % 15) * s, ((i * 11 + 2) % 15) * s, s * 2, s);
+  } else if (id === 51) {
+    ctx.fillStyle = '#28243d'; ctx.fillRect(0, 0, size, size); pixelNoise(ctx, id + 61, parseHex('#28243d'), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = '#4d3d71'; for (let i = 0; i < 7; i++) ctx.fillRect(((i * 5 + 2) % 14) * s, ((i * 9 + 1) % 14) * s, s * 2, s * 2);
+    ctx.fillStyle = '#74609a'; ctx.fillRect(s * 4, s * 3, s, s * 4); ctx.fillRect(s * 11, s * 10, s, s * 3);
+  } else if (id === 52 || id === 53) {
+    const rock = '#777c80'; ctx.fillStyle = rock; ctx.fillRect(0, 0, size, size); pixelNoise(ctx, id + 67, parseHex(rock), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = id === 52 ? '#55e6df' : '#c87949';
+    for (let i = 0; i < 9; i++) { const x = ((i * 7 + 3) % 15) * s, y = ((i * 11 + 4) % 15) * s; ctx.fillRect(x, y, s * (1 + i % 2), s * (1 + (i + 1) % 2)); }
   }
 }
 
 function paintItemIcon(ctx: CanvasRenderingContext2D, id: number, size: number): void {
   const info = itemInfo(id);
   // Block items keep their complete voxel tile. Hand-held/collected items have a transparent background.
-  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32]);
+  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53]);
   if (blockItems.has(id)) {
     const s = size / 16;
     paintBlockTexture(ctx, id, size);
@@ -171,6 +220,19 @@ function paintItemIcon(ctx: CanvasRenderingContext2D, id: number, size: number):
   }
   if (id === 27) {
     ctx.fillStyle = '#9ca64a'; [[8,9],[18,7],[12,18],[22,20],[6,23],[17,14]].forEach(([x,y])=>ctx.fillRect(x*s,y*s,4*s,3*s)); ctx.fillStyle = '#d0ce77'; ctx.fillRect(9*s,9*s,2*s,1*s); return;
+  }
+  if (id === 54) {
+    ctx.fillStyle = '#178eaa'; ctx.fillRect(12*s, 3*s, 8*s, 3*s); ctx.fillRect(8*s, 6*s, 16*s, 5*s); ctx.fillRect(5*s, 11*s, 22*s, 5*s); ctx.fillRect(8*s, 16*s, 16*s, 5*s); ctx.fillRect(11*s, 21*s, 10*s, 4*s); ctx.fillStyle = '#6ff7ec'; ctx.fillRect(13*s, 6*s, 5*s, 9*s); return;
+  }
+  if (id === 55) {
+    ctx.fillStyle = '#85563b'; ctx.fillRect(7*s, 10*s, 18*s, 14*s); ctx.fillStyle = '#c87949'; ctx.fillRect(9*s, 8*s, 14*s, 13*s); ctx.fillStyle = '#e8a46d'; ctx.fillRect(12*s, 9*s, 6*s, 4*s); return;
+  }
+  if (id === 48 || id === 49) {
+    const metal = id === 48 ? '#b8b9b4' : '#edc34c';
+    ctx.fillStyle = id === 48 ? '#74797d' : '#956c25';
+    ctx.fillRect(8*s,8*s,17*s,14*s); ctx.fillRect(5*s,12*s,7*s,8*s);
+    ctx.fillStyle = metal; ctx.fillRect(9*s,7*s,13*s,12*s); ctx.fillRect(12*s,4*s,8*s,5*s);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(11*s,8*s,5*s,3*s); return;
   }
   // Fallback still gives every registered item a distinct pixel-art material tile.
   paintBlockTexture(ctx, id, size, info.color);

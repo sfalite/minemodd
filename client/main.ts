@@ -57,6 +57,8 @@ let pitch = -0.36;
 let selectedSlot = 0;
 let craftAction = 0;
 let inventoryActionSequence = 0;
+let placeActionSequence = 0;
+let lastPlaceActionActive = false;
 let inventoryActionFrom = 0;
 let inventoryActionTo = 0;
 let interactSequence = 0;
@@ -112,6 +114,7 @@ function clearHeldInputForFocusLoss(): void {
   rawMouseDown[0] = false;
   rawMouseDown[1] = false;
   rawMouseDown[2] = false;
+  lastPlaceActionActive = false;
   touchJoystickPointers.clear();
   touchMine = false;
   touchPlace = false;
@@ -322,7 +325,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.28 — FastNoise Lite, BVH and Yuka';
+profilerPanel.textContent = 'Moddcraft ALPHA.30 — combat, placement, collisions and new blocks';
 // The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
 
 let fps = 0;
@@ -368,7 +371,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `ALPHA.28 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.30 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -411,6 +414,7 @@ const game = await playInWorker({
         selected: 0,
         craft: 0,
         heartbeat: inputHeartbeat,
+        placeAction: placeActionSequence,
         interact: interactSequence,
         closeCraft: closeCraftSequence,
         inventoryAction: inventoryActionSequence,
@@ -431,6 +435,7 @@ const game = await playInWorker({
         selected: selectedSlot,
         craft: 0,
         heartbeat: inputHeartbeat,
+        placeAction: placeActionSequence,
         interact: interactSequence,
         closeCraft: closeCraftSequence,
         inventoryAction: inventoryActionSequence,
@@ -473,6 +478,8 @@ const game = await playInWorker({
     const overlayOpen = ui.isCraftOpen() || serverMenu.isOpen();
     const mineAction = !overlayOpen && (rawMouseDown[0] || input.mouse.buttons[0] || touchMine);
     const placeAction = !overlayOpen && (rawMouseDown[2] || input.mouse.buttons[2] || touchPlace);
+    if (placeAction && !lastPlaceActionActive) placeActionSequence = (placeActionSequence + 1) & 0xffff;
+    lastPlaceActionActive = placeAction;
     renderer.setHandAction(mineAction || placeAction);
     lastInputMoveX = Math.max(-127, Math.min(127, Math.round((overlayOpen ? 0 : mx) * 127)));
     lastInputMoveY = Math.max(-127, Math.min(127, Math.round((overlayOpen ? 0 : my) * 127)));
@@ -482,6 +489,7 @@ const game = await playInWorker({
       selected: selectedSlot,
       craft,
       heartbeat: inputHeartbeat,
+      placeAction: placeActionSequence,
       interact: interactSequence,
       closeCraft: closeCraftSequence,
       inventoryAction: inventoryActionSequence,

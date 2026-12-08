@@ -8,7 +8,7 @@ type PlayerView = {
 };
 
 const DAY_TICKS = 24_000;
-const LOG = 4, PLANKS = 9, CRAFTING_TABLE = 10, STICKS = 13;
+const LOG = 4, PLANKS = 9, CRAFTING_TABLE = 10, STICKS = 13, COAL = 12, SAND = 6, COBBLESTONE = 41, SANDSTONE = 40, STONE_BRICKS = 11, TORCH = 45, FURNACE = 47;
 type InventoryAction = (from: number, to: number) => void;
 
 function countItem(p: PlayerView, id: number): number {
@@ -34,9 +34,28 @@ function craftPreview(grid: number[], tableMode = false): { item: number; amount
     const width = tableMode ? 3 : 2;
     if ((Math.floor(a / width) === Math.floor(b / width) && Math.abs(a - b) === 1) || Math.abs(a - b) === width) return { item: STICKS, amount: 4 };
   }
+  if (occupied.length === 2) {
+    const coalIndex = occupied.find((index) => active[index] === COAL);
+    const stickIndex = occupied.find((index) => active[index] === STICKS);
+    const width = tableMode ? 3 : 2;
+    if (coalIndex !== undefined && stickIndex !== undefined && Math.abs(coalIndex - stickIndex) === width && Math.floor(coalIndex / width) < Math.floor(stickIndex / width)) return { item: TORCH, amount: 4 };
+  }
+  if (occupied.length === 4) {
+    const starts = tableMode ? [0, 1, 3, 4] : [0];
+    for (const topLeft of starts) {
+      const row = tableMode ? Math.floor(topLeft / 3) : 0, col = tableMode ? topLeft % 3 : 0;
+      const cells = tableMode ? [row*3+col, row*3+col+1, (row+1)*3+col, (row+1)*3+col+1] : [0,1,2,3];
+      if (cells.every((index) => active[index] === COBBLESTONE)) return { item: STONE_BRICKS, amount: 4 };
+      if (cells.every((index) => active[index] === SAND)) return { item: SANDSTONE, amount: 4 };
+    }
+  }
+  if (tableMode && occupied.length === 8) {
+    const ring = [0,1,2,3,5,6,7,8];
+    if (ring.every((index) => active[index] === COBBLESTONE) && active[4] === 0) return { item: FURNACE, amount: 1 };
+  }
   if (tableMode && occupied.length === 5) {
     const woodPick = active[0] === PLANKS && active[1] === PLANKS && active[2] === PLANKS && active[4] === STICKS && active[7] === STICKS;
-    const stonePick = active[0] === 3 && active[1] === 3 && active[2] === 3 && active[4] === STICKS && active[7] === STICKS;
+    const stonePick = active[0] === COBBLESTONE && active[1] === COBBLESTONE && active[2] === COBBLESTONE && active[4] === STICKS && active[7] === STICKS;
     if (woodPick) return { item: 14, amount: 1 };
     if (stonePick) return { item: 15, amount: 1 };
   }
@@ -248,7 +267,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   craftPanel.addEventListener('pointerdown', (event) => event.stopPropagation());
   craftPanel.addEventListener('click', (event) => event.stopPropagation());
   const recipes = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-craft]'));
-  const recipeOutputIds: Record<number, number> = { 1: PLANKS, 2: STICKS, 3: CRAFTING_TABLE, 4: 14, 5: 15 };
+  const recipeOutputIds: Record<number, number> = { 1: PLANKS, 2: STICKS, 3: CRAFTING_TABLE, 4: 14, 5: 15, 6: TORCH, 7: SANDSTONE, 8: STONE_BRICKS, 9: FURNACE };
   for (const button of recipes) {
     const recipeId = Number(button.dataset.craft);
     const recipeIcon = button.querySelector('.recipe-icon') as HTMLSpanElement | null;
