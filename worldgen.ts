@@ -87,9 +87,25 @@ function lakeField(seed: number, x: number, z: number): number {
   return valueNoise2D(seed, x, z, 54, 61) * 0.64 + valueNoise2D(seed, x, z, 23, 62) * 0.36;
 }
 
+function islandField(seed: number, x: number, z: number): number {
+  return valueNoise2D(seed, x, z, 38, 97) * 0.68 + valueNoise2D(seed, x, z, 16, 98) * 0.32;
+}
+
 export function isOceanLocation(seed: number, x: number, z: number): boolean {
   if (Math.sqrt(x * x + z * z) < 22) return false;
   return continentField(seed, x, z) < -0.58;
+}
+
+function riverField(seed: number, x: number, z: number): number {
+  const broad = valueNoise2D(seed, x, z, 54, 82) * 0.70;
+  const meander = valueNoise2D(seed, x, z, 19, 83) * 0.30;
+  return Math.abs(broad + meander);
+}
+
+export function isRiverLocation(seed: number, x: number, z: number): boolean {
+  if (Math.sqrt(x * x + z * z) < 28 || continentField(seed, x, z) < -0.58) return false;
+  const mountainField = valueNoise2D(seed, x, z, 160, 70) * 0.72 + valueNoise2D(seed, x, z, 64, 71) * 0.28;
+  return mountainField < 0.24 && riverField(seed, x, z) < 0.045;
 }
 
 export function isLakeLocation(seed: number, x: number, z: number): boolean {
@@ -101,7 +117,7 @@ export function isLakeLocation(seed: number, x: number, z: number): boolean {
 }
 
 export function terrainWaterLevel(seed: number, x: number, z: number, height = terrainHeight(seed, x, z)): number {
-  if (height < SEA_LEVEL && isOceanLocation(seed, x, z)) return SEA_LEVEL;
+  if (height < SEA_LEVEL && (isOceanLocation(seed, x, z) || isRiverLocation(seed, x, z))) return SEA_LEVEL;
   if (height < LAKE_LEVEL && isLakeLocation(seed, x, z)) return LAKE_LEVEL;
   return 0;
 }
@@ -122,7 +138,15 @@ export function terrainHeight(seed: number, x: number, z: number): number {
 
   // Broad offshore basins create oceans; the transition band produces beaches and shelves.
   if (continental < -0.68) {
-    height = Math.max(3, Math.min(6, Math.round(4.5 + valueNoise2D(seed, x, z, 35, 53) * 1.5)));
+    // Local noise peaks become small offshore islands inside the ocean basin. Their
+    // outlines are continuous across chunks because the field uses absolute coordinates.
+    const island = islandField(seed, x, z);
+    if (Math.sqrt(x * x + z * z) > 32 && island > 0.55) {
+      const crest = valueNoise2D(seed, x, z, 12, 99) * 1.2;
+      height = Math.max(8, Math.min(15, Math.round(8 + (island - 0.55) * 28 + crest)));
+    } else {
+      height = Math.max(3, Math.min(6, Math.round(4.5 + valueNoise2D(seed, x, z, 35, 53) * 1.5)));
+    }
   } else if (continental < -0.58) {
     const coast = smooth((continental + 0.68) / 0.10);
     height = Math.round(5 * (1 - coast) + landHeight * coast);
@@ -147,6 +171,17 @@ export function terrainHeight(seed: number, x: number, z: number): number {
         lakeTarget = 8 * (1 - basin) + lakeFloor * basin;
       }
       height = Math.round(landHeight * (1 - lakeTerrainMask) + lakeTarget * lakeTerrainMask);
+    }
+  }
+
+  // Meandering rivers carve lowland channels with soft banks, avoiding mountain ridges
+  // and the central spawn. The same world-coordinate field is used across chunk borders.
+  if (spawnDistance >= 28 && continental >= -0.58 && mountainField < 0.24) {
+    const lane = riverField(seed, x, z);
+    if (lane < 0.13) {
+      const channelBlend = smooth((0.13 - lane) / 0.085);
+      const riverBed = 5 + Math.floor(hash01(seed, x, 0, z, 85) * 2);
+      height = Math.round(height * (1 - channelBlend) + riverBed * channelBlend);
     }
   }
 
@@ -311,7 +346,9 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const x = startX + lx, z = startZ + lz;
       const h = heights[lx * size + lz];
       const waterLevel = terrainWaterLevel(seed, x, z, h);
-      for (let y = h + 1; y <= waterLevel && y < TERRAIN_WORLD_HEIGHT; y++) {
+      // waterLevel is the world-space top surface. A water voxel at y has its top face
+      // at y+1, so fill only while y < waterLevel to prevent water floating one block above shores.
+      for (let y = h + 1; y < waterLevel && y < TERRAIN_WORLD_HEIGHT; y++) {
         blocks[localIndex(lx, y, lz)] = WATER_BLOCK;
       }
     }

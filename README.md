@@ -156,3 +156,7 @@ The simulation now uses the SDK's `predict: 'world'` mode, which draws a shared 
 - Left-click/Mine attacks players and animals under the crosshair. Hits cause damage, a red flash and knockback; solid blocks stop player attacks.
 
 The C25 source has not been built or tested in a live modd.io room in this environment; import and compile both client and simulation before publishing.
+
+
+### Alpha 0.1.27
+This version adds an air-bubble HUD, animated tiled water, mining-crack visuals, deterministic rain/storm/lighting effects, larger weather-colored clouds, more offshore islands, and stronger melee knockback. The developer profiler is no longer visible in the lower-left corner. A published modd.io build still needs to verify SDK compatibility and visual behavior.

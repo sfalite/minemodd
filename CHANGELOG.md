@@ -207,3 +207,13 @@ The GitHub repository is intentionally unchanged. Import the full project ZIP ma
 - Player punch ray uses actual block-hit distance so walls block attacks.
 
 Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generation/water-height checks and ZIP integrity checks passed. Official modd.io build and two-client gameplay still require testing in the editor.
+
+
+## Alpha 0.1.27 — Weather, Water, Breaking & Survival
+- Added air bubbles to the HUD while underwater, linked to authoritative air state.
+- Added animated repeating water texture and a block-crack texture overlay tied to the current mine target/progress.
+- Added deterministic seed/time-based rain, storm clouds, darker night/rain cloud colors, rain streaks, and lightning flashes; all clients derive weather from the same seed and state time.
+- Enlarged cloud silhouettes and increased player/animal knockback; hit animals flee more quickly.
+- Added deterministic offshore islands in ocean basins while preserving chunk-coordinate generation.
+- Removed the bottom-left runtime-profiler overlay from the player-facing page.
+- Kept the existing fixed water surface height, water-flow queue, air drain/refill, sand falling, block-change chunk versioning, sun/moon cycle, and shadow mapping.
