@@ -18,7 +18,7 @@ export const SHORT_GRASS_BLOCK = 29;
 export const TALL_GRASS_BLOCK = 30;
 export const WATER_BLOCK = 32;
 export const SEA_LEVEL = 8;
-export const LAKE_LEVEL = 11;
+export const LAKE_LEVEL = 8;
 
 export type TerrainModifications = Record<string, Record<string, number>>;
 
@@ -142,7 +142,7 @@ export function terrainHeight(seed: number, x: number, z: number): number {
         const shore = smooth((lake - 0.30) / 0.13);
         lakeTarget = landHeight * (1 - shore) + 8 * shore;
       } else {
-        const lakeFloor = 6 + Math.round((valueNoise2D(seed, x, z, 14, 63) + 1) * 0.5);
+        const lakeFloor = 5 + Math.floor(hash01(seed, x, 0, z, 72) * 2);
         const basin = smooth((lake - 0.43) / 0.20);
         lakeTarget = 8 * (1 - basin) + lakeFloor * basin;
       }

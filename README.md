@@ -144,3 +144,15 @@ The simulation now uses the SDK's `predict: 'world'` mode, which draws a shared 
 - Stone can be broken by hand after eight seconds but does not drop a stone item; coal ore still requires a pickaxe.
 - Retained the modd.io SDK world prediction and immediate input settings, while keeping the 20 Hz room clock.
 - This source package was statically checked; the actual modd.io build and live multiplayer test remain to be run after import.
+
+
+## Alpha 0.1.25 — gameplay fixes
+
+- Inventory remains open for quick recipes and supports drag/drop plus click-to-move across the 36 slots and 2×2 crafting grid.
+- Item and block slots now use generated pixel-art textures, including quick-recipe icons.
+- Water is constrained to the sea/lake surface level; lakes have lower floors and matched shore elevations.
+- Players sink while submerged unless SPACE is held to swim up.
+- Cactus contact damages players; damage causes a red flash and local camera shake.
+- Left-click/Mine attacks players and animals under the crosshair. Hits cause damage, a red flash and knockback; solid blocks stop player attacks.
+
+The C25 source has not been built or tested in a live modd.io room in this environment; import and compile both client and simulation before publishing.

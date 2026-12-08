@@ -87,6 +87,9 @@ type Player = {
   hunger: number;
   xp: number;
   attackCooldown: number;
+  hurtTicks: number;
+  knockbackX: number;
+  knockbackZ: number;
   hungerTimer: number;
   starvationTimer: number;
   regenTimer: number;
@@ -106,7 +109,7 @@ type Player = {
 
 type DroppedItem = { id: number; item: number; body: number; x: number; y: number; z: number; age: number };
 type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken';
-type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; hp: number; nextWanderAt: number; speed: number };
+type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; dirX: number; dirZ: number; hp: number; hurtTicks: number; knockbackX: number; knockbackZ: number; nextWanderAt: number; speed: number };
 type TerrainWorld = {
   seed: number;
   // Sparse player edits persist even after distant chunks are unloaded.
@@ -363,7 +366,7 @@ function snapshotDrop(ecs: DropEcs, eid: number): DroppedItem {
   };
 }
 
-type Hit = { x: number; y: number; z: number; placeX: number; placeY: number; placeZ: number; type: number };
+type Hit = { x: number; y: number; z: number; placeX: number; placeY: number; placeZ: number; type: number; distance: number };
 
 function indexOf(x: number, y: number, z: number): number {
   const cx = Math.floor(x / CHUNK_SIZE);
@@ -449,7 +452,8 @@ function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: n
     id: state.nextAnimalId++, kind,
     x: bx + 0.5, y: groundY + 1, z: bz + 0.5,
     direction, yaw: ANIMAL_DIRECTIONS[direction].yaw,
-    hp: animalHealth(kind),
+    hp: animalHealth(kind), hurtTicks: 0, knockbackX: 0, knockbackZ: 0,
+    dirX: ANIMAL_DIRECTIONS[direction].dx, dirZ: ANIMAL_DIRECTIONS[direction].dz,
     nextWanderAt: state.time + 30 + Math.floor(rng() * 150), speed: animalSpeed(kind),
   });
   return true;
@@ -489,19 +493,24 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
   let writeIndex = 0;
   for (let animalIndex = 0; animalIndex < state.animals.length; animalIndex++) {
     const animal = state.animals[animalIndex];
+    if (animal.hurtTicks > 0) animal.hurtTicks--;
     // Keep only a fixed next-change time in replicated state; don't mutate countdowns every tick.
     if (state.time >= animal.nextWanderAt) {
       animal.nextWanderAt = state.time + 50 + Math.floor(rng() * 130);
       animal.direction = Math.floor(rng() * ANIMAL_DIRECTIONS.length);
       animal.yaw = ANIMAL_DIRECTIONS[animal.direction].yaw;
+      animal.dirX = ANIMAL_DIRECTIONS[animal.direction].dx;
+      animal.dirZ = ANIMAL_DIRECTIONS[animal.direction].dz;
       if (rng() < 0.22) animal.speed = 0;
       else animal.speed = animalSpeed(animal.kind) * (0.75 + rng() * 0.35);
     }
-    if (animal.speed > 0.05) {
+    if (animal.speed > 0.05 || Math.abs(animal.knockbackX) + Math.abs(animal.knockbackZ) > 0.08) {
       const direction = ANIMAL_DIRECTIONS[animal.direction] || ANIMAL_DIRECTIONS[0];
       const step = animal.speed * dt * direction.scale;
-      const nx = animal.x + direction.dx * step;
-      const nz = animal.z + direction.dz * step;
+      const nx = animal.x + direction.dx * step + animal.knockbackX * dt;
+      const nz = animal.z + direction.dz * step + animal.knockbackZ * dt;
+      animal.knockbackX *= 0.78;
+      animal.knockbackZ *= 0.78;
       const gx = Math.floor(nx), gz = Math.floor(nz);
       const groundY = terrainHeight(state.blocks.seed, gx, gz);
       const surface = blockAt(state.blocks, gx, groundY, gz);
@@ -514,6 +523,8 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
         // Turn to another fixed direction when blocked, rather than accumulating a random float angle.
         animal.direction = (animal.direction + 2 + Math.floor(rng() * 5)) % ANIMAL_DIRECTIONS.length;
         animal.yaw = ANIMAL_DIRECTIONS[animal.direction].yaw;
+        animal.dirX = ANIMAL_DIRECTIONS[animal.direction].dx;
+        animal.dirZ = ANIMAL_DIRECTIONS[animal.direction].dz;
         animal.nextWanderAt = state.time + 20 + Math.floor(rng() * 40);
       }
     }
@@ -543,6 +554,51 @@ function traceAnimal(state: ModdcraftState, p: Player): AnimalRayHit | null {
     if (perpendicular2 <= radius * radius) closest = { animal, distance: along };
   }
   return closest;
+}
+
+type PlayerRayHit = { playerId: string; player: Player; distance: number };
+function tracePlayer(state: ModdcraftState, playerId: string, p: Player): PlayerRayHit | null {
+  const ox = p.x, oy = p.y + 1.62, oz = p.z;
+  const cp = Math.cos(p.pitch);
+  const dx = Math.sin(p.yaw) * cp, dy = Math.sin(p.pitch), dz = -Math.cos(p.yaw) * cp;
+  const horizontalSquared = dx * dx + dz * dz;
+  let closest: PlayerRayHit | null = null;
+  if (horizontalSquared < 0.0001) return null;
+  // A vertical cylinder approximates the avatar hitbox better than a sphere around its chest.
+  for (const otherId of Object.keys(state.players).sort()) {
+    if (otherId === playerId) continue;
+    const other = state.players[otherId];
+    if (!other || other.health <= 0) continue;
+    const ax = other.x - ox, az = other.z - oz;
+    const along = (ax * dx + az * dz) / horizontalSquared;
+    if (along <= 0 || along > REACH || (closest && along >= closest.distance)) continue;
+    const rx = ox + dx * along - other.x;
+    const rz = oz + dz * along - other.z;
+    if (rx * rx + rz * rz > 0.62 * 0.62) continue;
+    const rayY = oy + dy * along;
+    if (rayY < other.y + 0.05 || rayY > other.y + PLAYER_HEIGHT + 0.05) continue;
+    closest = { playerId: otherId, player: other, distance: along };
+  }
+  return closest;
+}
+
+function touchesCactus(blocks: TerrainWorld, p: Player): boolean {
+  // Slightly expand the horizontal bounds so brushing the side of a solid cactus hurts,
+  // even though voxel collision stops the player just before entering its block.
+  const minX = Math.floor(p.x - PLAYER_RADIUS - 0.055);
+  const maxX = Math.floor(p.x + PLAYER_RADIUS + 0.055);
+  const minZ = Math.floor(p.z - PLAYER_RADIUS - 0.055);
+  const maxZ = Math.floor(p.z + PLAYER_RADIUS + 0.055);
+  const minY = Math.max(0, Math.floor(p.y + 0.08));
+  const maxY = Math.min(WORLD_H - 1, Math.floor(p.y + PLAYER_HEIGHT - 0.08));
+  for (let y = minY; y <= maxY; y++) {
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        if (blockAt(blocks, x, y, z) === CACTUS) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function killAnimal(state: ModdcraftState, world: RapierWorld, animal: Animal, p: Player, rng: () => number): void {
@@ -833,7 +889,7 @@ function traceBlock(state: ModdcraftState, p: Player): Hit | null {
     if (!inside(x, y, z)) continue;
     const type = blockAt(state.blocks, x, y, z);
     if (type !== AIR && type !== WATER) {
-      return { x, y, z, placeX: previousX, placeY: previousY, placeZ: previousZ, type };
+      return { x, y, z, placeX: previousX, placeY: previousY, placeZ: previousZ, type, distance };
     }
   }
   return null;
@@ -1079,13 +1135,6 @@ function groundedOnVoxel(blocks: TerrainWorld, x: number, y: number, z: number, 
   return false;
 }
 
-function playerWaterColumn(blocks: TerrainWorld, x: number, z: number): number {
-  for (let y = WORLD_H - 1; y >= 0; y--) {
-    if (blockAt(blocks, Math.floor(x), y, Math.floor(z)) === WATER) return y + 1;
-  }
-  return 0;
-}
-
 const PLAYER_GRAVITY = 28;
 const PLAYER_TERMINAL_SPEED = 32;
 const VOXEL_MOVE_SUBSTEP = 0.04;
@@ -1181,7 +1230,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     slots: Array<number>(36).fill(AIR),
     counts: Array<number>(36).fill(0),
     health: 20,
-    hunger: 20, xp: 0, attackCooldown: 0,
+    hunger: 20, xp: 0, attackCooldown: 0, hurtTicks: 0, knockbackX: 0, knockbackZ: 0,
     hungerTimer: 0,
     starvationTimer: 0,
     regenTimer: 0,
@@ -1198,7 +1247,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.23',
+  version: '0.1-alpha.25',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -1318,6 +1367,7 @@ export default defineSim({
       }
       if (!body) continue;
       if (p.attackCooldown > 0) p.attackCooldown--;
+      if (p.hurtTicks > 0) p.hurtTicks--;
       // If the client stops sending inputs (for example, a suspended background tab),
       // release held movement/actions after 1.25 seconds. Active clients refresh the heartbeat.
       if (state.time - p.lastInputTick > TICK_RATE * 1.25) {
@@ -1408,12 +1458,10 @@ export default defineSim({
       }
       if (p.grounded && p.vy < 0) p.vy = 0;
 
-      // Water gives a gentle buoyant force and dampens horizontal control, while SPACE lets the player swim upward.
+      // Water is deliberately non-buoyant: the player sinks unless SPACE is held to swim up.
       if (inWater) {
-        const surfaceY = playerWaterColumn(state.blocks, p.x, p.z);
-        const buoyancyReferenceY = p.y + 0.45;
-        if (surfaceY > buoyancyReferenceY + 0.15) p.vy = Math.min(3.5, p.vy + 10 * dt);
-        else p.vy = Math.max(-2.2, p.vy - 2.8 * dt);
+        if (p.jumpHeld || p.jumpBuffer > 0) p.vy = Math.min(5.2, p.vy + 17 * dt);
+        else p.vy = Math.max(-5.0, p.vy - 11 * dt);
       } else if (!p.grounded || p.vy > 0) {
         p.vy = Math.max(-PLAYER_TERMINAL_SPEED, p.vy - PLAYER_GRAVITY * dt);
       }
@@ -1423,8 +1471,10 @@ export default defineSim({
       // server and prediction snapshots and cause authoritative position corrections.
       // World-block collision remains authoritative; spawn positions are still separated.
       // Rapier remains active for dropped items only.
-      p.vx = desiredVx * (inWater ? 0.72 : 1);
-      p.vz = desiredVz * (inWater ? 0.72 : 1);
+      p.vx = desiredVx * (inWater ? 0.72 : 1) + p.knockbackX;
+      p.vz = desiredVz * (inWater ? 0.72 : 1) + p.knockbackZ;
+      p.knockbackX *= 0.82;
+      p.knockbackZ *= 0.82;
       const moved = movePlayerOnVoxels(
         state.blocks, ecsPosition.x[eid], ecsPosition.y[eid], ecsPosition.z[eid],
         p.vx * dt, p.vy * dt, p.vz * dt,
@@ -1435,8 +1485,8 @@ export default defineSim({
       ecsPosition.x[eid] = p.x;
       ecsPosition.y[eid] = p.y;
       ecsPosition.z[eid] = p.z;
-      if (moved.blockedX) p.vx = 0;
-      if (moved.blockedZ) p.vz = 0;
+      if (moved.blockedX) { p.vx = 0; p.knockbackX = 0; }
+      if (moved.blockedZ) { p.vz = 0; p.knockbackZ = 0; }
       if (moved.blockedY) p.vy = 0;
       ecsVelocity.x[eid] = p.vx;
       ecsVelocity.y[eid] = p.vy;
@@ -1450,19 +1500,56 @@ export default defineSim({
       }
       body.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z });
 
-      // Holding mine attacks an animal under the crosshair if it is closer than the block behind it.
-      // Otherwise the existing block-mining path remains authoritative.
+      // Cactus sides damage players despite solid voxel collision keeping their center outside the block.
+      if (p.hurtCooldown <= 0 && touchesCactus(state.blocks, p)) {
+        p.health = Math.max(0, p.health - 1);
+        p.hurtTicks = Math.max(p.hurtTicks, 10);
+        p.hurtCooldown = Math.round(TICK_RATE * 0.55);
+        setNotice(p, 'Ouch! The cactus hurts', state.time);
+      }
+
+      // Left click / Mine attacks the first valid target along the crosshair ray.
+      // Player hit tests are sorted by stable connection ID, never by ECS allocation order.
       if (p.mine) {
         const hit = traceBlock(state, p);
         const animalHit = traceAnimal(state, p);
-        const blockDistance = hit ? Math.hypot(hit.x + 0.5 - p.x, hit.y + 0.5 - (p.y + 1.62), hit.z + 0.5 - p.z) : Infinity;
-        if (animalHit && animalHit.distance < blockDistance - 0.15) {
+        const playerHit = tracePlayer(state, id, p);
+        const blockDistance = hit ? hit.distance : Infinity;
+        const playerWins = !!playerHit && playerHit.distance < blockDistance - 0.15 &&
+          (!animalHit || playerHit.distance < animalHit.distance - 0.12);
+        if (playerWins && playerHit) {
           p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
           if (p.attackCooldown <= 0) {
-            animalHit.animal.hp--;
-            p.attackCooldown = TICK_RATE * 0.45;
-            if (animalHit.animal.hp <= 0) killAnimal(state, ctx.physics, animalHit.animal, p, () => ctx.rng());
-            else setNotice(p, `${animalHit.animal.kind[0].toUpperCase()}${animalHit.animal.kind.slice(1)} hit`, state.time);
+            const target = playerHit.player;
+            const dx = target.x - p.x, dz = target.z - p.z;
+            const length = Math.sqrt(dx * dx + dz * dz) || 1;
+            target.health = Math.max(0, target.health - 2);
+            target.hurtTicks = Math.max(target.hurtTicks, 12);
+            target.hurtCooldown = Math.max(target.hurtCooldown, 6);
+            target.knockbackX = Math.max(-9, Math.min(9, target.knockbackX + (dx / length) * 8.0));
+            target.knockbackZ = Math.max(-9, Math.min(9, target.knockbackZ + (dz / length) * 8.0));
+            target.vy = Math.max(target.vy, 3.1);
+            target.grounded = false;
+            target.fallTop = Math.max(target.fallTop, target.y);
+            p.attackCooldown = Math.round(TICK_RATE * 0.45);
+            setNotice(target, `Punched by ${p.name} (-2 HP)`, state.time);
+            setNotice(p, `Hit ${target.name} (-2 HP)`, state.time);
+          }
+        } else if (animalHit && animalHit.distance < blockDistance - 0.15) {
+          p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
+          if (p.attackCooldown <= 0) {
+            const target = animalHit.animal;
+            target.hp--;
+            p.attackCooldown = Math.round(TICK_RATE * 0.45);
+            if (target.hp <= 0) killAnimal(state, ctx.physics, target, p, () => ctx.rng());
+            else {
+              target.hurtTicks = Math.max(target.hurtTicks, 10);
+              const dx = target.x - p.x, dz = target.z - p.z;
+              const length = Math.sqrt(dx * dx + dz * dz) || 1;
+              target.knockbackX = Math.max(-6, Math.min(6, target.knockbackX + (dx / length) * 3.8));
+              target.knockbackZ = Math.max(-6, Math.min(6, target.knockbackZ + (dz / length) * 3.8));
+              setNotice(p, `${target.kind[0].toUpperCase()}${target.kind.slice(1)} hit`, state.time);
+            }
           }
         } else if (!hit || hit.type === BEDROCK) {
           p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
@@ -1551,6 +1638,7 @@ export default defineSim({
         const fall = p.fallTop - p.y;
         if (fall > 4 && p.hurtCooldown === 0) {
           p.health = Math.max(0, p.health - Math.ceil((fall - 3) * 2));
+          p.hurtTicks = Math.max(p.hurtTicks, 12);
           p.hurtCooldown = Math.max(1, Math.round(TICK_RATE * 0.5));
           setNotice(p, 'Ouch! Watch your step', state.time);
         }

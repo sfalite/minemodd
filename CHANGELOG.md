@@ -194,3 +194,16 @@ The GitHub repository is intentionally unchanged. Import the full project ZIP ma
 - Removed the redundant Rapier capsule collider from the player: the voxel controller remains authoritative for player-vs-block and player-vs-player checks, so the Rapier solver cannot modify the player pose. The kinematic body remains as the prediction/fingerprint anchor.
 - Removed repeated programmatic focus attempts at load; keyboard/mouse interaction is activated by a real click, and the first movement key received by the iframe dismisses the start overlay immediately.
 - Preserved the existing FPS profiler and renderer-side correction smoothing.
+
+
+## Alpha 0.1.25 — inventory, textures, swimming and combat
+
+- Added generated pixel-art atlas and item icons for blocks, tools, food and collected resources. Quick recipe icons use the same textures.
+- Hardened inventory interactions: panel clicks and recipe buttons do not bubble into game input; inventory stays open while quick-crafting; mouse capture is not reacquired while a panel is open.
+- Lowered inland lake water level to sea level and lowered lake floors; shore blocks and water surfaces now meet at the same surface height.
+- Player sinks when submerged unless SPACE is held to swim upward.
+- Added periodic cactus contact damage, red hurt flashes and local camera shake on damage.
+- Left click / Mine can punch other players and wildlife; successful hits reduce health, flash red and apply deterministic knockback.
+- Player punch ray uses actual block-hit distance so walls block attacks.
+
+Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generation/water-height checks and ZIP integrity checks passed. Official modd.io build and two-client gameplay still require testing in the editor.
