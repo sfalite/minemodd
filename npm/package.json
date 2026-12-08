@@ -5,6 +5,7 @@
   "dependencies": {
     "@dimforge/rapier3d-deterministic-compat": "0.21.0",
     "@pixi/3d": "0.1.0",
+    "bitecs": "0.4.0",
     "pixi.js": "8.23.0",
     "three": "0.187.0"
   }
