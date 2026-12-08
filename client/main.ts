@@ -6,13 +6,13 @@ import { createServerMenu } from './servers.js';
 import { itemInfo } from './items.js';
 
 type PlayerView = {
-  x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
+  x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number; hurtTicks: number;
   slots: number[]; counts: number[]; selected: number; hunger: number; xp: number;
   craftSlots: number[]; craftCounts: number[]; notice: string; noticeUntil: number;
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; speed: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; time: number };
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const statusElement = document.getElementById('status') as HTMLDivElement;
@@ -185,7 +185,11 @@ scheduleFocusRecovery();
 
 const ui = createUI(
   (slot) => { selectedSlot = slot; },
-  (recipe) => { craftAction = recipe; ui.setCraftOpen(false); },
+  // Quick-craft buttons must keep the panel open and allow repeated crafting.
+  (recipe) => {
+    if (!ui.isCraftOpen()) ui.setCraftOpen(true);
+    craftAction = recipe;
+  },
   (from, to) => {
     inventoryActionFrom = from;
     inventoryActionTo = to;
@@ -205,6 +209,8 @@ function wrapYaw(value: number): number {
 
 // Mouse-look uses pointer lock on desktop. Touch uses the right-side drag read by controls().
 canvas.addEventListener('mousedown', (event) => {
+  // Never re-capture the mouse while a UI panel is open, even if the player clicks outside it.
+  if (document.querySelector('.panel:not(.hidden)')) return;
   if (!input.touch && event.button === 0 && document.pointerLockElement !== canvas) {
     try { void canvas.requestPointerLock?.(); } catch { /* Drag-look remains available as a fallback. */ }
   }
@@ -258,7 +264,8 @@ document.addEventListener('keydown', (event) => {
     serverMenu.close();
     return;
   }
-  if ((event.key === 'e' || event.key === 'E') && !isTyping) {
+  const panelHasFocus = target instanceof HTMLElement && !!target.closest('.panel:not(.hidden)');
+  if ((event.key === 'e' || event.key === 'E') && !isTyping && !panelHasFocus) {
     if (!event.repeat) {
       event.preventDefault();
       ui.toggleCraft();
@@ -305,7 +312,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft WORLD + WATER C24 — free inventory mouse, oceans, lakes, grass and animal fixes';
+profilerPanel.textContent = 'Moddcraft ALPHA.25 — inventory, punch, swimming, textures and terrain fixes';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -351,7 +358,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `WORLD + WATER C24 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.25 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +

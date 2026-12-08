@@ -1,4 +1,5 @@
 import { itemInfo } from './items.js';
+import { itemIconDataUrl } from './textures.js';
 
 type PlayerView = {
   x: number; y: number; z: number; health: number; hunger: number; xp: number;
@@ -68,8 +69,13 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     const icon = button.querySelector('.item-icon') as HTMLSpanElement;
     const stack = button.querySelector('.item-count') as HTMLSpanElement;
     const key = button.querySelector('.slot-key') as HTMLSpanElement | null;
-    icon.textContent = info.short;
-    icon.style.background = id ? info.color : 'transparent';
+    icon.textContent = '';
+    icon.style.backgroundColor = id ? 'transparent' : 'transparent';
+    icon.style.backgroundImage = id ? `url("${itemIconDataUrl(id)}")` : 'none';
+    icon.style.backgroundSize = 'contain';
+    icon.style.backgroundPosition = 'center';
+    icon.style.backgroundRepeat = 'no-repeat';
+    icon.style.imageRendering = 'pixelated';
     icon.style.color = id === 8 ? '#23313a' : '#ffffff';
     stack.textContent = count > 0 ? String(count) : '';
     if (key) key.textContent = keyText;
@@ -91,6 +97,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     button.dataset.slotAddress = String(index);
     button.innerHTML = `${keyText ? `<span class="slot-key">${keyText}</span>` : ''}<span class="item-icon"></span><span class="item-count"></span>`;
     button.addEventListener('click', (event) => { event.preventDefault(); handleAddressClick(index); });
+    attachDragAndDrop(button, index);
     panelSlots.set(index, button);
     return button;
   }
@@ -102,6 +109,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     button.dataset.slotAddress = String(36 + i);
     button.innerHTML = '<span class="item-icon"></span><span class="item-count"></span>';
     button.addEventListener('click', (event) => { event.preventDefault(); handleAddressClick(36 + i); });
+    attachDragAndDrop(button, 36 + i);
     craftGrid.appendChild(button); gridSlots.push(button);
   }
 
@@ -128,8 +136,55 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     else onInventoryAction(selectedAddress, address);
     selectedAddress = null; refreshSelection();
   }
-  craftOutput.addEventListener('click', (event) => {
+  function attachDragAndDrop(button: HTMLButtonElement, address: number): void {
+    button.draggable = true;
+    button.addEventListener('dragstart', (event) => {
+      if (!open || !latestPlayerView) { event.preventDefault(); return; }
+      const source = address;
+      const info = source < 36
+        ? { id: latestPlayerView.slots[source] || 0, count: latestPlayerView.counts[source] || 0 }
+        : { id: latestPlayerView.craftSlots?.[source - 36] || 0, count: latestPlayerView.craftCounts?.[source - 36] || 0 };
+      if (info.id <= 0 || info.count <= 0) { event.preventDefault(); return; }
+      selectedAddress = source;
+      refreshSelection();
+      if (event.dataTransfer) {
+        event.dataTransfer.setData('text/plain', String(source));
+        event.dataTransfer.effectAllowed = 'move';
+      }
+    });
+    button.addEventListener('dragover', (event) => {
+      if (open) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'; }
+    });
+    button.addEventListener('drop', (event) => {
+      if (!open) return;
+      event.preventDefault();
+      const raw = event.dataTransfer?.getData('text/plain');
+      const source = raw === '' || raw === undefined ? selectedAddress : Number(raw);
+      if (source !== null && source !== undefined && Number.isInteger(source) && source !== address) {
+        onInventoryAction(source, address);
+      }
+      selectedAddress = null;
+      refreshSelection();
+    });
+  }
+  craftOutput.draggable = true;
+  craftOutput.addEventListener('dragstart', (event) => {
+    if (!open) { event.preventDefault(); return; }
+    const output = craftPreview(latestPlayerView?.craftSlots || []);
+    if (!output) { event.preventDefault(); return; }
+    if (event.dataTransfer) { event.dataTransfer.setData('text/plain', '40'); event.dataTransfer.effectAllowed = 'copy'; }
+  });
+  craftOutput.addEventListener('dragover', (event) => { if (open) event.preventDefault(); });
+  craftOutput.addEventListener('drop', (event) => {
+    if (!open) return;
     event.preventDefault();
+    const raw = event.dataTransfer?.getData('text/plain');
+    const source = raw === '' || raw === undefined ? selectedAddress : Number(raw);
+    if (source !== null && source !== undefined && Number.isInteger(source) && source >= 0 && source <= 39) onInventoryAction(source, 40);
+    selectedAddress = null; refreshSelection();
+  });
+  craftOutput.addEventListener('click', (event) => {
+    event.preventDefault(); event.stopPropagation();
     if (!open) return;
     selectedAddress = null; refreshSelection();
     onInventoryAction(40, 0);
@@ -150,10 +205,29 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   craftToggle.addEventListener('click', toggleCraft);
   document.getElementById('craft-close')?.addEventListener('click', () => setCraftOpen(false));
 
+  // Inventory interactions must not bubble into gameplay or toggle the panel again.
+  craftPanel.addEventListener('pointerdown', (event) => event.stopPropagation());
+  craftPanel.addEventListener('click', (event) => event.stopPropagation());
   const recipes = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-craft]'));
+  const recipeOutputIds: Record<number, number> = { 1: PLANKS, 2: STICKS, 3: CRAFTING_TABLE, 4: 14, 5: 15 };
   for (const button of recipes) {
+    const recipeId = Number(button.dataset.craft);
+    const recipeIcon = button.querySelector('.recipe-icon') as HTMLSpanElement | null;
+    if (recipeIcon && recipeOutputIds[recipeId]) {
+      recipeIcon.textContent = '';
+      recipeIcon.style.backgroundImage = `url("${itemIconDataUrl(recipeOutputIds[recipeId])}")`;
+      recipeIcon.style.backgroundSize = 'contain';
+      recipeIcon.style.backgroundPosition = 'center';
+      recipeIcon.style.backgroundRepeat = 'no-repeat';
+      recipeIcon.style.imageRendering = 'pixelated';
+    }
+    button.addEventListener('pointerdown', (event) => event.stopPropagation());
     button.addEventListener('click', (event) => {
-      event.preventDefault(); onCraft(Number(button.dataset.craft));
+      event.preventDefault(); event.stopPropagation();
+      if (!open) setCraftOpen(true);
+      onCraft(recipeId);
+      // Keep the inventory open for repeated crafting; only E or the close button closes it.
+      if (!open) setCraftOpen(true);
     });
   }
 
@@ -165,9 +239,15 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       slots[i].classList.toggle('selected', i === p.selected);
     }
     for (const [address, button] of panelSlots) {
-      setButtonItem(button, p.slots[address] || 0, p.counts[address] || 0, address < 9 ? String(address + 1) : '');
+      const itemId = p.slots[address] || 0;
+      setButtonItem(button, itemId, p.counts[address] || 0, address < 9 ? String(address + 1) : '');
+      button.draggable = open && itemId > 0 && (p.counts[address] || 0) > 0;
     }
-    for (let i = 0; i < 4; i++) setButtonItem(gridSlots[i], p.craftSlots?.[i] || 0, p.craftCounts?.[i] || 0);
+    for (let i = 0; i < 4; i++) {
+      const itemId = p.craftSlots?.[i] || 0;
+      setButtonItem(gridSlots[i], itemId, p.craftCounts?.[i] || 0);
+      gridSlots[i].draggable = open && itemId > 0 && (p.craftCounts?.[i] || 0) > 0;
+    }
     const output = craftPreview(p.craftSlots || []);
     setButtonItem(craftOutput, output?.item || 0, output?.amount || 0);
     craftOutput.classList.toggle('craft-ready', !!output);

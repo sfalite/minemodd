@@ -1,5 +1,6 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
+import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, type TerrainModifications } from '../worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
@@ -14,10 +15,10 @@ const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay u
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
-  notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number;
+  notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; speed: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; chunkVersions: Record<string, number>; time: number };
 type LookAngles = { yaw: number; pitch: number };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
@@ -27,12 +28,12 @@ type Color = [number, number, number];
 
 type Avatar = {
   root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
-  leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number;
+  leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number; baseColors: number[];
   lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean; lastNotice: string;
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
-type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Mesh[] };
+type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Object3D[]; baseColors: number[] };
 
 const BLOCK_COLORS: Record<number, Color> = {
   1: [0.38, 0.67, 0.26], // grass
@@ -94,7 +95,26 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
   return [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]];
 }
 
-function appendBox(positions: number[], colors: number[], normals: number[], x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: Color): void {
+const ATLAS_COLUMNS = 8;
+const ATLAS_ROWS = 5;
+const ATLAS_TILE_SIZE = 32;
+const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
+const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
+
+function atlasUv(tileId: number, corner: number): [number, number] {
+  const tile = Math.max(0, Math.min(ATLAS_COLUMNS * ATLAS_ROWS - 1, tileId));
+  const col = tile % ATLAS_COLUMNS;
+  const row = Math.floor(tile / ATLAS_COLUMNS);
+  const inset = 1;
+  const u0 = (col * ATLAS_TILE_SIZE + inset) / ATLAS_WIDTH;
+  const u1 = ((col + 1) * ATLAS_TILE_SIZE - inset) / ATLAS_WIDTH;
+  const vTop = 1 - (row * ATLAS_TILE_SIZE + inset) / ATLAS_HEIGHT;
+  const vBottom = 1 - ((row + 1) * ATLAS_TILE_SIZE - inset) / ATLAS_HEIGHT;
+  const corners: [number, number][] = [[u0, vBottom], [u0, vTop], [u1, vTop], [u1, vBottom]];
+  return corners[corner] || corners[0];
+}
+
+function appendBox(positions: number[], colors: number[], normals: number[], uvs: number[], x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: Color, tileId: number): void {
   const faces: Point[][] = [
     [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],
     [[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[x0,y0,z0]],
@@ -104,46 +124,50 @@ function appendBox(positions: number[], colors: number[], normals: number[], x0:
     [[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[x1,y0,z0]],
   ];
   for (let face = 0; face < 6; face++) {
-    const shaded = shade(color, FACE_LIGHT[face]);
     for (const vertexIndex of TRIANGLE_ORDER) {
       const point = faces[face][vertexIndex];
       positions.push(point[0], point[1], point[2]);
-      colors.push(shaded[0], shaded[1], shaded[2]);
+      colors.push(FACE_LIGHT[face], FACE_LIGHT[face], FACE_LIGHT[face]);
       normals.push(FACE_NORMALS[face][0], FACE_NORMALS[face][1], FACE_NORMALS[face][2]);
+      const uv = atlasUv(tileId, vertexIndex); uvs.push(uv[0], uv[1]);
     }
   }
 }
 
-function appendPlantBlade(positions: number[], colors: number[], normals: number[], points: Point[], normal: Point, color: Color): void {
+function appendPlantBlade(positions: number[], colors: number[], normals: number[], uvs: number[], points: Point[], normal: Point, tileId: number): void {
   const tri = [0, 1, 2, 0, 2, 3];
   const back = [0, 2, 1, 0, 3, 2];
-  for (const order of [tri, back]) {
-    const n: Point = order === tri ? normal : [-normal[0], -normal[1], -normal[2]];
+  for (let side = 0; side < 2; side++) {
+    const order = side === 0 ? tri : back;
+    const n: Point = side === 0 ? normal : [-normal[0], -normal[1], -normal[2]];
     for (const index of order) {
       const p = points[index];
       positions.push(p[0], p[1], p[2]);
-      colors.push(color[0], color[1], color[2]);
+      const brightness = normal[1] === 0 ? 0.86 : 1.0;
+      colors.push(brightness, brightness, brightness);
       normals.push(n[0], n[1], n[2]);
+      const uv = atlasUv(tileId, index); uvs.push(uv[0], uv[1]);
     }
   }
 }
 
-function appendGrassPlant(positions: number[], colors: number[], normals: number[], x: number, y: number, z: number, height: number, color: Color): void {
+function appendGrassPlant(positions: number[], colors: number[], normals: number[], uvs: number[], x: number, y: number, z: number, height: number, tileId: number): void {
   const y0 = y + 0.02, y1 = y + height;
-  appendPlantBlade(positions, colors, normals, [
+  appendPlantBlade(positions, colors, normals, uvs, [
     [x + 0.16, y0, z + 0.18], [x + 0.84, y0, z + 0.82],
     [x + 0.84, y1, z + 0.82], [x + 0.16, y1, z + 0.18],
-  ], [0.68, 0, -0.73], shade(color, 1.0));
-  appendPlantBlade(positions, colors, normals, [
+  ], [0.68, 0, -0.73], tileId);
+  appendPlantBlade(positions, colors, normals, uvs, [
     [x + 0.82, y0, z + 0.16], [x + 0.18, y0, z + 0.84],
     [x + 0.18, y1, z + 0.84], [x + 0.82, y1, z + 0.16],
-  ], [-0.73, 0, -0.68], shade(color, 0.82));
+  ], [-0.73, 0, -0.68], tileId);
 }
 
 function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
   const normals: number[] = [];
+  const uvs: number[] = [];
   const startX = chunkX * CHUNK;
   const startZ = chunkZ * CHUNK;
 
@@ -155,15 +179,15 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
         if (type === 19 || type === 20) {
           // Flowers are small non-blocking voxel props instead of full collision cubes.
           const flower = type === 19 ? [0.95, 0.78, 0.12] as Color : [0.82, 0.10, 0.15] as Color;
-          appendBox(positions, colors, normals, x + 0.34, y + 0.02, z + 0.34, x + 0.66, y + 0.72, z + 0.66, flower);
+          appendBox(positions, colors, normals, uvs, x + 0.34, y + 0.02, z + 0.34, x + 0.66, y + 0.72, z + 0.66, flower, type);
           continue;
         }
         if (type === SHORT_GRASS_BLOCK) {
-          appendGrassPlant(positions, colors, normals, x, y, z, 0.62, [0.25, 0.62, 0.18]);
+          appendGrassPlant(positions, colors, normals, uvs, x, y, z, 0.62, SHORT_GRASS_BLOCK);
           continue;
         }
         if (type === TALL_GRASS_BLOCK) {
-          appendGrassPlant(positions, colors, normals, x, y, z, 1.45, [0.19, 0.54, 0.14]);
+          appendGrassPlant(positions, colors, normals, uvs, x, y, z, 1.45, TALL_GRASS_BLOCK);
           continue;
         }
         const base = BLOCK_COLORS[type] || [0.5, 0.5, 0.5];
@@ -176,17 +200,17 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
         for (let face = 0; face < 6; face++) {
           // Water and plants are non-solid: terrain faces bordering them remain visible.
           if (neighbors[face] !== 0 && neighbors[face] !== WATER_BLOCK && neighbors[face] !== SHORT_GRASS_BLOCK && neighbors[face] !== TALL_GRASS_BLOCK && neighbors[face] !== 19 && neighbors[face] !== 20) continue;
-          let color: Color = shade(base, FACE_LIGHT[face]);
-          // Grass sides remain earthy, while the top remains green.
-          if (type === 1 && face !== 2 && face !== 3) color = shade([0.42, 0.31, 0.18], FACE_LIGHT[face]);
-          if (type === 4 && (face === 2 || face === 3)) color = shade([0.66, 0.47, 0.25], FACE_LIGHT[face]);
+          let textureId = type;
+          if (type === 1) textureId = face === 2 ? 34 : face === 3 ? 2 : 33;
+          if (type === 4 && (face === 2 || face === 3)) textureId = 35;
           const points = facePoints(x, y, z, face);
           const normal = FACE_NORMALS[face];
           for (const pointIndex of TRIANGLE_ORDER) {
             const point = points[pointIndex];
             positions.push(point[0], point[1], point[2]);
-            colors.push(color[0], color[1], color[2]);
+            colors.push(FACE_LIGHT[face], FACE_LIGHT[face], FACE_LIGHT[face]);
             normals.push(normal[0], normal[1], normal[2]);
+            const uv = atlasUv(textureId, pointIndex); uvs.push(uv[0], uv[1]);
           }
         }
       }
@@ -197,6 +221,7 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.computeBoundingSphere();
   return geometry;
 }
@@ -205,10 +230,9 @@ function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => numb
   const positions: number[] = [];
   const colors: number[] = [];
   const normals: number[] = [];
+  const uvs: number[] = [];
   const startX = chunkX * CHUNK;
   const startZ = chunkZ * CHUNK;
-  const baseColor: Color = [0.18, 0.49, 0.72];
-  const topColor: Color = [0.27, 0.66, 0.86];
   const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20;
 
   for (let y = 0; y < WORLD_H; y++) {
@@ -224,13 +248,14 @@ function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => numb
           if (neighbors[face] === WATER_BLOCK) continue;
           if (neighbors[face] !== 0 && !isPlant(neighbors[face])) continue;
           const points = facePoints(x, y, z, face);
-          const color = shade(face === 2 ? topColor : baseColor, FACE_LIGHT[face]);
           const normal = FACE_NORMALS[face];
           for (const pointIndex of TRIANGLE_ORDER) {
             const point = points[pointIndex];
             positions.push(point[0], point[1], point[2]);
-            colors.push(color[0], color[1], color[2]);
+            const brightness = FACE_LIGHT[face];
+            colors.push(brightness, brightness, brightness);
             normals.push(normal[0], normal[1], normal[2]);
+            const uv = atlasUv(WATER_BLOCK, pointIndex); uvs.push(uv[0], uv[1]);
           }
         }
       }
@@ -241,6 +266,7 @@ function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => numb
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.computeBoundingSphere();
   return geometry;
 }
@@ -274,6 +300,7 @@ function createAvatar(id: string): Avatar {
   const rightLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, 0.135, 0.31, 0);
   return {
     root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0,
+    baseColors: [shirt.color.getHex(), skin.color.getHex(), pants.color.getHex()],
     lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false, lastNotice: '',
   };
 }
@@ -309,6 +336,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const skinMaterial = new THREE.MeshLambertMaterial({ color: 0xc9946a });
   const cuffMaterial = new THREE.MeshLambertMaterial({ color: 0x284f70 });
   const handMaterials: THREE.Material[] = [sleeveMaterial, skinMaterial, cuffMaterial];
+  const handBaseColors = handMaterials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex());
   const handGeometries: THREE.BufferGeometry[] = [];
   const addHandPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
     const mesh = new THREE.Mesh(geometry, material);
@@ -374,8 +402,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
   scene.add(cloudRoot);
 
-  const blockMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const waterMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide });
+  const blockAtlasTexture = new THREE.CanvasTexture(createBlockAtlasCanvas());
+  blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
+  blockAtlasTexture.magFilter = THREE.NearestFilter;
+  blockAtlasTexture.minFilter = THREE.NearestFilter;
+  blockAtlasTexture.generateMipmaps = false;
+  blockAtlasTexture.needsUpdate = true;
+  const dropTextures = new Map<number, THREE.CanvasTexture>();
+  const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true });
+  const waterMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide });
   const chunks = new Map<string, ChunkCache>();
   const chunkData = new Map<string, ChunkDataCache>();
   const avatars = new Map<string, Avatar>();
@@ -394,6 +429,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const localVisualOffset = new THREE.Vector3();
   let hasLocalTarget = false;
   let lastLocalNotice = '';
+  let lastLocalHealth = -1;
+  let lastLocalHurtTicks = 0;
+  let cameraShakeUntil = 0;
 
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
@@ -509,6 +547,20 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
+  function textureForDrop(itemId: number): THREE.CanvasTexture {
+    let texture = dropTextures.get(itemId);
+    if (!texture) {
+      texture = new THREE.CanvasTexture(createItemIconCanvas(itemId, 32));
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false;
+      texture.needsUpdate = true;
+      dropTextures.set(itemId, texture);
+    }
+    return texture;
+  }
+
   function syncDrops(drops: DropView[], now: number, dt: number) {
     const visible = new Set<number>();
     for (const drop of drops || []) {
@@ -522,9 +574,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           else entry.mesh.material.dispose();
           dropMeshes.delete(drop.id);
         }
-        const geometry = new THREE.BoxGeometry(0.23, 0.23, 0.23);
-        const color = BLOCK_COLORS[drop.item] || [0.7, 0.7, 0.7];
-        const material = new THREE.MeshLambertMaterial({ color: new THREE.Color(color[0], color[1], color[2]) });
+        const geometry = new THREE.BoxGeometry(0.27, 0.27, 0.27);
+        const material = new THREE.MeshLambertMaterial({ map: textureForDrop(drop.item), color: 0xffffff, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide });
         const mesh = new THREE.Mesh(geometry, material);
         mesh.castShadow = false;
         mesh.frustumCulled = true;
@@ -574,7 +625,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const root = new THREE.Group();
     const geometries: THREE.BufferGeometry[] = [];
     const materials: THREE.Material[] = [];
-    const legs: THREE.Mesh[] = [];
+    const legs: THREE.Object3D[] = [];
     const addPart = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, leg = false) => {
       const geometry = new THREE.BoxGeometry(w, h, d);
       const material = new THREE.MeshLambertMaterial({ color });
@@ -588,10 +639,20 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       return mesh;
     };
     const legsFor = (color: number, legH: number, side: number, frontZ: number, backZ: number) => {
-      addPart(side, legH, side, color, -side * 1.05, legH * 0.5, frontZ, true);
-      addPart(side, legH, side, color, side * 1.05, legH * 0.5, frontZ, true);
-      addPart(side, legH, side, color, -side * 1.05, legH * 0.5, backZ, true);
-      addPart(side, legH, side, color, side * 1.05, legH * 0.5, backZ, true);
+      const addLegPivot = (x: number, z: number) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(x, legH, z);
+        const geometry = new THREE.BoxGeometry(side, legH, side);
+        const material = new THREE.MeshLambertMaterial({ color });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.y = -legH / 2;
+        mesh.castShadow = false;
+        pivot.add(mesh); root.add(pivot);
+        geometries.push(geometry); materials.push(material); legs.push(pivot);
+      };
+      // Four leg pivots are located at the hips, so they swing forward/back instead of spinning sideways around their centers.
+      addLegPivot(-side * 1.05, frontZ); addLegPivot(side * 1.05, frontZ);
+      addLegPivot(-side * 1.05, backZ); addLegPivot(side * 1.05, backZ);
     };
     if (kind === 'pig') {
       addPart(0.70, 0.52, 0.90, 0xe39a9b, 0, 0.68, 0.02);
@@ -629,7 +690,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.05, 0.06, 0.035, 0x202020, 0.07, 0.86, -0.354);
       legsFor(0xd89a2e, 0.25, 0.07, -0.02, 0.12);
     }
-    return { root, kind, materials, geometries, legs };
+    return { root, kind, materials, geometries, legs, baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()) };
   }
 
   function syncAnimals(animals: AnimalView[], cameraX: number, cameraZ: number) {
@@ -651,7 +712,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const distanceSquared = (animal.x - cameraX) ** 2 + (animal.z - cameraZ) ** 2;
       entry.root.visible = distanceSquared <= 90 ** 2;
       entry.root.position.set(animal.x, animal.y, animal.z);
-      entry.root.rotation.y = animal.yaw;
+      // The model's nose points along local -Z. Derive heading directly from the actual
+      // world movement vector rather than relying on a sign-sensitive stored angle.
+      if (Math.abs(animal.dirX) + Math.abs(animal.dirZ) > 0.01) entry.root.rotation.y = Math.atan2(-animal.dirX, -animal.dirZ);
+      const hurt = (animal.hurtTicks || 0) > 0;
+      for (let i = 0; i < entry.materials.length; i++) (entry.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : entry.baseColors[i]);
       const moving = animal.speed > 0.05;
       // Local-only leg animation avoids putting a per-tick animation counter on the network.
       const stride = moving ? Math.sin(animationTime + animal.id) * 0.36 : 0;
@@ -693,6 +758,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       avatar.visualOffset.set(0, 0, 0);
       avatar.hasTarget = true;
       avatar.lastNotice = p.notice || '';
+      const hurt = (p.hurtTicks || 0) > 0;
+      for (let i = 0; i < avatar.materials.length; i++) (avatar.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : avatar.baseColors[i]);
       // Keep the shortest angular path, but do not add a second exponential rotation delay.
       const desiredYaw = -p.yaw;
       const yawDelta = Math.atan2(Math.sin(desiredYaw - avatar.root.rotation.y), Math.cos(desiredYaw - avatar.root.rotation.y));
@@ -716,6 +783,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     syncChunks(state, self.x, self.z);
 
     const now = performance.now();
+    if ((lastLocalHealth >= 0 && self.health < lastLocalHealth) || (self.hurtTicks || 0) > lastLocalHurtTicks) cameraShakeUntil = now + 260;
+    lastLocalHealth = self.health;
+    lastLocalHurtTicks = self.hurtTicks || 0;
+    const localHurt = (self.hurtTicks || 0) > 0;
+    for (let i = 0; i < handMaterials.length; i++) (handMaterials[i] as THREE.MeshLambertMaterial).color.setHex(localHurt ? 0xff2828 : handBaseColors[i]);
     const dt = Math.max(0.001, Math.min(0.05, (now - lastDrawTime) / 1000));
     lastDrawTime = now;
 
@@ -768,6 +840,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     lastLocalNotice = self.notice || '';
     camera.translateX(sideBob);
     camera.translateY(headBob);
+    if (now < cameraShakeUntil) {
+      const shake = Math.max(0, (cameraShakeUntil - now) / 260) * 0.15;
+      camera.translateX(Math.sin(now * 0.079) * shake);
+      camera.translateY(Math.cos(now * 0.103) * shake * 0.72);
+    }
 
     const swingAge = (now - lastHandSwingAt) / 220;
     const swing = swingAge >= 0 && swingAge < 1 ? Math.sin(swingAge * Math.PI) : 0;
@@ -837,6 +914,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudMaterial.dispose();
     blockMaterial.dispose();
     waterMaterial.dispose();
+    blockAtlasTexture.dispose();
+    for (const texture of dropTextures.values()) texture.dispose();
+    dropTextures.clear();
     renderer.dispose();
   }
 
