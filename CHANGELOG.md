@@ -1,4 +1,11 @@
-## V0.1 ALPHA.12 — reliable initial keyboard focus
+## V0.1 ALPHA.13 — first click reaches canvas
+- Changed the startup prompt from an interactive button to a visual-only overlay with `pointer-events: none`.
+- The first click now targets the canvas itself, giving the embedded game frame a real user gesture for browser focus and pointer-lock activation.
+- Removed the click-interception handlers from the startup prompt.
+- Preserves the C11 render-loop smoothing and the C10 movement/simulation logic.
+- Static validation only; live modd.io behavior remains unverified.
+
+## V0.1 ALPHA.12 — attempted keyboard-focus fix (superseded)
 
 - Starts the game from the initial pointer-down gesture, preventing the temporary start button from taking keyboard focus after it is removed.
 - The first start gesture focuses the game but does not request pointer lock at the same time; pointer lock remains available from a later click on the world.

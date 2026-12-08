@@ -1,6 +1,6 @@
-MODDCRAFT — INPUT FOCUS C12 (ALPHA 0.1.12)
+MODDCRAFT — INPUT FOCUS C12 (ALPHA 0.1.12) — SUPERSEDIDO
 
-Objetivo: corrigir o problema em que WASD/pulo só funcionavam depois de trocar de aba ou apertar Esc e clicar novamente no jogo.
+Tentativa anterior: esta versão não resolveu o problema segundo o teste do usuário. Use a C13; nela o aviso inicial deixa o primeiro clique chegar diretamente ao canvas.
 
 O que mudou:
 - O início do jogo agora é tratado no pointerdown, antes do navegador transferir o foco para o botão temporário.
@@ -14,4 +14,4 @@ Como verificar:
 2. Confirme no cabeçalho V0.1 ALPHA.12 e no painel INPUT FOCUS C12.
 3. Entre no jogo e tente WASD e Espaço sem trocar de aba e sem usar Esc.
 
-Limitação honesta: o pacote foi validado estaticamente neste ambiente, mas não foi possível testar dentro do editor/publicação ao vivo do modd.io. Se o rótulo ALPHA.12 não aparecer, a nova versão ainda não está sendo executada.
+Esta tentativa foi supersedida pela C13 e não deve ser tratada como corrigida.
