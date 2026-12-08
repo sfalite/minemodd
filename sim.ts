@@ -6,7 +6,7 @@ import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
-import { applyTerrainModifications, generateTerrainChunk, terrainChunkIndex, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, type TerrainModifications } from './worldgen.js';
+import { applyTerrainModifications, generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, type TerrainModifications } from './worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK_SIZE = TERRAIN_CHUNK_SIZE;
@@ -41,6 +41,17 @@ const WOODEN_PICKAXE = 14;
 const STONE_PICKAXE = 15;
 const APPLE = 16;
 const BEDROCK = 17;
+const CACTUS = 18;
+const YELLOW_FLOWER = 19;
+const RED_FLOWER = 20;
+const WOOL = 21;
+const RAW_PORK = 22;
+const RAW_BEEF = 23;
+const LEATHER = 24;
+const RAW_CHICKEN = 25;
+const FEATHER = 26;
+const SEEDS = 27;
+const RAW_MUTTON = 28;
 
 type Player = {
   name: string;
@@ -61,11 +72,18 @@ type Player = {
   mine: boolean;
   place: boolean;
   craft: number;
+  craftSlots: number[];
+  craftCounts: number[];
+  lastInventoryAction: number;
+  inventoryFrom: number;
+  inventoryTo: number;
   selected: number;
   slots: number[];
   counts: number[];
   health: number;
   hunger: number;
+  xp: number;
+  attackCooldown: number;
   hungerTimer: number;
   starvationTimer: number;
   regenTimer: number;
@@ -84,6 +102,8 @@ type Player = {
 };
 
 type DroppedItem = { id: number; item: number; body: number; x: number; y: number; z: number; age: number };
+type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken';
+type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; hp: number; nextWanderAt: number; speed: number };
 type TerrainWorld = {
   seed: number;
   // Sparse player edits persist even after distant chunks are unloaded.
@@ -109,6 +129,8 @@ type ModdcraftState = {
   blocks: TerrainWorld;
   players: Record<string, Player>;
   drops: DroppedItem[];
+  animals: Animal[];
+  nextAnimalId: number;
   physicsChunkHandles: Record<string, number>;
   physicsChunkVersions: Record<string, number>;
   nextDropId: number;
@@ -360,9 +382,141 @@ function blockAt(blocks: TerrainWorld, x: number, y: number, z: number): number 
 
 function highestBlock(blocks: TerrainWorld, x: number, z: number): number {
   for (let y = WORLD_H - 1; y >= 0; y--) {
-    if (blockAt(blocks, x, y, z) !== AIR) return y;
+    const type = blockAt(blocks, x, y, z);
+    if (type !== AIR && type !== YELLOW_FLOWER && type !== RED_FLOWER) return y;
   }
   return 0;
+}
+
+function animalHealth(kind: AnimalKind): number { return kind === 'chicken' ? 2 : 4; }
+function animalSpeed(kind: AnimalKind): number { return kind === 'chicken' ? 1.25 : kind === 'pig' ? 1.05 : 0.92; }
+
+function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: number, rng: () => number): boolean {
+  const bx = Math.floor(x), bz = Math.floor(z);
+  const groundY = terrainHeight(state.blocks.seed, bx, bz);
+  const surface = blockAt(state.blocks, bx, groundY, bz);
+  if (surface !== GRASS && surface !== SNOW) return false;
+  const above = blockAt(state.blocks, bx, groundY + 1, bz);
+  if (above !== AIR && above !== YELLOW_FLOWER && above !== RED_FLOWER) return false;
+  if (state.animals.some((animal) => (animal.x - (bx + 0.5)) ** 2 + (animal.z - (bz + 0.5)) ** 2 < 2.4 ** 2)) return false;
+  state.animals.push({
+    id: state.nextAnimalId++, kind,
+    x: bx + 0.5, y: groundY + 1, z: bz + 0.5,
+    yaw: rng() * Math.PI * 2 - Math.PI,
+    hp: animalHealth(kind),
+    nextWanderAt: state.time + 30 + Math.floor(rng() * 150), speed: animalSpeed(kind),
+  });
+  return true;
+}
+
+function seedStartingAnimals(state: ModdcraftState, rng: () => number): void {
+  const kinds: AnimalKind[] = ['pig', 'sheep', 'cow', 'chicken'];
+  let attempts = 0;
+  while (state.animals.length < 10 && attempts < 200) {
+    attempts++;
+    const angle = rng() * Math.PI * 2;
+    const radius = 9 + rng() * 25;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    const kind = kinds[Math.floor(rng() * kinds.length)];
+    trySpawnAnimal(state, kind, x, z, rng);
+  }
+}
+
+function spawnWildlifeNearPlayers(state: ModdcraftState, rng: () => number): void {
+  if (state.time % (TICK_RATE * 4) !== 0 || state.animals.length >= 36) return;
+  const playerIds = Object.keys(state.players).sort();
+  if (!playerIds.length) return;
+  // At most one animal is added per four seconds, keeping exploration populated but bounded.
+  for (const playerId of playerIds) {
+    if (rng() > 0.7) continue;
+    const player = state.players[playerId];
+    const angle = rng() * Math.PI * 2;
+    const radius = 9 + rng() * 19;
+    const x = player.x + Math.cos(angle) * radius;
+    const z = player.z + Math.sin(angle) * radius;
+    const kinds: AnimalKind[] = ['pig', 'sheep', 'cow', 'chicken'];
+    if (trySpawnAnimal(state, kinds[Math.floor(rng() * kinds.length)], x, z, rng)) return;
+  }
+}
+
+function simulateAnimals(state: ModdcraftState, rng: () => number): void {
+  spawnWildlifeNearPlayers(state, rng);
+  const dt = 1 / TICK_RATE;
+  const players = Object.keys(state.players).sort().map((id) => state.players[id]).filter(Boolean);
+  let writeIndex = 0;
+  for (let animalIndex = 0; animalIndex < state.animals.length; animalIndex++) {
+    const animal = state.animals[animalIndex];
+    // Keep only a fixed next-change time in replicated state; don't mutate countdowns every tick.
+    if (state.time >= animal.nextWanderAt) {
+      animal.nextWanderAt = state.time + 50 + Math.floor(rng() * 130);
+      animal.yaw = rng() * Math.PI * 2 - Math.PI;
+      if (rng() < 0.22) animal.speed = 0;
+      else animal.speed = animalSpeed(animal.kind) * (0.75 + rng() * 0.35);
+    }
+    if (animal.speed > 0.05) {
+      const nx = animal.x + Math.sin(animal.yaw) * animal.speed * dt;
+      const nz = animal.z - Math.cos(animal.yaw) * animal.speed * dt;
+      const gx = Math.floor(nx), gz = Math.floor(nz);
+      const groundY = terrainHeight(state.blocks.seed, gx, gz);
+      const surface = blockAt(state.blocks, gx, groundY, gz);
+      const obstacle = blockAt(state.blocks, gx, groundY + 1, gz);
+      const verticalDifference = Math.abs((groundY + 1) - animal.y);
+      if ((surface === GRASS || surface === SNOW) && verticalDifference <= 1.25 &&
+          (obstacle === AIR || obstacle === YELLOW_FLOWER || obstacle === RED_FLOWER)) {
+        animal.x = nx; animal.z = nz; animal.y = groundY + 1;
+      } else {
+        animal.yaw += Math.PI * (0.55 + rng() * 0.5);
+        animal.nextWanderAt = state.time + 20 + Math.floor(rng() * 40);
+      }
+    }
+    // Remove wildlife that has been left far behind; nearby players always retain local fauna.
+    const nearby = players.length === 0 || players.some((player) => (player.x - animal.x) ** 2 + (player.z - animal.z) ** 2 <= 128 ** 2);
+    if (nearby) {
+      if (writeIndex !== animalIndex) state.animals[writeIndex] = animal;
+      writeIndex++;
+    }
+  }
+  // Preserve array/object identity on ordinary ticks; only mutate the collection when wildlife is removed.
+  if (writeIndex !== state.animals.length) state.animals.length = writeIndex;
+}
+
+type AnimalRayHit = { animal: Animal; distance: number };
+function traceAnimal(state: ModdcraftState, p: Player): AnimalRayHit | null {
+  const ox = p.x, oy = p.y + 1.62, oz = p.z;
+  const cp = Math.cos(p.pitch);
+  const dx = Math.sin(p.yaw) * cp, dy = Math.sin(p.pitch), dz = -Math.cos(p.yaw) * cp;
+  let closest: AnimalRayHit | null = null;
+  for (const animal of state.animals) {
+    const ax = animal.x - ox, ay = animal.y + (animal.kind === 'chicken' ? 0.42 : 0.56) - oy, az = animal.z - oz;
+    const along = ax * dx + ay * dy + az * dz;
+    if (along <= 0 || along > REACH || (closest && along >= closest.distance)) continue;
+    const perpendicular2 = Math.max(0, ax * ax + ay * ay + az * az - along * along);
+    const radius = animal.kind === 'chicken' ? 0.38 : animal.kind === 'cow' ? 0.67 : 0.56;
+    if (perpendicular2 <= radius * radius) closest = { animal, distance: along };
+  }
+  return closest;
+}
+
+function killAnimal(state: ModdcraftState, world: RapierWorld, animal: Animal, p: Player, rng: () => number): void {
+  const amount = (min: number, max: number) => min + Math.floor(rng() * (max - min + 1));
+  if (animal.kind === 'pig') {
+    spawnDrop(state, world, RAW_PORK, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+    if (rng() < 0.45) spawnDrop(state, world, RAW_PORK, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+  }
+  else if (animal.kind === 'cow') {
+    for (let i = 0; i < amount(1, 3); i++) spawnDrop(state, world, RAW_BEEF, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+    if (rng() < 0.8) spawnDrop(state, world, LEATHER, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+  } else if (animal.kind === 'sheep') {
+    spawnDrop(state, world, RAW_MUTTON, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+    if (rng() < 0.8) spawnDrop(state, world, WOOL, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+  } else {
+    spawnDrop(state, world, RAW_CHICKEN, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+    if (rng() < 0.7) spawnDrop(state, world, FEATHER, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+  }
+  p.xp += 5;
+  setNotice(p, `${animal.kind[0].toUpperCase()}${animal.kind.slice(1)} defeated (+5 XP)`, state.time);
+  state.animals = state.animals.filter((entry) => entry.id !== animal.id);
 }
 
 function markChunkDirty(state: ModdcraftState, x: number, z: number): void {
@@ -396,7 +550,8 @@ function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, t
 function solidAt(blocks: TerrainWorld, _x: number, y: number, _z: number): boolean {
   if (y < 0) return true;
   if (y >= WORLD_H) return false;
-  return blockAt(blocks, _x, y, _z) !== AIR;
+  const block = blockAt(blocks, _x, y, _z);
+  return block !== AIR && block !== YELLOW_FLOWER && block !== RED_FLOWER;
 }
 
 function canOccupy(blocks: TerrainWorld, x: number, y: number, z: number): boolean {
@@ -504,7 +659,88 @@ function craft(p: Player, recipe: number, time: number): void {
   } else if (recipe === 5 && itemCount(p, STONE) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, STONE_PICKAXE, 1, [{ item: STONE, count: 3 }, { item: STICKS, count: 2 }])) {
     removeItem(p, STONE, 3); removeItem(p, STICKS, 2); addItem(p, STONE_PICKAXE, 1); made = true;
   }
-  setNotice(p, made ? 'Crafted!' : 'Need materials and hotbar space', time);
+  setNotice(p, made ? 'Crafted!' : 'Need materials and inventory space', time);
+}
+
+type CraftGridRecipe = { item: number; amount: number; consumed: number[] };
+function getCraftGridRecipe(p: Player): CraftGridRecipe | null {
+  const occupied = p.craftSlots.map((item, index) => item > 0 ? index : -1).filter((index) => index >= 0);
+  if (occupied.length === 1 && p.craftSlots[occupied[0]] === LOG) {
+    return { item: PLANKS, amount: 4, consumed: [occupied[0]] };
+  }
+  if (occupied.length === 4 && p.craftSlots.every((item) => item === PLANKS)) {
+    return { item: CRAFTING_TABLE, amount: 1, consumed: [0, 1, 2, 3] };
+  }
+  if (occupied.length === 2 && occupied.every((index) => p.craftSlots[index] === PLANKS)) {
+    const a = occupied[0], b = occupied[1];
+    if ((a === 0 && b === 1) || (a === 2 && b === 3) || (a === 0 && b === 2) || (a === 1 && b === 3)) {
+      return { item: STICKS, amount: 4, consumed: occupied };
+    }
+  }
+  return null;
+}
+
+function applyInventoryAction(p: Player, from: number, to: number, time: number): void {
+  // Slot addresses: inventory 0-35, crafting grid 36-39, output 40.
+  if (from === 40) {
+    const recipe = getCraftGridRecipe(p);
+    if (!recipe || !hasOutputSpace(p, recipe.item, recipe.amount, [])) {
+      setNotice(p, recipe ? 'Inventory full' : 'No matching 2×2 recipe', time);
+      return;
+    }
+    addItem(p, recipe.item, recipe.amount);
+    for (const index of recipe.consumed) { p.craftSlots[index] = AIR; p.craftCounts[index] = 0; }
+    setNotice(p, 'Crafted!', time);
+    return;
+  }
+  if (from < 0 || from > 39 || to < 0 || to > 39 || from === to) return;
+  const fromInventory = from < 36, toInventory = to < 36;
+  const fromIndex = fromInventory ? from : from - 36;
+  const toIndex = toInventory ? to : to - 36;
+  const fromSlots = fromInventory ? p.slots : p.craftSlots;
+  const fromCounts = fromInventory ? p.counts : p.craftCounts;
+  const toSlots = toInventory ? p.slots : p.craftSlots;
+  const toCounts = toInventory ? p.counts : p.craftCounts;
+  if (!fromSlots[fromIndex] || fromCounts[fromIndex] <= 0) return;
+
+  if (!fromInventory && toInventory) {
+    const item = fromSlots[fromIndex];
+    if (toSlots[toIndex] === AIR || toCounts[toIndex] <= 0) {
+      toSlots[toIndex] = item; toCounts[toIndex] = 1;
+      fromSlots[fromIndex] = AIR; fromCounts[fromIndex] = 0;
+    } else if (toSlots[toIndex] === item && toCounts[toIndex] < MAX_STACK) {
+      toCounts[toIndex]++; fromSlots[fromIndex] = AIR; fromCounts[fromIndex] = 0;
+    } else {
+      const oldItem = toSlots[toIndex], oldCount = toCounts[toIndex];
+      toSlots[toIndex] = item; toCounts[toIndex] = 1;
+      fromSlots[fromIndex] = oldItem; fromCounts[fromIndex] = 1;
+      // Craft-grid cells hold one item each; swapping a large inventory stack leaves its remainder in place.
+      if (toInventory && oldCount > 1) { p.counts[toIndex] = 1; addItem(p, oldItem, oldCount - 1); }
+    }
+    return;
+  }
+
+  if (fromInventory && !toInventory) {
+    const item = fromSlots[fromIndex];
+    if (toSlots[toIndex] !== AIR && toSlots[toIndex] !== item) return;
+    if (toCounts[toIndex] >= 1) return;
+    toSlots[toIndex] = item; toCounts[toIndex] = 1;
+    fromCounts[fromIndex]--; if (fromCounts[fromIndex] <= 0) { fromCounts[fromIndex] = 0; fromSlots[fromIndex] = AIR; }
+    return;
+  }
+
+  if (fromInventory && toInventory && fromSlots[fromIndex] === toSlots[toIndex]) {
+    const room = MAX_STACK - toCounts[toIndex];
+    if (room > 0) {
+      const moved = Math.min(room, fromCounts[fromIndex]);
+      toCounts[toIndex] += moved; fromCounts[fromIndex] -= moved;
+      if (fromCounts[fromIndex] <= 0) { fromCounts[fromIndex] = 0; fromSlots[fromIndex] = AIR; }
+      return;
+    }
+  }
+  const item = toSlots[toIndex], count = toCounts[toIndex];
+  toSlots[toIndex] = fromSlots[fromIndex]; toCounts[toIndex] = fromCounts[fromIndex];
+  fromSlots[fromIndex] = item; fromCounts[fromIndex] = count;
 }
 
 function traceBlock(state: ModdcraftState, p: Player): Hit | null {
@@ -572,6 +808,7 @@ function dropFor(block: number): number {
   if (block === GRASS) return DIRT;
   if (block === COAL_ORE) return COAL;
   if (block === BEDROCK) return AIR;
+  if (block === YELLOW_FLOWER || block === RED_FLOWER) return SEEDS;
   return block;
 }
 
@@ -624,10 +861,12 @@ function createTerrainChunkCollider(world: RapierWorld, blocks: TerrainWorld, ch
   for (let y = 0; y < WORLD_H; y++) {
     for (let z = startZ; z < endZ; z++) {
       for (let x = startX; x < endX; x++) {
-        if (blockAt(blocks, x, y, z) === AIR) continue;
+        const ownBlock = blockAt(blocks, x, y, z);
+        if (ownBlock === AIR || ownBlock === YELLOW_FLOWER || ownBlock === RED_FLOWER) continue;
         for (let face = 0; face < 6; face++) {
           const offset = neighborOffsets[face];
-          if (blockAt(blocks, x + offset[0], y + offset[1], z + offset[2]) !== AIR) continue;
+          const neighbor = blockAt(blocks, x + offset[0], y + offset[1], z + offset[2]);
+          if (neighbor !== AIR && neighbor !== YELLOW_FLOWER && neighbor !== RED_FLOWER) continue;
           const points = collisionFacePoints(x, y, z, face);
           const a = vertexIndex(points[0]);
           const b = vertexIndex(points[1]);
@@ -717,6 +956,9 @@ function pruneWorldChunks(state: ModdcraftState): void {
     addArea(p.x, p.z, 2);
   }
   for (const drop of state.drops) addArea(drop.x, drop.z, 2);
+  // Wildlife queries the terrain as it wanders. Keep a tiny cache around each animal so
+  // terrain chunks aren't regenerated every tick for animals several chunks from players.
+  for (const animal of state.animals) addArea(animal.x, animal.z, 1);
   const chunkCache = getTerrainChunkCache(state.blocks);
   for (const key of chunkCache.keys()) {
     if (!keep.has(key) && state.physicsChunkHandles[key] === undefined) chunkCache.delete(key);
@@ -786,7 +1028,7 @@ function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: n
 function miningTicks(block: number, held: number): number {
   // These durations were tuned at 30 ticks/s; scale them to keep mining time unchanged at 60 Hz.
   let ticksAt30Hz = 12;
-  if (block === LEAVES) ticksAt30Hz = 3;
+  if (block === LEAVES || block === YELLOW_FLOWER || block === RED_FLOWER) ticksAt30Hz = 3;
   else if (block === GRASS || block === DIRT || block === SAND) ticksAt30Hz = 9;
   else if (block === SNOW) ticksAt30Hz = 6;
   else if (block === LOG) ticksAt30Hz = held === WOODEN_PICKAXE || held === STONE_PICKAXE ? 14 : 22;
@@ -905,11 +1147,12 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     move: [0, 0],
     lastInputTick: 0,
     jumpHeld: false, jumpRequested: false, jumpBuffer: 0, coyoteTicks: 0, mine: false, place: false, craft: 0,
+    craftSlots: Array<number>(4).fill(AIR), craftCounts: Array<number>(4).fill(0), lastInventoryAction: 0, inventoryFrom: 0, inventoryTo: 0,
     selected: 0,
-    slots: Array<number>(9).fill(AIR),
-    counts: Array<number>(9).fill(0),
+    slots: Array<number>(36).fill(AIR),
+    counts: Array<number>(36).fill(0),
     health: 20,
-    hunger: 20,
+    hunger: 20, xp: 0, attackCooldown: 0,
     hungerTimer: 0,
     starvationTimer: 0,
     regenTimer: 0,
@@ -917,8 +1160,8 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     fallTop: y,
     actionCooldown: 0,
     hurtCooldown: 0,
-    notice: 'Mine blocks and build your own place',
-    noticeUntil: TICK_RATE * 3,
+    notice: '',
+    noticeUntil: 0,
     body: -1,
     mineX: -1, mineY: -1, mineZ: -1, mineBlock: AIR, mineProgress: 0,
   };
@@ -926,7 +1169,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.20',
+  version: '0.1-alpha.21',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -942,6 +1185,9 @@ export default defineSim({
     selected: 'u8',
     craft: 'u8',
     heartbeat: 'u16',
+    inventoryAction: 'u8',
+    inventoryFrom: 'u8',
+    inventoryTo: 'u8',
     buttons: { flags: ['jump', 'mine', 'place'] },
   },
 
@@ -950,11 +1196,14 @@ export default defineSim({
       blocks: makeWorld(() => ctx.rng()),
       players: {},
       drops: [],
+      animals: [],
+      nextAnimalId: 1,
       physicsChunkHandles: {},
       physicsChunkVersions: {},
       nextDropId: 1,
       time: 0,
     };
+    seedStartingAnimals(state, () => ctx.rng());
     refreshTerrainColliders(state, ctx.physics);
     return state;
   },
@@ -1006,6 +1255,11 @@ export default defineSim({
     p.pitch = Math.max(-1.45, Math.min(1.45, input.look[1] / 1000));
     p.selected = Math.max(0, Math.min(8, Math.trunc(input.selected)));
     p.craft = input.craft;
+    if (input.inventoryAction !== p.lastInventoryAction) {
+      p.lastInventoryAction = input.inventoryAction;
+      p.inventoryFrom = input.inventoryFrom; p.inventoryTo = input.inventoryTo;
+      applyInventoryAction(p, input.inventoryFrom, input.inventoryTo, state.time);
+    }
     const jumpDown = input.buttons.jump;
     if (jumpDown && !p.jumpHeld) p.jumpRequested = true;
     p.jumpHeld = jumpDown;
@@ -1034,6 +1288,7 @@ export default defineSim({
         body = ctx.physics.getRigidBody(p.body);
       }
       if (!body) continue;
+      if (p.attackCooldown > 0) p.attackCooldown--;
       // If the client stops sending inputs (for example, a suspended background tab),
       // release held movement/actions after 1.25 seconds. Active clients refresh the heartbeat.
       if (state.time - p.lastInputTick > TICK_RATE * 1.25) {
@@ -1155,10 +1410,21 @@ export default defineSim({
       }
       body.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z });
 
-      // Mining requires holding the target. Progress carries only while the same block stays targeted.
+      // Holding mine attacks an animal under the crosshair if it is closer than the block behind it.
+      // Otherwise the existing block-mining path remains authoritative.
       if (p.mine) {
         const hit = traceBlock(state, p);
-        if (!hit || hit.type === BEDROCK) {
+        const animalHit = traceAnimal(state, p);
+        const blockDistance = hit ? Math.hypot(hit.x + 0.5 - p.x, hit.y + 0.5 - (p.y + 1.62), hit.z + 0.5 - p.z) : Infinity;
+        if (animalHit && animalHit.distance < blockDistance - 0.15) {
+          p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
+          if (p.attackCooldown <= 0) {
+            animalHit.animal.hp--;
+            p.attackCooldown = TICK_RATE * 0.45;
+            if (animalHit.animal.hp <= 0) killAnimal(state, ctx.physics, animalHit.animal, p, () => ctx.rng());
+            else setNotice(p, `${animalHit.animal.kind[0].toUpperCase()}${animalHit.animal.kind.slice(1)} hit`, state.time);
+          }
+        } else if (!hit || hit.type === BEDROCK) {
           p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
         } else {
           const sameTarget = p.mineX === hit.x && p.mineY === hit.y && p.mineZ === hit.z && p.mineBlock === hit.type;
@@ -1181,9 +1447,13 @@ export default defineSim({
               const drop = handMiningStone ? AIR : dropFor(hit.type);
               setWorldBlock(state, hit.x, hit.y, hit.z, AIR);
               if (drop !== AIR) spawnDrop(state, ctx.physics, drop, hit.x, hit.y, hit.z, () => ctx.rng());
-              if (hit.type === LEAVES && ctx.rng() < 0.16) {
+              // Apples are rare per leaf; a second apple from that same leaf is exceptionally rare.
+              if (hit.type === LEAVES && ctx.rng() < 0.005) {
                 spawnDrop(state, ctx.physics, APPLE, hit.x, hit.y, hit.z, () => ctx.rng());
+                if (ctx.rng() < 0.001) spawnDrop(state, ctx.physics, APPLE, hit.x, hit.y, hit.z, () => ctx.rng());
               }
+              if (hit.type === GRASS && ctx.rng() < 0.12) spawnDrop(state, ctx.physics, SEEDS, hit.x, hit.y, hit.z, () => ctx.rng());
+              p.xp += hit.type === COAL_ORE ? 5 : 1;
               const message = handMiningStone ? 'Stone broken by hand — no drop' : `Broke ${hit.type === COAL_ORE ? 'coal ore' : hit.type === LOG ? 'wood' : 'block'} — collect the drop`;
               setNotice(p, message, state.time);
               p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
@@ -1196,13 +1466,14 @@ export default defineSim({
 
       if (!p.mine && p.actionCooldown === 0 && p.place) {
         const item = selectedItem(p);
-        if (item === APPLE && p.counts[p.selected] > 0 && p.hunger < 20) {
-          p.hunger = Math.min(20, p.hunger + 6);
+        const foodValue = item === APPLE ? 6 : item === RAW_PORK || item === RAW_BEEF || item === RAW_MUTTON ? 4 : item === RAW_CHICKEN ? 3 : 0;
+        if (foodValue > 0 && p.counts[p.selected] > 0 && p.hunger < 20) {
+          p.hunger = Math.min(20, p.hunger + foodValue);
           p.counts[p.selected]--;
           if (p.counts[p.selected] <= 0) { p.counts[p.selected] = 0; p.slots[p.selected] = AIR; }
-          setNotice(p, 'Ate an apple (+6 hunger)', state.time);
+          setNotice(p, `Ate food (+${foodValue} hunger)`, state.time);
         } else {
-          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS;
+          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL;
           if (placeable && p.counts[p.selected] > 0) {
             const hit = traceBlock(state, p);
             if (hit && canPlaceAt(state, p, hit.placeX, hit.placeY, hit.placeZ)) {
@@ -1217,6 +1488,8 @@ export default defineSim({
       }
       writePlayerToEcs(playerEcs, id, p);
     }
+
+    simulateAnimals(state, () => ctx.rng());
 
     // Only chunks touched by edits rebuild their collision mesh; other colliders stay in place.
     refreshTerrainColliders(state, ctx.physics);
@@ -1320,6 +1593,7 @@ export default defineSim({
       chunkVersions: state.blocks.versions,
       players: state.players,
       drops: state.drops,
+      animals: state.animals,
       time: state.time,
     };
   },

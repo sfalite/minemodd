@@ -8,7 +8,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.20** — deterministic infinite horizontal chunk terrain. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits separately, and keeps generated voxel buffers in a non-serialized side cache. This avoids replicating terrain buffers with player state. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
+**V0.1 ALPHA.21** — inventory expansion, 2×2 crafting, wildlife, XP HUD and biome polish layered over deterministic infinite horizontal chunk terrain. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits separately, and keeps generated voxel buffers in a non-serialized side cache. This avoids replicating terrain buffers with player state. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
 
 ## Rendering engines
 
@@ -24,9 +24,9 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 - First-person WASD movement, mouse look, collision, jumping, falling and fall damage.
 - Camera rotation is driven by the local mouse-look angles instead of interpolated state angles, preventing the long-way-around spin when yaw crosses the +/-PI boundary.
 - Jump has no cooldown, includes a small input buffer and short coyote-time grace window, and snaps cleanly to block surfaces on landing.
-- Mine blocks, collect drops, place blocks, select nine hotbar slots and manage stacks.
-- Craft planks, sticks, a crafting table, a wooden pickaxe and a stone pickaxe.
-- Day/night lighting, 20-point health and hunger HUD bars above the hotbar, occasional apple drops from leaves and right-click eating, coordinates, FPS, touch controls, a blocky first-person hand and a live 3D item preview.
+- Mine blocks, collect drops, place blocks, select nine hotbar slots and manage a 36-slot inventory with stacks and a 2×2 crafting grid.
+- Craft planks, sticks, a crafting table, a wooden pickaxe and a stone pickaxe using quick recipes; the 2×2 grid supports planks, sticks and crafting tables.
+- Day/night lighting, 20-point health and hunger bars, an XP progress bar, rare apple drops from leaves, right-click eating, coordinates, FPS, touch controls, a blocky first-person hand and a live 3D item preview.
 - Separate simulation, Three.js renderer, PixiJS 3D preview, item metadata and UI modules.
 - In-game server browser opened with M or the Servers button. It lists region groups from the modd.io SDK, prioritizes the nearest region, displays player counts, supports joining available rooms, refreshing, quick play and creating a server in the selected region.
 
@@ -41,11 +41,19 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 | Eat apple | Right-click with an apple selected | Tap Place with an apple selected |
 | Place selected block | Hold right mouse button | Hold Place |
 | Select hotbar slot | 1–9 or click a slot | Tap a slot |
-| Open crafting | E or Crafting button | Crafting button |
+| Open inventory and crafting | E or Inventory button | Inventory button |
 | Open server browser | M or Servers button | Servers button |
 | Join a listed server | Select a region, then Join | Servers button; tap a region and server |
 | Quick play | Server browser → Quick play | Server browser → Quick play |
 | Create a server | Server browser → New server | Server browser → New server |
+
+## Alpha 0.1.21 inventory and wildlife
+
+- Main inventory has 36 slots including the 9-slot hotbar; E opens a classic-style panel with character/equipment preview, a 2×2 crafting grid and result slot.
+- New items include cactus, flowers, wool, pork, beef, leather, chicken, feathers, seeds and mutton. Item moves are processed by the simulation; crafting consumes grid ingredients only after taking a valid output.
+- Pigs, sheep, cows and chickens roam on suitable grass/snow terrain and drop species-specific items when defeated. The population is capped at 36 per room, with a maximum of 10 starting animals and bounded spawn attempts.
+- Deserts generate cacti and no trees; other biomes retain their own vegetation. Apple chance is 0.5% per mined leaf; the conditional chance of a second apple from the same leaf is a further 0.1%.
+- The old instructional “Hold left click…” HUD line is removed. XP is awarded for mining blocks and defeating animals, and shown in a bar above the hotbar.
 
 ## Project layout
 

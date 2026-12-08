@@ -1,3 +1,15 @@
+## V0.1 ALPHA.21 — inventory, crafting, wildlife and biome improvements
+
+- Expanded player inventory from 9 slots to 36 slots while preserving the 9-slot hotbar and selection.
+- Added an E-toggle classic-style inventory panel with equipment/character preview, a live 2×2 crafting grid, result slot, item moving/swapping and the existing quick recipes.
+- Added item definitions for cactus, flowers, wool, raw pork, raw beef, leather, raw chicken, feathers, seeds and raw mutton.
+- Added pigs, sheep, cows and chickens with low-cost wandering behavior, distance cleanup, a bounded population, species-specific drops and XP rewards.
+- Reduced apple drops to a 0.5% chance per mined leaf and made a second apple only a further 0.1% conditional chance.
+- Desert terrain now generates cacti instead of trees; added sparse flowers in grassland/forest, with decorative flower meshes and no flower collision.
+- Removed the persistent “Hold left click…” help HUD and added an XP progress bar below health/hunger and above the hotbar.
+- Improved hills, forest distribution, desert/snow biome selection and deterministic vegetation while retaining infinite horizontal 8×8 chunks, local chunk cache, bounded rendering and the C20 world/network architecture.
+- Static TypeScript syntax and archive checks are performed; the official modd.io build and live gameplay need to be verified after importing the package.
+
 ## V0.1 ALPHA.20 — infinite chunk world, clouds and mining
 
 - Replaced the finite 64×64 map with an endless horizontal world built from deterministic 8×8 chunks. Global coordinate-based terrain generation makes chunk borders consistent and creates varied hills, plains/desert/snow biomes, caves, coal ore and forests.
