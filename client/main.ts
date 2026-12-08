@@ -32,6 +32,14 @@ const input = controls(canvas);
 // Camera-look already uses raw browser events; movement/mining should use the same reliable path.
 const keyboardDown = new Set<string>();
 const rawMouseDown = [false, false, false];
+// Track real touch-stick contacts separately so stale SDK key state cannot move a desktop player after tab resume.
+const touchJoystickPointers = new Set<number>();
+let resumeNeutralInput = false;
+let inputHeartbeat = 0;
+let lastHeartbeatAt = performance.now();
+let lastInputMoveX = 0;
+let lastInputMoveY = 0;
+let focusRecoveryGeneration = 0;
 const previewHost = document.getElementById('block-preview');
 const previewLabel = document.getElementById('preview-label') as HTMLSpanElement | null;
 let previewCube = document.getElementById('preview-cube') as HTMLDivElement | null;
@@ -64,23 +72,54 @@ let lastMouseY: number | null = null;
 // returning to a tab clears stale held keys without pausing or locking the player.
 function focusGameCanvas(): void {
   if (document.visibilityState !== 'visible') return;
-  // Focus only the canvas here. Calling window.focus() from focus/visibility handlers
-  // can compete with the modd.io parent frame and is not needed for keyboard events.
-  try { canvas.focus({ preventScroll: true }); } catch { /* A user gesture will retry focus. */ }
+  const active = document.activeElement;
+  const typing = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLElement && active.isContentEditable);
+  // Never steal focus from text entry or an open in-game dialog.
+  if (typing || document.querySelector('.panel:not(.hidden)')) return;
+  // Some embedded browsers restore the top-level tab before restoring this iframe.
+  // Ask for this frame's focus as well as the canvas; browsers may ignore it, so retries remain bounded.
+  try {
+    if (!document.hasFocus()) window.focus();
+  } catch { /* The host browser may ignore focus outside a user gesture. */ }
+  try { canvas.focus({ preventScroll: true }); } catch { /* A user gesture can retry focus. */ }
+}
+function scheduleFocusRecovery(): void {
+  const generation = ++focusRecoveryGeneration;
+  // Embedded pages can regain top-level visibility before the modd.io iframe is focusable.
+  // Retry for a short bounded window instead of relying on a single animation frame.
+  for (const delay of [0, 50, 150, 350, 700, 1200, 2000]) {
+    window.setTimeout(() => {
+      if (generation !== focusRecoveryGeneration || document.visibilityState !== 'visible') return;
+      focusGameCanvas();
+    }, delay);
+  }
 }
 function focusGameFrameFromGesture(): void {
   // Only request the embedded window focus from a real user gesture.
   try { window.focus(); } catch { /* The host browser may ignore embedded focus requests. */ }
   focusGameCanvas();
 }
-// Sandboxed game frames are not guaranteed to receive keyboard focus automatically.
-// A genuine click is the reliable browser gesture for activating an embedded game;
-// never rely on switching away from and back to the tab as an implicit focus fix.
+function clearHeldInputForFocusLoss(): void {
+  keyboardDown.clear();
+  rawMouseDown[0] = false;
+  rawMouseDown[1] = false;
+  rawMouseDown[2] = false;
+  touchJoystickPointers.clear();
+  touchMine = false;
+  touchPlace = false;
+  touchJump = false;
+  jumpLatchUntil = 0;
+  craftAction = 0;
+  // The first SDK sample after blur/visibility loss sends a neutral state before new movement.
+  resumeNeutralInput = true;
+  lastMouseX = null;
+  lastMouseY = null;
+}
+// The game runs in a sandboxed iframe. Do not gate gameplay on a separate activation
+// flag: a previous gate discarded valid input until the browser refocused the iframe.
+// The prompt is visual only; it never intercepts the first actual click.
 let gameplayStarted = false;
-// This is visual-only. It must not intercept the first real click: when a button
-// overlay receives that click, some embedded browsers keep keyboard focus on the
-// modd.io host page. Let the click land on the canvas so the iframe gets browser focus
-// and the canvas mousedown can request pointer lock in the same user gesture.
 const startOverlay = document.createElement('div');
 startOverlay.id = 'moddcraft-start-overlay';
 startOverlay.setAttribute('aria-hidden', 'true');
@@ -107,35 +146,37 @@ function startGameFromGesture(requestMouseCapture: boolean): void {
     } catch { /* Pointer lock is optional; keyboard movement still works. */ }
   }
 }
-// Because the visual prompt has pointer-events:none, the first user click reaches
-// the canvas itself. Activate the game from that trusted gesture; the following
-// canvas mousedown handler can request pointer lock without requiring a second click.
-canvas.addEventListener('pointerdown', () => {
+// A touch on the left half is the SDK's virtual movement stick. Track its lifetime so
+// the SDK's keyboard fallback cannot leave stale movement after focus loss.
+canvas.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'touch' && event.clientX < window.innerWidth * 0.5) {
+    touchJoystickPointers.add(event.pointerId);
+  }
   startGameFromGesture(false);
 }, true);
-// Prime canvas focus at startup and whenever the embedded frame regains focus.
-requestAnimationFrame(focusGameCanvas);
+function releaseTouchJoystick(event: PointerEvent): void {
+  touchJoystickPointers.delete(event.pointerId);
+}
+window.addEventListener('pointerup', releaseTouchJoystick);
+window.addEventListener('pointercancel', releaseTouchJoystick);
+window.addEventListener('blur', clearHeldInputForFocusLoss);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') {
+    clearHeldInputForFocusLoss();
+  } else {
+    lastMouseX = null;
+    lastMouseY = null;
+    scheduleFocusRecovery();
+  }
+});
 window.addEventListener('focus', () => {
   lastMouseX = null;
   lastMouseY = null;
-  focusGameCanvas();
-  // Do not clear keyboardDown here: focus can fire between keydown and sampling.
-  // blur/visibilitychange already clear keys safely.
+  scheduleFocusRecovery();
 });
-window.addEventListener('pageshow', () => requestAnimationFrame(focusGameCanvas));
-document.addEventListener('visibilitychange', () => {
-  lastMouseX = null;
-  lastMouseY = null;
-  if (document.visibilityState !== 'visible') {
-    keyboardDown.clear();
-    rawMouseDown[0] = false;
-    rawMouseDown[1] = false;
-    rawMouseDown[2] = false;
-  } else {
-    // Some embedded browsers restore iframe focus one task after the tab is visible.
-    requestAnimationFrame(focusGameCanvas);
-  }
-});
+window.addEventListener('pageshow', () => scheduleFocusRecovery());
+window.addEventListener('pagehide', clearHeldInputForFocusLoss);
+scheduleFocusRecovery();
 
 const ui = createUI(
   (slot) => { selectedSlot = slot; },
@@ -162,7 +203,7 @@ document.addEventListener('pointerlockchange', () => {
   lastMouseX = null;
   lastMouseY = null;
   // Escape releases pointer lock; it should not require another click to resume WASD.
-  if (document.pointerLockElement !== canvas) requestAnimationFrame(focusGameCanvas);
+  if (document.pointerLockElement !== canvas) scheduleFocusRecovery();
 });
 document.addEventListener('mousemove', (event) => {
   if (document.pointerLockElement === canvas) {
@@ -210,12 +251,6 @@ document.addEventListener('keyup', (event) => {
   keyboardDown.delete(event.key.toLowerCase());
   if (event.code === 'Space') keyboardDown.delete(' ');
 }, true);
-window.addEventListener('blur', () => {
-  keyboardDown.clear();
-  rawMouseDown[0] = false;
-  rawMouseDown[1] = false;
-  rawMouseDown[2] = false;
-});
 document.addEventListener('mousedown', (event) => {
   if (event.button < 0 || event.button > 2) return;
   if (event.target !== canvas && document.pointerLockElement !== canvas) return;
@@ -251,7 +286,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft MP STABILITY C14 — profiler starting…';
+profilerPanel.textContent = 'Moddcraft INPUT RECOVERY C15 — profiler starting…';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -297,7 +332,8 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `MP STABILITY C14 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `INPUT RECOVERY C15 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
       `LONG TASKS ${longTasksSinceSample} (max ${maxLongTaskMsSinceSample.toFixed(1)} ms) | JS HEAP ${heapText}`;
@@ -314,21 +350,44 @@ function sampleRuntimeProfiler(now: number): void {
 }
 requestAnimationFrame(sampleRuntimeProfiler);
 
-// Do not send meaningful input until the worker has produced the local player's
-// first render state. This avoids losing the first key press during startup without
-// flooding the room with a redundant input packet every frame.
+// Send neutral input only until the worker API is initialized. Physical keys pressed
+// during loading remain buffered in keyboardDown and are read as soon as it is ready.
 let controlsReady = false;
 const game = await playInWorker({
   input: () => {
     inputCallsSinceSample++;
+    const inputNow = performance.now();
+    // A tiny heartbeat makes a silent/backgrounded client distinguishable from a held key.
+    // Inputs normally send only on change, so this changes the packet every 250 ms while active.
+    if (inputNow - lastHeartbeatAt >= 250) {
+      inputHeartbeat = (inputHeartbeat + 1) & 0xffff;
+      lastHeartbeatAt = inputNow;
+    }
     // Wait only for playInWorker to initialize; do not discard input using a stale
     // activation flag that can leave the player frozen after startup or tab switching.
     if (!controlsReady) {
+      resumeNeutralInput = false;
       return {
         move: [0, 0],
         look: [0, 0],
         selected: 0,
         craft: 0,
+        heartbeat: inputHeartbeat,
+        buttons: { jump: false, mine: false, place: false },
+      };
+    }
+    if (resumeNeutralInput) {
+      resumeNeutralInput = false;
+      craftAction = 0;
+      lastInputMoveX = 0;
+      lastInputMoveY = 0;
+      renderer.setHandAction(false);
+      return {
+        move: [0, 0],
+        look: [Math.round(yaw * 1000), Math.round(pitch * 1000)],
+        selected: selectedSlot,
+        craft: 0,
+        heartbeat: inputHeartbeat,
         buttons: { jump: false, mine: false, place: false },
       };
     }
@@ -337,13 +396,12 @@ const game = await playInWorker({
       (keyboardDown.has('a') || keyboardDown.has('arrowleft') ? 1 : 0);
     const rawMy = (keyboardDown.has('s') || keyboardDown.has('arrowdown') ? 1 : 0) -
       (keyboardDown.has('w') || keyboardDown.has('arrowup') ? 1 : 0);
-    // Prefer direct keyboard state whenever a keyboard direction is held. Some
-    // desktop browsers advertise touch capability, which must not disable WASD.
-    // When no physical key is held, keep the SDK's virtual joystick as fallback.
+    // Use keyboard state on desktop. Use the SDK move vector only while an actual
+    // left-side touch contact is active; this prevents stale SDK keys from surviving blur.
     const hasRawMovement = rawMx !== 0 || rawMy !== 0;
-    const mx = hasRawMovement ? rawMx : sdkMx;
-    const my = hasRawMovement ? rawMy : sdkMy;
-    const inputNow = performance.now();
+    const hasTouchStick = input.touch && touchJoystickPointers.size > 0;
+    const mx = hasRawMovement ? rawMx : (hasTouchStick ? sdkMx : 0);
+    const my = hasRawMovement ? rawMy : (hasTouchStick ? sdkMy : 0);
     const jumpButton = touchJump || keyboardDown.has(' ') || inputNow < jumpLatchUntil;
     for (let slot = 0; slot < 9; slot++) {
       if (keyboardDown.has(String(slot + 1)) || input.pressed(String(slot + 1))) selectedSlot = slot;
@@ -367,11 +425,14 @@ const game = await playInWorker({
     const mineAction = rawMouseDown[0] || input.mouse.buttons[0] || touchMine;
     const placeAction = rawMouseDown[2] || input.mouse.buttons[2] || touchPlace;
     renderer.setHandAction(mineAction || placeAction);
+    lastInputMoveX = Math.max(-127, Math.min(127, Math.round(mx * 127)));
+    lastInputMoveY = Math.max(-127, Math.min(127, Math.round(my * 127)));
     return {
-      move: [Math.max(-127, Math.min(127, Math.round(mx * 127))), Math.max(-127, Math.min(127, Math.round(my * 127)))],
+      move: [lastInputMoveX, lastInputMoveY],
       look: [Math.round(yaw * 1000), Math.round(pitch * 1000)],
       selected: selectedSlot,
       craft,
+      heartbeat: inputHeartbeat,
       buttons: {
         jump: jumpButton,
         mine: mineAction,
@@ -383,6 +444,7 @@ const game = await playInWorker({
 
 const localPlayerId = game.player;
 controlsReady = true;
+scheduleFocusRecovery();
 
 // The embedded HUD can now distinguish a render correction from an actual netcode
 // desynchronization. Sample sparsely (twice per second) so inspect() cannot burden RAF.
