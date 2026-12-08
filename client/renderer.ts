@@ -1,7 +1,30 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
+import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
+import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
 import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, type TerrainModifications } from '../worldgen.js';
+
+// three-mesh-bvh accelerates Three.js raycasts over voxel chunk meshes. The server's
+// authoritative block targeting remains a voxel DDA, so client raycasts cannot desync edits.
+type BVHBufferGeometry = THREE.BufferGeometry & {
+  computeBoundsTree?: () => unknown;
+  disposeBoundsTree?: () => void;
+};
+const bvhGeometryPrototype = THREE.BufferGeometry.prototype as BVHBufferGeometry;
+bvhGeometryPrototype.computeBoundsTree = computeBoundsTree as unknown as () => unknown;
+bvhGeometryPrototype.disposeBoundsTree = disposeBoundsTree as unknown as () => void;
+THREE.Mesh.prototype.raycast = acceleratedRaycast as typeof THREE.Mesh.prototype.raycast;
+
+function buildChunkRaycastIndex(geometry: THREE.BufferGeometry): void {
+  const positions = geometry.getAttribute('position');
+  if (positions && positions.count >= 96) (geometry as BVHBufferGeometry).computeBoundsTree?.();
+}
+
+function disposeGeometry(geometry: THREE.BufferGeometry): void {
+  (geometry as BVHBufferGeometry).disposeBoundsTree?.();
+  geometry.dispose();
+}
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK = TERRAIN_CHUNK_SIZE;
@@ -16,7 +39,7 @@ const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay u
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number;
-  air?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number;
+  air?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
@@ -35,6 +58,7 @@ type Avatar = {
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
 type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Object3D[]; baseColors: number[] };
+type AnimalSteeringAgent = { vehicle: Vehicle; target: YukaVector3; arrive: ArriveBehavior };
 
 const BLOCK_COLORS: Record<number, Color> = {
   1: [0.38, 0.67, 0.26], // grass
@@ -533,9 +557,25 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   rainLines.frustumCulled = false; rainLines.visible = false; rainLines.renderOrder = 5; scene.add(rainLines);
   const chunks = new Map<string, ChunkCache>();
   const chunkData = new Map<string, ChunkDataCache>();
+  // The local block outline uses the accelerated BVH raycast against chunk meshes.
+  // Actual block edits are still validated by the authoritative server voxel ray.
+  const blockRaycaster = new THREE.Raycaster();
+  blockRaycaster.near = 0;
+  blockRaycaster.far = 5.5;
+  (blockRaycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
+  const blockRayNdc = new THREE.Vector2(0, 0);
+  let blockRaycastFrame = 0;
+  const targetOutlineGeometry = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.018, 1.018, 1.018));
+  const targetOutlineMaterial = new THREE.LineBasicMaterial({ color: 0xf1fff4, transparent: true, opacity: 0.82, depthWrite: false });
+  const targetOutline = new THREE.LineSegments(targetOutlineGeometry, targetOutlineMaterial);
+  targetOutline.visible = false;
+  targetOutline.frustumCulled = false;
+  targetOutline.renderOrder = 4;
+  scene.add(targetOutline);
   const avatars = new Map<string, Avatar>();
   const dropMeshes = new Map<number, DropMeshEntry>();
   const animalMeshes = new Map<number, AnimalMeshEntry>();
+  const animalSteering = new Map<number, AnimalSteeringAgent>();
   let canvasWidth = 0;
   let canvasHeight = 0;
   let handAction = false;
@@ -588,7 +628,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function disposeChunkMesh(entry: ChunkCache): void {
     if (entry.mesh) {
       scene.remove(entry.mesh);
-      entry.mesh.geometry.dispose();
+      disposeGeometry(entry.mesh.geometry);
       entry.mesh = null;
     }
     if (entry.waterMesh) {
@@ -647,6 +687,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     for (const item of pending.slice(0, MAX_CHUNK_BUILDS_PER_FRAME)) {
       const getBlockAt = (x: number, y: number, z: number) => getWorldBlock(state, x, y, z);
       const geometry = makeChunkGeometry(getBlockAt, item.cx, item.cz);
+      buildChunkRaycastIndex(geometry);
       const mesh = new THREE.Mesh(geometry, blockMaterial);
       mesh.frustumCulled = true;
       mesh.castShadow = true;
@@ -819,7 +860,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return { root, kind, materials, geometries, legs, baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()) };
   }
 
-  function syncAnimals(animals: AnimalView[], cameraX: number, cameraZ: number) {
+  function syncAnimals(animals: AnimalView[], cameraX: number, cameraZ: number, dt: number) {
     const visible = new Set<number>();
     const animationTime = performance.now() * 0.009;
     for (const animal of animals || []) {
@@ -827,6 +868,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       let entry = animalMeshes.get(animal.id);
       if (!entry || entry.kind !== animal.kind) {
         if (entry) {
+          animalSteering.delete(animal.id);
           scene.remove(entry.root);
           for (const geometry of entry.geometries) geometry.dispose();
           for (const material of entry.materials) material.dispose();
@@ -835,16 +877,52 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         animalMeshes.set(animal.id, entry);
         scene.add(entry.root);
       }
-      const distanceSquared = (animal.x - cameraX) ** 2 + (animal.z - cameraZ) ** 2;
-      entry.root.visible = distanceSquared <= 90 ** 2;
-      entry.root.position.set(animal.x, animal.y, animal.z);
-      // The model's nose points along local -Z. Derive heading directly from the actual
-      // world movement vector rather than relying on a sign-sensitive stored angle.
-      if (Math.abs(animal.dirX) + Math.abs(animal.dirZ) > 0.01) entry.root.rotation.y = Math.atan2(-animal.dirX, -animal.dirZ);
+      let agent = animalSteering.get(animal.id);
+      if (!agent) {
+        const target = new YukaVector3(animal.x, animal.y, animal.z);
+        const vehicle = new Vehicle();
+        vehicle.position.set(animal.x, animal.y, animal.z);
+        vehicle.velocity.set(animal.dirX * Math.max(0.2, animal.speed), 0, animal.dirZ * Math.max(0.2, animal.speed));
+        vehicle.maxSpeed = 2.15;
+        vehicle.maxForce = 14;
+        const arrive = new ArriveBehavior();
+        arrive.target = target;
+        arrive.deceleration = 1.15;
+        arrive.tolerance = 0.025;
+        vehicle.steering.add(arrive);
+        agent = { vehicle, target, arrive };
+        animalSteering.set(animal.id, agent);
+      }
+
+      const distanceToCameraSquared = (animal.x - cameraX) ** 2 + (animal.z - cameraZ) ** 2;
+      entry.root.visible = distanceToCameraSquared <= 90 ** 2;
+      const vehicle = agent.vehicle;
+      agent.target.set(animal.x, animal.y, animal.z);
+      // This is visual-only steering: server positions remain authoritative. Snap only on
+      // large corrections (spawn/chunk unload) and otherwise let Yuka Arrive smooth small updates.
+      const targetDx = animal.x - vehicle.position.x;
+      const targetDz = animal.z - vehicle.position.z;
+      if (targetDx * targetDx + targetDz * targetDz > 16) {
+        vehicle.position.set(animal.x, animal.y, animal.z);
+        vehicle.velocity.set(animal.dirX * Math.max(0, animal.speed), 0, animal.dirZ * Math.max(0, animal.speed));
+      } else {
+        vehicle.maxSpeed = Math.max(1.45, animal.speed + 0.65);
+        vehicle.maxForce = 14;
+        vehicle.update(Math.min(0.05, Math.max(0.001, dt)));
+        // Keep vertical position authoritative; the steering agent only eases horizontal motion.
+        vehicle.position.y = animal.y;
+        vehicle.velocity.y = 0;
+      }
+      entry.root.position.set(vehicle.position.x, animal.y, vehicle.position.z);
+      if (Math.abs(vehicle.velocity.x) + Math.abs(vehicle.velocity.z) > 0.08) {
+        entry.root.rotation.y = Math.atan2(-vehicle.velocity.x, -vehicle.velocity.z);
+      } else if (Math.abs(animal.dirX) + Math.abs(animal.dirZ) > 0.01) {
+        entry.root.rotation.y = Math.atan2(-animal.dirX, -animal.dirZ);
+      }
       const hurt = (animal.hurtTicks || 0) > 0;
       for (let i = 0; i < entry.materials.length; i++) (entry.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : entry.baseColors[i]);
       const moving = animal.speed > 0.05;
-      // Local-only leg animation avoids putting a per-tick animation counter on the network.
+      // Local-only animation avoids network updates for individual limb movement.
       const stride = moving ? Math.sin(animationTime + animal.id) * 0.36 : 0;
       for (let i = 0; i < entry.legs.length; i++) entry.legs[i].rotation.x = stride * ((i === 0 || i === 3) ? 1 : -1);
     }
@@ -854,6 +932,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       for (const geometry of entry.geometries) geometry.dispose();
       for (const material of entry.materials) material.dispose();
       animalMeshes.delete(id);
+      animalSteering.delete(id);
     }
   }
 
@@ -899,6 +978,40 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       avatar.leftArm.rotation.x = -stride * 0.7;
       avatar.rightArm.rotation.x = stride * 0.7;
     }
+  }
+
+  function updateTargetOutline(state: RenderState, self: PlayerView): void {
+    blockRaycastFrame++;
+    if (blockRaycastFrame % 2 === 1 && targetOutline.visible) return;
+    if (self.craftingTableOpen) {
+      targetOutline.visible = false;
+      return;
+    }
+    camera.updateMatrixWorld(true);
+    blockRaycaster.setFromCamera(blockRayNdc, camera);
+    const candidates: THREE.Object3D[] = [];
+    for (const chunk of chunks.values()) {
+      if (chunk.mesh && chunk.mesh.parent === scene && chunk.mesh.geometry.getAttribute('position')?.count) candidates.push(chunk.mesh);
+    }
+    const hits = blockRaycaster.intersectObjects(candidates, false);
+    const hit = hits[0];
+    if (!hit?.face) {
+      targetOutline.visible = false;
+      return;
+    }
+    // Move slightly inside the hit normal before flooring so every face resolves to
+    // the voxel that produced it, including negative coordinates and chunk seams.
+    const normal = hit.face.normal;
+    const bx = Math.floor(hit.point.x - normal.x * 0.003);
+    const by = Math.floor(hit.point.y - normal.y * 0.003);
+    const bz = Math.floor(hit.point.z - normal.z * 0.003);
+    const blockId = getWorldBlock(state, bx, by, bz);
+    if (!blockId || blockId === WATER_BLOCK) {
+      targetOutline.visible = false;
+      return;
+    }
+    targetOutline.position.set(bx + 0.5, by + 0.5, bz + 0.5);
+    targetOutline.visible = true;
   }
 
   function draw(state: RenderState, localPlayerId: string, localLook?: LookAngles) {
@@ -1071,8 +1184,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       if (cloud.position.x > 90) cloud.position.x = -90;
     }
 
+    updateTargetOutline(state, self);
     syncAvatars(state.players, localPlayerId, dt);
-    syncAnimals(state.animals || [], camera.position.x, camera.position.z);
+    syncAnimals(state.animals || [], camera.position.x, camera.position.z, dt);
     syncDrops(state.drops || [], now, dt);
     renderer.render(scene, camera);
   }
@@ -1081,7 +1195,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     for (const chunk of chunks.values()) {
       if (chunk.mesh) {
         scene.remove(chunk.mesh);
-        chunk.mesh.geometry.dispose();
+        disposeGeometry(chunk.mesh.geometry);
       }
       if (chunk.waterMesh) {
         scene.remove(chunk.waterMesh);
@@ -1105,6 +1219,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       for (const geometry of entry.geometries) geometry.dispose();
       for (const material of entry.materials) material.dispose();
     }
+    animalSteering.clear();
+    scene.remove(targetOutline); targetOutlineGeometry.dispose(); targetOutlineMaterial.dispose();
     cloudGeometry.dispose();
     cloudMaterial.dispose();
     scene.remove(rainLines); rainGeometry.dispose(); rainMaterial.dispose();
