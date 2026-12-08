@@ -212,6 +212,101 @@ function queryOrderedPlayerIds(state: ModdcraftState, ecs: PlayerEcs): string[] 
   return playerIds;
 }
 
+// bitECS phase 2: dropped items are entities too. Rapier remains responsible for
+// their rigid-body physics; ECS owns the item metadata and per-tick lifecycle data.
+// The plain state.drops array is only the serializable/render snapshot, while this
+// registry is rebuilt from that snapshot if modd.io replaces the state object.
+type DropEcsComponents = {
+  drop: { active: number[] };
+  data: {
+    id: number[];
+    item: number[];
+    body: number[];
+    x: number[];
+    y: number[];
+    z: number[];
+    age: number[];
+  };
+};
+type DropEcs = {
+  world: ReturnType<typeof createWorld>;
+  components: DropEcsComponents;
+  entityByDropId: Map<number, number>;
+  dropIdByEntity: Map<number, number>;
+};
+const dropEcsByState = new WeakMap<ModdcraftState, DropEcs>();
+
+function createDropEcs(): DropEcs {
+  return {
+    world: createWorld(),
+    components: {
+      drop: { active: [] },
+      data: { id: [], item: [], body: [], x: [], y: [], z: [], age: [] },
+    },
+    entityByDropId: new Map<number, number>(),
+    dropIdByEntity: new Map<number, number>(),
+  };
+}
+
+function writeDropToEcs(ecs: DropEcs, drop: DroppedItem): number {
+  let eid = ecs.entityByDropId.get(drop.id);
+  if (eid === undefined) {
+    eid = addEntity(ecs.world);
+    addComponent(ecs.world, eid, ecs.components.drop);
+    addComponent(ecs.world, eid, ecs.components.data);
+    ecs.entityByDropId.set(drop.id, eid);
+    ecs.dropIdByEntity.set(eid, drop.id);
+  }
+  const { drop: identity, data } = ecs.components;
+  identity.active[eid] = 1;
+  data.id[eid] = drop.id;
+  data.item[eid] = drop.item;
+  data.body[eid] = drop.body;
+  data.x[eid] = drop.x;
+  data.y[eid] = drop.y;
+  data.z[eid] = drop.z;
+  data.age[eid] = drop.age;
+  return eid;
+}
+
+function ensureDropEcs(state: ModdcraftState): DropEcs {
+  let ecs = dropEcsByState.get(state);
+  if (!ecs) {
+    ecs = createDropEcs();
+    dropEcsByState.set(state, ecs);
+  }
+  // Treat the plain state snapshot as the restore source on every entry. This
+  // also handles rollback systems that restore fields on the same state object.
+  const liveDropIds = new Set<number>();
+  for (const drop of state.drops) liveDropIds.add(drop.id);
+  for (const [dropId] of ecs.entityByDropId) {
+    if (!liveDropIds.has(dropId)) removeDropFromEcs(ecs, dropId);
+  }
+  for (const drop of state.drops) writeDropToEcs(ecs, drop);
+  return ecs;
+}
+
+function removeDropFromEcs(ecs: DropEcs, dropId: number): void {
+  const eid = ecs.entityByDropId.get(dropId);
+  if (eid === undefined) return;
+  removeEntity(ecs.world, eid);
+  ecs.entityByDropId.delete(dropId);
+  ecs.dropIdByEntity.delete(eid);
+}
+
+function snapshotDrop(ecs: DropEcs, eid: number): DroppedItem {
+  const data = ecs.components.data;
+  return {
+    id: data.id[eid],
+    item: data.item[eid],
+    body: data.body[eid],
+    x: data.x[eid],
+    y: data.y[eid],
+    z: data.z[eid],
+    age: data.age[eid],
+  };
+}
+
 type Hit = { x: number; y: number; z: number; placeX: number; placeY: number; placeZ: number; type: number };
 
 function indexOf(x: number, y: number, z: number): number {
@@ -714,7 +809,8 @@ function removeRigidBody(world: RapierWorld, handle: number): void {
 }
 
 function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: number, y: number, z: number, rng: () => number): void {
-  // The drop is a real small rigid body, ejected upward so it is visible before pickup.
+  // Rapier supplies the physical motion; bitECS tracks identity, item type,
+  // body handle, position and age so dropped-item updates use an ECS query.
   const body = world.createRigidBody(
     RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(x + 0.5, y + 0.56, z + 0.5)
@@ -733,10 +829,19 @@ function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: n
   );
   body.setLinvel({ x: (rng() - 0.5) * 2.0, y: 2.6 + rng() * 0.7, z: (rng() - 0.5) * 2.0 }, true);
   body.setAngvel({ x: (rng() - 0.5) * 4, y: (rng() - 0.5) * 4, z: (rng() - 0.5) * 4 }, true);
-  state.drops.push({ id: state.nextDropId++, item, body: body.handle, x: x + 0.5, y: y + 0.56, z: z + 0.5, age: 0 });
+  const drop: DroppedItem = {
+    id: state.nextDropId++, item, body: body.handle,
+    x: x + 0.5, y: y + 0.56, z: z + 0.5, age: 0,
+  };
+  state.drops.push(drop);
+  const dropEcs = ensureDropEcs(state);
+  writeDropToEcs(dropEcs, drop);
   if (state.drops.length > 192) {
     const oldest = state.drops.shift();
-    if (oldest) removeRigidBody(world, oldest.body);
+    if (oldest) {
+      removeDropFromEcs(dropEcs, oldest.id);
+      removeRigidBody(world, oldest.body);
+    }
   }
 }
 
@@ -882,7 +987,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.16',
+  version: '0.1-alpha.18',
   predict: 'self',
   tickRate: TICK_RATE,
   maxPlayers: 16,
@@ -1206,32 +1311,51 @@ export default defineSim({
       writePlayerToEcs(playerEcs, id, p);
     }
 
-    // Drops have real Rapier bodies, stay visible for at least 0.3 s, and enter inventory only on pickup.
+    // Drops are enumerated and updated through bitECS. Their Rapier bodies remain
+    // authoritative for physical motion; state.drops is refreshed as a plain snapshot
+    // for serialization/rendering and for rebuilding the ECS after state restoration.
+    const dropEcs = ensureDropEcs(state);
+    const { drop: dropIdentity, data: dropData } = dropEcs.components;
     const remainingDrops: DroppedItem[] = [];
-    for (const drop of state.drops) {
-      const body = ctx.physics.getRigidBody(drop.body);
-      if (!body) continue;
+    const dropEntities = [...query(dropEcs.world, [dropIdentity, dropData])];
+    for (const eid of dropEntities) {
+      if (!dropIdentity.active[eid]) continue;
+      const dropId = dropData.id[eid];
+      const bodyHandle = dropData.body[eid];
+      const body = ctx.physics.getRigidBody(bodyHandle);
+      if (!body) {
+        removeDropFromEcs(dropEcs, dropId);
+        continue;
+      }
       const translation = body.translation();
-      drop.x = translation.x; drop.y = translation.y; drop.z = translation.z;
-      drop.age++;
+      dropData.x[eid] = translation.x;
+      dropData.y[eid] = translation.y;
+      dropData.z[eid] = translation.z;
+      dropData.age[eid] += 1;
+      const dropX = dropData.x[eid];
+      const dropY = dropData.y[eid];
+      const dropZ = dropData.z[eid];
+      const dropAge = dropData.age[eid];
+      const itemType = dropData.item[eid];
       let collected = false;
-      if (drop.age >= Math.max(1, Math.round(TICK_RATE * 0.3))) {
+      if (dropAge >= Math.max(1, Math.round(TICK_RATE * 0.3))) {
         for (const id of playerIds) {
           const p = state.players[id];
-          const dx = p.x - drop.x;
-          const dy = p.y + 0.65 - drop.y;
-          const dz = p.z - drop.z;
-          if (dx * dx + dy * dy + dz * dz <= 1.55 * 1.55 && addItem(p, drop.item, 1) === 0) {
-            removeRigidBody(ctx.physics, drop.body);
+          const dx = p.x - dropX;
+          const dy = p.y + 0.65 - dropY;
+          const dz = p.z - dropZ;
+          if (dx * dx + dy * dy + dz * dz <= 1.55 * 1.55 && addItem(p, itemType, 1) === 0) {
+            removeRigidBody(ctx.physics, bodyHandle);
             collected = true;
             break;
           }
         }
       }
-      if (collected || drop.age > TICK_RATE * 180) {
-        if (!collected) removeRigidBody(ctx.physics, drop.body);
+      if (collected || dropAge > TICK_RATE * 180) {
+        if (!collected) removeRigidBody(ctx.physics, bodyHandle);
+        removeDropFromEcs(dropEcs, dropId);
       } else {
-        remainingDrops.push(drop);
+        remainingDrops.push(snapshotDrop(dropEcs, eid));
       }
     }
     state.drops = remainingDrops;

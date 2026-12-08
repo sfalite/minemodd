@@ -1,4 +1,4 @@
-MODDCRAFT — BIT ECS C16 (ALPHA 0.1.16)
+MODDCRAFT — BIT ECS C16 (HISTORICAL ALPHA 0.1.16)
 
 Pacote completo para importação manual. Não altera GitHub e não publica o jogo.
 

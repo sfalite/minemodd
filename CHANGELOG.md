@@ -1,3 +1,20 @@
+## V0.1 ALPHA.18 — lower-latency multiplayer rendering
+
+- Set `playInWorker({ inputLead: false })` so changed inputs are sent to the room immediately instead of targeting an adaptive future frame; local `predict: 'self'` remains enabled.
+- Removed the second position-easing layer from remote avatars. The modd.io SDK already interpolates remote snapshots, and the extra easing caused remote movement to trail behind that interpolated stream.
+- Remote yaw now follows the shortest angular delta directly from the SDK-interpolated state, avoiding an additional exponential turn delay.
+- Kept simulation tick rate at 20 Hz, the existing authoritative voxel movement, Rapier item physics, bitECS data, and the existing network state shape.
+- Validation is static only; an actual two-device published-room test is still needed.
+
+## V0.1 ALPHA.17 — dropped items use bitECS
+
+- Migrated dropped-item lifecycle data into bitECS entities with stable drop IDs and components for item type, Rapier body handle, position, age and active state.
+- `spawnDrop` now registers an ECS entity, and trimming the 192-drop cap removes both the ECS entity and its Rapier body.
+- The simulation now queries bitECS to update drop positions from Rapier, age drops, process pickup/expiration, and remove entities when collected or expired.
+- The client-facing `state.drops` remains a plain serializable snapshot, so renderer and network format stay compatible; the ECS registry stays in a per-state WeakMap and can be rebuilt after state restoration.
+- Block storage remains per-chunk arrays; no ECS entity is created for each terrain block.
+- Static checks and archive integrity can be verified locally, but the official modd.io build and live multiplayer behavior still need testing after import.
+
 ## V0.1 ALPHA.16 — bitECS player data layer
 
 - Added bitECS 0.4.0 to the modd.io npm dependency manifest and lockfile.

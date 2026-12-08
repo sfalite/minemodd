@@ -8,7 +8,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.16** — an early playable foundation with a staged bitECS player data layer. Browser and modd.io runtime validation is still needed after importing.
+**V0.1 ALPHA.18** — a multiplayer latency pass on the C17 bitECS foundation. Inputs are sent immediately rather than scheduled into the adaptive input lead, and remote avatars follow the modd.io SDK interpolation directly to avoid a second layer of visual lag. A live two-device test is still required.
 
 ## Rendering engines
 
@@ -102,6 +102,11 @@ Mining now progresses while a block remains targeted and the mine input is held.
 
 Note: test with the official modd.io build and `moddio test` after importing. Rapier's deterministic wrapper is configured in the project, but cross-engine and browser validation needs to be run by the platform's build/test environment.
 
-## bitECS integration (Alpha 0.1.16)
+## bitECS integration (Alpha 0.1.17)
 
-The project pins `bitecs` 0.4.0. Player identity, position, velocity, input and vitals are mirrored into ECS components, and active players are enumerated through an ECS query while retaining the stable player-ID ordering needed by the existing deterministic rules. The ECS registry is kept outside the serializable game state. This is a staged integration; it does not replace Three.js, Rapier or modd.io networking, and it does not by itself guarantee higher FPS or eliminate movement/network bugs. See `README-BITECS-C16.txt`.
+The project pins `bitecs` 0.4.0. Player identity, position, velocity, input and vitals are represented in ECS components and active players are enumerated through an ECS query while retaining stable player-ID ordering. Dropped items are now ECS entities with stable drop IDs, item type, Rapier body handle, position and age; the ECS query drives their pickup/expiration lifecycle. Rapier still simulates the physical bodies, while `state.drops` remains a plain serializable snapshot for rendering and multiplayer state. Terrain blocks remain stored in per-chunk arrays rather than one ECS entity per block. ECS registries are held in `WeakMap`s outside serializable state and rebuilt from plain records if the state object is restored. This is a staged integration; it does not replace Three.js, Rapier or modd.io networking, and it does not by itself guarantee higher FPS or eliminate movement/network bugs. See `README-BITECS-C17.txt`.
+
+
+## Multiplayer latency pass (Alpha 0.1.18)
+
+`client/main.ts` passes `inputLead: false` to `playInWorker` to avoid adaptive future-frame scheduling and prioritize prompt remote response. Local `predict: 'self'` remains configured in `sim.ts`; because disabling input lead trades some jitter tolerance for faster propagation, verify PC + phone movement and check the in-game PING/LEAD/DESYNC diagnostics after import. `client/renderer.ts` now trusts the remote player positions already interpolated by the SDK, removing a second position-easing layer and directly applying the shortest yaw delta. The simulation remains at 20 ticks/s and retains the existing voxel movement, Rapier physics and bitECS data. See `README-MULTIPLAYER-C18.txt`.
