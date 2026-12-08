@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#16202a">
-  <title>Moddcraft V0.1 ALPHA.25</title>
+  <title>Moddcraft V0.1 ALPHA.27</title>
   <link rel="stylesheet" href="client/style.css">
 </head>
 <body>
   <canvas id="c" aria-label="Moddcraft 3D voxel world"></canvas>
   <div id="overlay">
     <header id="topbar">
-      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.25</span></div>
+      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.27</span></div>
       <div id="status">Generating your world…</div>
       <button id="server-menu-toggle" type="button" aria-expanded="false" aria-controls="server-panel" title="Press M while the mouse is captured to open servers">Servers <span>M</span></button>
       <button id="craft-toggle" type="button" aria-expanded="false">Inventory <span>E</span></button>
@@ -21,6 +21,7 @@
     <div id="crosshair" aria-hidden="true"><span></span><i></i></div>
     <div id="mining-progress" class="mining-progress hidden" role="progressbar" aria-label="Block mining progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mining-progress-fill"></div><span>MINING</span></div>
     <div id="message" class="hidden" role="status"></div>
+    <div id="air-hud" class="hidden" aria-label="Oxygen bubbles"><span class="air-label">AIR</span><div id="air-icons" class="air-icons"></div></div>
     <div id="survival-bars" aria-label="Health and hunger">
       <div class="survival-row" aria-label="Health">
         <span class="meter-label">♥</span><div id="health-icons" class="meter-icons"></div><span id="health-value" class="meter-value">20/20</span>
@@ -67,7 +68,7 @@
         <div class="crafting-side">
           <h3>Crafting</h3>
           <div class="craft-layout">
-            <div id="craft-grid" class="craft-grid" aria-label="2 by 2 crafting grid"></div>
+            <div id="craft-grid" class="craft-grid" aria-label="2 by 2 crafting grid (3 by 3 when using a crafting table)"></div>
             <div class="craft-arrow" aria-hidden="true">➜</div>
             <button id="craft-output" class="inventory-slot craft-output" type="button" aria-label="Take crafting result">
               <span class="item-icon"></span><span class="item-count"></span>
@@ -87,7 +88,7 @@
       <div id="main-inventory" class="inventory-grid" aria-label="Main inventory"></div>
       <div class="inventory-section-label hotbar-label">Hotbar</div>
       <div id="inventory-hotbar" class="inventory-grid inventory-hotbar" aria-label="Hotbar slots in inventory"></div>
-      <div class="panel-footer">Click one slot, then another to move or swap items. Place ingredients in the 2×2 grid and click the result. Quick recipes are available below Crafting.</div>
+      <div class="panel-footer">Click one slot, then another to move or swap items. Aim at a crafting table and press E for the 3×3 grid. Place ingredients and click the result. Quick recipes are available below Crafting.</div>
     </section>
 
     <section id="server-panel" class="panel servers-panel hidden" aria-label="Server browser" aria-modal="true" role="dialog">

@@ -3,7 +3,7 @@ import { itemIconDataUrl } from './textures.js';
 
 type PlayerView = {
   x: number; y: number; z: number; health: number; hunger: number; xp: number;
-  slots: number[]; counts: number[]; selected: number; craftSlots: number[]; craftCounts: number[];
+  slots: number[]; counts: number[]; selected: number; craftSlots: number[]; craftCounts: number[]; craftingTableOpen?: boolean; air?: number;
   notice: string; noticeUntil: number; mineProgress: number;
 };
 
@@ -17,18 +17,33 @@ function countItem(p: PlayerView, id: number): number {
   return count;
 }
 
-function craftPreview(grid: number[]): { item: number; amount: number } | null {
-  const occupied = grid.map((id, index) => id > 0 ? index : -1).filter((index) => index >= 0);
-  if (occupied.length === 1 && grid[occupied[0]] === LOG) return { item: PLANKS, amount: 4 };
-  if (occupied.length === 4 && grid.every((id) => id === PLANKS)) return { item: CRAFTING_TABLE, amount: 1 };
-  if (occupied.length === 2 && occupied.every((index) => grid[index] === PLANKS)) {
-    const a = occupied[0], b = occupied[1];
-    if ((a === 0 && b === 1) || (a === 2 && b === 3) || (a === 0 && b === 2) || (a === 1 && b === 3)) return { item: STICKS, amount: 4 };
+function craftPreview(grid: number[], tableMode = false): { item: number; amount: number } | null {
+  const size = tableMode ? 9 : 4;
+  const active = grid.slice(0, size);
+  const occupied = active.map((id, index) => id > 0 ? index : -1).filter((index) => index >= 0);
+  if (occupied.length === 1 && active[occupied[0]] === LOG) return { item: PLANKS, amount: 4 };
+  const starts = tableMode ? [0, 1, 3, 4] : [0];
+  for (const topLeft of starts) {
+    const row = tableMode ? Math.floor(topLeft / 3) : 0;
+    const col = tableMode ? topLeft % 3 : 0;
+    const cells = tableMode ? [row * 3 + col, row * 3 + col + 1, (row + 1) * 3 + col, (row + 1) * 3 + col + 1] : [0, 1, 2, 3];
+    if (occupied.length === 4 && cells.every((index) => active[index] === PLANKS)) return { item: CRAFTING_TABLE, amount: 1 };
+  }
+  if (occupied.length === 2 && occupied.every((index) => active[index] === PLANKS)) {
+    const [a, b] = occupied;
+    const width = tableMode ? 3 : 2;
+    if ((Math.floor(a / width) === Math.floor(b / width) && Math.abs(a - b) === 1) || Math.abs(a - b) === width) return { item: STICKS, amount: 4 };
+  }
+  if (tableMode && occupied.length === 5) {
+    const woodPick = active[0] === PLANKS && active[1] === PLANKS && active[2] === PLANKS && active[4] === STICKS && active[7] === STICKS;
+    const stonePick = active[0] === 3 && active[1] === 3 && active[2] === 3 && active[4] === STICKS && active[7] === STICKS;
+    if (woodPick) return { item: 14, amount: 1 };
+    if (stonePick) return { item: 15, amount: 1 };
   }
   return null;
 }
 
-export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: number) => void, onInventoryAction: InventoryAction) {
+export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: number) => void, onInventoryAction: InventoryAction, onCloseInventory: () => void = () => {}) {
   const hotbar = document.getElementById('hotbar') as HTMLDivElement;
   const healthIcons = document.getElementById('health-icons') as HTMLDivElement;
   const hungerIcons = document.getElementById('hunger-icons') as HTMLDivElement;
@@ -46,12 +61,16 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   const craftOutput = document.getElementById('craft-output') as HTMLButtonElement;
   const xpLevel = document.getElementById('xp-level') as HTMLSpanElement;
   const xpFill = document.getElementById('xp-fill') as HTMLDivElement;
+  const airHud = document.getElementById('air-hud') as HTMLDivElement;
+  const airIcons = document.getElementById('air-icons') as HTMLDivElement;
+  const airBubbles: HTMLSpanElement[] = [];
   const slots: HTMLButtonElement[] = [];
   const panelSlots = new Map<number, HTMLButtonElement>();
   const gridSlots: HTMLButtonElement[] = [];
   const hearts: HTMLSpanElement[] = [];
   const hungerPoints: HTMLSpanElement[] = [];
   let open = false;
+  let tableMode = false;
   let selectedAddress: number | null = null;
   let latestPlayerView: PlayerView | null = null;
 
@@ -62,6 +81,14 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     const food = document.createElement('span');
     food.className = 'survival-icon food empty'; food.textContent = '🍗'; food.setAttribute('aria-hidden', 'true');
     hungerIcons.appendChild(food); hungerPoints.push(food);
+  }
+  for (let i = 0; i < 10; i++) {
+    const bubble = document.createElement('span');
+    bubble.className = 'air-bubble full';
+    bubble.textContent = '●';
+    bubble.setAttribute('aria-hidden', 'true');
+    airIcons.appendChild(bubble);
+    airBubbles.push(bubble);
   }
 
   function setButtonItem(button: HTMLButtonElement, id: number, count: number, keyText = ''): void {
@@ -103,9 +130,9 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   }
   for (let i = 9; i < 36; i++) mainInventory.appendChild(makeInventorySlot(i));
   for (let i = 0; i < 9; i++) inventoryHotbar.appendChild(makeInventorySlot(i, String(i + 1)));
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 9; i++) {
     const button = document.createElement('button');
-    button.className = 'inventory-slot craft-slot'; button.type = 'button';
+    button.className = `inventory-slot craft-slot${i >= 4 ? ' craft-slot-extra hidden' : ''}`; button.type = 'button';
     button.dataset.slotAddress = String(36 + i);
     button.innerHTML = '<span class="item-icon"></span><span class="item-count"></span>';
     button.addEventListener('click', (event) => { event.preventDefault(); handleAddressClick(36 + i); });
@@ -170,27 +197,26 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   craftOutput.draggable = true;
   craftOutput.addEventListener('dragstart', (event) => {
     if (!open) { event.preventDefault(); return; }
-    const output = craftPreview(latestPlayerView?.craftSlots || []);
+    const output = craftPreview(latestPlayerView?.craftSlots || [], tableMode);
     if (!output) { event.preventDefault(); return; }
-    if (event.dataTransfer) { event.dataTransfer.setData('text/plain', '40'); event.dataTransfer.effectAllowed = 'copy'; }
+    if (event.dataTransfer) { event.dataTransfer.setData('text/plain', String(tableMode ? 45 : 40)); event.dataTransfer.effectAllowed = 'copy'; }
   });
   craftOutput.addEventListener('dragover', (event) => { if (open) event.preventDefault(); });
   craftOutput.addEventListener('drop', (event) => {
+    // The result is an output, not an ingredient slot. Result-to-inventory dragging
+    // starts here and is handled by the inventory slot's drop listener instead.
     if (!open) return;
-    event.preventDefault();
-    const raw = event.dataTransfer?.getData('text/plain');
-    const source = raw === '' || raw === undefined ? selectedAddress : Number(raw);
-    if (source !== null && source !== undefined && Number.isInteger(source) && source >= 0 && source <= 39) onInventoryAction(source, 40);
-    selectedAddress = null; refreshSelection();
+    event.preventDefault(); event.stopPropagation();
   });
   craftOutput.addEventListener('click', (event) => {
     event.preventDefault(); event.stopPropagation();
     if (!open) return;
     selectedAddress = null; refreshSelection();
-    onInventoryAction(40, 0);
+    onInventoryAction(tableMode ? 45 : 40, 0);
   });
 
   const setCraftOpen = (value: boolean) => {
+    const wasOpen = open;
     open = value;
     craftPanel.classList.toggle('hidden', !open);
     craftToggle.classList.toggle('active', open);
@@ -200,7 +226,20 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       try { document.exitPointerLock(); } catch { /* Some embedded browsers may already have released it. */ }
     }
     if (!open) { selectedAddress = null; refreshSelection(); }
+    if (wasOpen && !open) onCloseInventory();
   };
+  function setCraftingTableMode(value: boolean): void {
+    if (tableMode === value) return;
+    tableMode = value;
+    craftGrid.classList.toggle('craft-grid-3x3', tableMode);
+    craftGrid.setAttribute('aria-label', tableMode ? '3 by 3 crafting grid' : '2 by 2 crafting grid');
+    const heading = document.querySelector<HTMLHeadingElement>('.crafting-side h3');
+    if (heading) heading.textContent = tableMode ? 'Crafting Table' : 'Crafting';
+    for (let i = 0; i < gridSlots.length; i++) {
+      gridSlots[i].classList.toggle('hidden', !tableMode && i >= 4);
+      gridSlots[i].classList.toggle('craft-slot-extra', i >= 4);
+    }
+  }
   const toggleCraft = () => setCraftOpen(!open);
   craftToggle.addEventListener('click', toggleCraft);
   document.getElementById('craft-close')?.addEventListener('click', () => setCraftOpen(false));
@@ -243,12 +282,14 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       setButtonItem(button, itemId, p.counts[address] || 0, address < 9 ? String(address + 1) : '');
       button.draggable = open && itemId > 0 && (p.counts[address] || 0) > 0;
     }
-    for (let i = 0; i < 4; i++) {
+    setCraftingTableMode(!!p.craftingTableOpen);
+    for (let i = 0; i < 9; i++) {
       const itemId = p.craftSlots?.[i] || 0;
       setButtonItem(gridSlots[i], itemId, p.craftCounts?.[i] || 0);
-      gridSlots[i].draggable = open && itemId > 0 && (p.craftCounts?.[i] || 0) > 0;
+      gridSlots[i].draggable = open && (tableMode || i < 4) && itemId > 0 && (p.craftCounts?.[i] || 0) > 0;
     }
-    const output = craftPreview(p.craftSlots || []);
+    const output = craftPreview(p.craftSlots || [], tableMode);
+    craftOutput.draggable = open && !!output;
     setButtonItem(craftOutput, output?.item || 0, output?.amount || 0);
     craftOutput.classList.toggle('craft-ready', !!output);
     refreshSelection();
@@ -262,6 +303,14 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       hungerPoints[i].className = `survival-icon food ${points >= 2 ? 'full' : points === 1 ? 'half' : 'empty'}`;
     }
     healthValue.textContent = `${p.health}/20`; hungerValue.textContent = `${p.hunger}/20`;
+    const air = Math.max(0, Math.min(300, Math.floor(p.air ?? 300)));
+    airHud.classList.toggle('hidden', air >= 300);
+    const fullBubbles = Math.ceil(air / 30);
+    for (let i = 0; i < airBubbles.length; i++) {
+      const full = i < fullBubbles;
+      airBubbles[i].className = `air-bubble ${full ? 'full' : 'empty'}`;
+      airBubbles[i].textContent = full ? '●' : '○';
+    }
 
     const xp = Math.max(0, Math.floor(p.xp || 0));
     xpLevel.textContent = `LV ${Math.floor(xp / 100)}`;
@@ -293,5 +342,5 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     }
   }
 
-  return { update, toggleCraft, setCraftOpen, isCraftOpen: () => open };
+  return { update, toggleCraft, setCraftOpen, setCraftingTableMode, isCraftOpen: () => open };
 }

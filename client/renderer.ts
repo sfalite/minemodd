@@ -16,6 +16,7 @@ const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay u
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number;
+  air?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
@@ -112,6 +113,58 @@ function atlasUv(tileId: number, corner: number): [number, number] {
   const vBottom = 1 - ((row + 1) * ATLAS_TILE_SIZE - inset) / ATLAS_HEIGHT;
   const corners: [number, number][] = [[u0, vBottom], [u0, vTop], [u1, vTop], [u1, vBottom]];
   return corners[corner] || corners[0];
+}
+
+function createWaterTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32; canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D is unavailable for the water texture.');
+  ctx.fillStyle = '#276f9c'; ctx.fillRect(0, 0, 32, 32);
+  for (let y = 1; y < 32; y += 6) {
+    ctx.fillStyle = y % 12 ? '#3e8db5' : '#68b8d6';
+    ctx.fillRect((y * 3) % 13, y, 13 + (y % 3) * 4, 2);
+    ctx.fillStyle = '#1b5d87';
+    ctx.fillRect(((y * 7) % 18), y + 3, 8 + (y % 4) * 2, 1);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createCrackTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32; canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D is unavailable for the block-crack texture.');
+  ctx.clearRect(0, 0, 32, 32);
+  // Pixel-art fractures: a dark edge and a pale inner glint make progress visible on every cube face.
+  const paths = [
+    [[17, 0], [14, 6], [19, 10], [13, 15], [15, 21], [7, 27], [5, 31]],
+    [[14, 6], [7, 7], [4, 12], [0, 14]],
+    [[13, 15], [22, 16], [26, 21], [31, 22]],
+    [[15, 21], [20, 24], [21, 30]],
+    [[7, 7], [10, 3], [8, 0]],
+  ];
+  for (const path of paths) {
+    ctx.beginPath(); ctx.moveTo(path[0][0], path[0][1]);
+    for (const point of path.slice(1)) ctx.lineTo(point[0], point[1]);
+    ctx.strokeStyle = '#17120f'; ctx.lineWidth = 3; ctx.lineJoin = 'miter'; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(path[0][0], path[0][1]);
+    for (const point of path.slice(1)) ctx.lineTo(point[0], point[1]);
+    ctx.strokeStyle = '#e2ddd0'; ctx.lineWidth = 1; ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false; texture.needsUpdate = true;
+  return texture;
 }
 
 function appendBox(positions: number[], colors: number[], normals: number[], uvs: number[], x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: Color, tileId: number): void {
@@ -255,7 +308,13 @@ function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => numb
             const brightness = FACE_LIGHT[face];
             colors.push(brightness, brightness, brightness);
             normals.push(normal[0], normal[1], normal[2]);
-            const uv = atlasUv(WATER_BLOCK, pointIndex); uvs.push(uv[0], uv[1]);
+            // World-space UVs tile the animated water pattern continuously across chunk seams.
+            const uv: [number, number] = face === 2 || face === 3
+              ? [point[0] * 0.45, point[2] * 0.45]
+              : face === 0 || face === 1
+                ? [point[2] * 0.45, point[1] * 0.45]
+                : [point[0] * 0.45, point[1] * 0.45];
+            uvs.push(uv[0], uv[1]);
           }
         }
       }
@@ -288,6 +347,8 @@ function createAvatar(id: string): Avatar {
   const addPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     root.add(mesh);
     geometries.push(geometry);
     return mesh;
@@ -316,10 +377,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Real directional shadows are updated in small time/position batches below instead of
+  // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
 
   const scene = new THREE.Scene();
   const daySky = new THREE.Color(0x72b6ea);
   const nightSky = new THREE.Color(0x080e22);
+  const stormSky = new THREE.Color(0x56697e);
+  const lightningSky = new THREE.Color(0xc7dfff);
   scene.background = daySky.clone();
   scene.fog = new THREE.Fog(daySky, FOG_NEAR, FOG_FAR);
 
@@ -361,7 +429,44 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const sun = new THREE.DirectionalLight(0xfff0d2, 1.6);
   sun.position.set(32, 34, -10);
   sun.target.position.set(32, 0, 32);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = -20;
+  sun.shadow.camera.right = 20;
+  sun.shadow.camera.top = 20;
+  sun.shadow.camera.bottom = -20;
+  sun.shadow.camera.near = 0.5;
+  sun.shadow.camera.far = 95;
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.bias = -0.00025;
+  sun.shadow.normalBias = 0.025;
   scene.add(sun, sun.target);
+  let lastShadowUpdateBucket = -1;
+  let lastShadowAnchorX = Number.NaN;
+  let lastShadowAnchorZ = Number.NaN;
+
+  const sunDiscMaterial = new THREE.MeshBasicMaterial({ color: 0xffe18a, fog: false, depthWrite: false, toneMapped: false });
+  const sunDisc = new THREE.Mesh(new THREE.SphereGeometry(2.35, 16, 12), sunDiscMaterial);
+  sunDisc.frustumCulled = false;
+  sunDisc.castShadow = false;
+  sunDisc.receiveShadow = false;
+  scene.add(sunDisc);
+  const moonRoot = new THREE.Group();
+  const moonMaterial = new THREE.MeshBasicMaterial({ color: 0xe8edf2, fog: false, depthWrite: false, toneMapped: false });
+  const moonCraterMaterial = new THREE.MeshBasicMaterial({ color: 0xb9c1ca, fog: false, depthWrite: false, toneMapped: false });
+  const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1.75, 16, 12), moonMaterial);
+  moonBall.castShadow = false;
+  moonBall.receiveShadow = false;
+  moonRoot.add(moonBall);
+  for (const crater of [[-0.55, 0.48, -1.42, 0.34], [0.50, -0.28, -1.48, 0.25], [0.12, 0.82, -1.48, 0.17]] as const) {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(crater[3], 10, 8), moonCraterMaterial);
+    mesh.position.set(crater[0], crater[1], crater[2]);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    moonRoot.add(mesh);
+  }
+  moonRoot.frustumCulled = false;
+  scene.add(moonRoot);
 
   // Opaque voxel clouds use shared geometry/material with several silhouettes and sizes.
   // The group follows the camera horizontally, so the sky remains populated in an infinite world.
@@ -375,6 +480,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     [-7, 32, -18, 1.12, 2], [22, 28, -43, 0.84, 5], [50, 33, -70, 1.42, 1],
     [73, 31, 39, 1.08, 4], [-80, 29, 2, 0.76, 6], [-43, 34, -77, 1.55, 0],
     [-11, 37, 65, 1.3, 7], [43, 29, 75, 0.82, 2], [6, 30, 5, 0.70, 4],
+    [-89, 32, -42, 1.1, 5], [87, 35, -49, 1.45, 3], [15, 39, 81, 1.0, 7],
+    [-19, 31, -82, 1.28, 1], [58, 37, -20, 0.95, 0],
   ];
   const cloudShapes: [number, number, number, number, number, number][][] = [
     [[0, 0, 0, 5.4, 1.0, 2.8], [-2.2, 0.18, 0.1, 3.3, 1.45, 2.5], [1.8, 0.35, 0, 3.7, 1.65, 2.4], [4.3, 0.05, 0.1, 2.8, 0.9, 2.0], [-0.5, 0.75, 0.1, 2.8, 1.3, 2.1]],
@@ -391,7 +498,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const cloud = new THREE.Group();
     cloud.position.set(seed[0], seed[1], seed[2]);
     const shapes = cloudShapes[seed[4] % cloudShapes.length];
-    const scale = seed[3];
+    const scale = seed[3] * 1.55;
     for (const shape of shapes) {
       const mesh = new THREE.Mesh(cloudGeometry, cloudMaterial);
       mesh.position.set(shape[0] * scale, shape[1] * scale, shape[2] * scale);
@@ -410,7 +517,20 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   blockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();
   const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true });
-  const waterMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide });
+  const waterTexture = createWaterTexture();
+  const waterMaterial = new THREE.MeshLambertMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
+  const crackTexture = createCrackTexture();
+  const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
+  const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.012, 1.012, 1.012), crackMaterial);
+  crackMesh.visible = false; crackMesh.frustumCulled = false; crackMesh.renderOrder = 2; scene.add(crackMesh);
+  // A shared line system produces rain without allocating an object per raindrop each frame.
+  const RAIN_COUNT = 220;
+  const rainPositions = new Float32Array(RAIN_COUNT * 2 * 3);
+  const rainGeometry = new THREE.BufferGeometry();
+  rainGeometry.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+  const rainMaterial = new THREE.LineBasicMaterial({ color: 0xb8d8ef, transparent: true, opacity: 0.5, depthWrite: false });
+  const rainLines = new THREE.LineSegments(rainGeometry, rainMaterial);
+  rainLines.frustumCulled = false; rainLines.visible = false; rainLines.renderOrder = 5; scene.add(rainLines);
   const chunks = new Map<string, ChunkCache>();
   const chunkData = new Map<string, ChunkDataCache>();
   const avatars = new Map<string, Avatar>();
@@ -529,6 +649,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const geometry = makeChunkGeometry(getBlockAt, item.cx, item.cz);
       const mesh = new THREE.Mesh(geometry, blockMaterial);
       mesh.frustumCulled = true;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       item.entry.mesh = mesh;
       if (geometry.getAttribute('position').count > 0) scene.add(mesh);
 
@@ -536,6 +658,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       if (waterGeometry.getAttribute('position').count > 0) {
         const waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
         waterMesh.frustumCulled = true;
+        waterMesh.castShadow = false;
+        waterMesh.receiveShadow = false;
         waterMesh.renderOrder = 1;
         item.entry.waterMesh = waterMesh;
         scene.add(waterMesh);
@@ -631,7 +755,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const material = new THREE.MeshLambertMaterial({ color });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
-      mesh.castShadow = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       mesh.frustumCulled = true;
       root.add(mesh);
       geometries.push(geometry); materials.push(material);
@@ -646,7 +771,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         const material = new THREE.MeshLambertMaterial({ color });
         const mesh = new THREE.Mesh(geometry, material);
         mesh.position.y = -legH / 2;
-        mesh.castShadow = false;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
         pivot.add(mesh); root.add(pivot);
         geometries.push(geometry); materials.push(material); legs.push(pivot);
       };
@@ -863,13 +989,82 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const sunAngle = (phase + 0.25) * Math.PI * 2;
     const sunHeight = Math.sin(sunAngle);
     const daylight = 0.12 + 0.88 * Math.max(0, sunHeight);
+    // Weather is a pure function of shared seed + authoritative game ticks, so every client
+    // sees the same rain/storm state without adding per-frame random data to the sim.
+    const weatherCycle = Math.floor(state.time / 4800);
+    const weatherHash = (Math.imul((state.worldSeed ^ weatherCycle) | 0, 1664525) + 1013904223) >>> 0;
+    const weatherRoll = weatherHash / 4294967296;
+    const weatherPhase = state.time % 4800;
+    const raining = weatherRoll > 0.54 && weatherPhase >= 500 && weatherPhase <= 4300;
+    const storm = raining && weatherRoll > 0.82;
+    const lightning = storm && ((state.time + ((state.worldSeed >>> 0) % 1123)) % 1120) < 2;
     skyColor.copy(nightSky).lerp(daySky, daylight);
+    if (raining) skyColor.lerp(stormSky, storm ? 0.48 : 0.26);
+    if (lightning) skyColor.lerp(lightningSky, 0.76);
     scene.background = skyColor;
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
-    hemisphere.intensity = 0.28 + 1.05 * daylight;
-    sun.intensity = 0.08 + 1.8 * daylight;
-    sun.position.set(camera.position.x + Math.cos(sunAngle) * 38, 6 + sunHeight * 32, camera.position.z - Math.cos(sunAngle) * 20);
-    sun.target.position.set(camera.position.x, 0, camera.position.z);
+    cloudMaterial.color.setHex(storm ? 0x48535f : raining ? 0x74818e : daylight < 0.2 ? 0x687487 : 0xffffff);
+    hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
+    sun.intensity = (0.04 + 1.95 * daylight) * (raining ? (storm ? 0.42 : 0.68) : 1) + (lightning ? 1.7 : 0);
+    rainLines.visible = raining;
+    rainMaterial.opacity = storm ? 0.72 : 0.48;
+    if (raining) {
+      for (let i = 0; i < RAIN_COUNT; i++) {
+        const ox = ((i * 37 + (state.worldSeed & 255)) % 49) - 24;
+        const oz = ((i * 61 + ((state.worldSeed >>> 8) & 255)) % 49) - 24;
+        const fallPhase = (state.time * 0.62 + i * 7.31) % 16;
+        const x = camera.position.x + ox;
+        const z = camera.position.z + oz;
+        const topY = camera.position.y + 10 - fallPhase;
+        const offset = i * 6;
+        rainPositions[offset] = x; rainPositions[offset + 1] = topY; rainPositions[offset + 2] = z;
+        rainPositions[offset + 3] = x - (storm ? 0.14 : 0.06); rainPositions[offset + 4] = topY - (storm ? 0.95 : 0.62); rainPositions[offset + 5] = z + 0.02;
+      }
+      (rainGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+    crackMesh.visible = (self.mineProgress || 0) > 0 && (self.mineX ?? -1) >= 0 && (self.mineY ?? -1) >= 0 && (self.mineZ ?? -1) >= 0;
+    if (crackMesh.visible) {
+      crackMesh.position.set((self.mineX as number) + 0.5, (self.mineY as number) + 0.5, (self.mineZ as number) + 0.5);
+      crackMaterial.opacity = 0.24 + 0.68 * Math.max(0, Math.min(1, self.mineProgress || 0));
+    }
+    const sunDirX = Math.cos(sunAngle);
+    const sunDirZ = -Math.sin(sunAngle);
+    sun.position.set(camera.position.x + sunDirX * 34, camera.position.y + sunHeight * 36 + 8, camera.position.z + sunDirZ * 32);
+    sun.target.position.set(camera.position.x, camera.position.y - 1, camera.position.z);
+
+    // Visible celestial bodies follow the same authoritative day tick as the sky and light.
+    // Both are positioned relative to the player so the infinite world never leaves them behind.
+    const orbitAngle = sunAngle;
+    sunDisc.position.set(
+      camera.position.x + Math.cos(orbitAngle) * 76,
+      camera.position.y + Math.sin(orbitAngle) * 54,
+      camera.position.z - Math.sin(orbitAngle) * 58,
+    );
+    sunDisc.visible = sunHeight > -0.06;
+    sunDisc.scale.setScalar(0.88 + Math.max(0, sunHeight) * 0.22);
+    const moonAngle = orbitAngle + Math.PI;
+    moonRoot.position.set(
+      camera.position.x + Math.cos(moonAngle) * 76,
+      camera.position.y + Math.sin(moonAngle) * 54,
+      camera.position.z - Math.sin(moonAngle) * 58,
+    );
+    moonRoot.visible = sunHeight < 0.2;
+    moonRoot.rotation.y = phase * Math.PI * 2 * 0.035;
+
+    // Refresh the shadow map on a small cadence or after moving the shadow anchor several blocks.
+    // Geometry still renders at display rate; only the costly shadow pass is throttled.
+    const shadowBucket = Math.floor(state.time / 8);
+    if (shadowBucket !== lastShadowUpdateBucket ||
+        !Number.isFinite(lastShadowAnchorX) ||
+        Math.abs(camera.position.x - lastShadowAnchorX) > 3 ||
+        Math.abs(camera.position.z - lastShadowAnchorZ) > 3) {
+      sun.shadow.needsUpdate = true;
+      lastShadowUpdateBucket = shadowBucket;
+      lastShadowAnchorX = camera.position.x;
+      lastShadowAnchorZ = camera.position.z;
+    }
+    waterTexture.offset.x = (state.time * 0.0035) % 1;
+    waterTexture.offset.y = (state.time * 0.005) % 1;
     cloudRoot.position.set(camera.position.x, 0, camera.position.z);
     for (const cloud of cloudRoot.children) {
       cloud.position.x += dt * 0.38;
@@ -912,8 +1107,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     cloudGeometry.dispose();
     cloudMaterial.dispose();
+    scene.remove(rainLines); rainGeometry.dispose(); rainMaterial.dispose();
+    scene.remove(crackMesh); crackMesh.geometry.dispose(); crackMaterial.dispose(); crackTexture.dispose();
+    sunDisc.geometry.dispose();
+    sunDiscMaterial.dispose();
+    moonBall.geometry.dispose();
+    moonMaterial.dispose();
+    moonCraterMaterial.dispose();
+    for (const child of moonRoot.children) if (child !== moonBall && child instanceof THREE.Mesh) child.geometry.dispose();
     blockMaterial.dispose();
     waterMaterial.dispose();
+    waterTexture.dispose();
     blockAtlasTexture.dispose();
     for (const texture of dropTextures.values()) texture.dispose();
     dropTextures.clear();

@@ -8,8 +8,8 @@ import { itemInfo } from './items.js';
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number; hurtTicks: number;
   slots: number[]; counts: number[]; selected: number; hunger: number; xp: number;
-  craftSlots: number[]; craftCounts: number[]; notice: string; noticeUntil: number;
-  move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number;
+  craftSlots: number[]; craftCounts: number[]; craftingTableOpen?: boolean; notice: string; noticeUntil: number;
+  move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
@@ -59,6 +59,8 @@ let craftAction = 0;
 let inventoryActionSequence = 0;
 let inventoryActionFrom = 0;
 let inventoryActionTo = 0;
+let interactSequence = 0;
+let closeCraftSequence = 0;
 let touchMine = false;
 let touchPlace = false;
 let touchJump = false;
@@ -195,6 +197,7 @@ const ui = createUI(
     inventoryActionTo = to;
     inventoryActionSequence = (inventoryActionSequence + 1) & 0xff;
   },
+  () => { closeCraftSequence = (closeCraftSequence + 1) & 0xff; },
 );
 const serverMenu = createServerMenu(() => ui.setCraftOpen(false));
 
@@ -268,7 +271,14 @@ document.addEventListener('keydown', (event) => {
   if ((event.key === 'e' || event.key === 'E') && !isTyping && !panelHasFocus) {
     if (!event.repeat) {
       event.preventDefault();
-      ui.toggleCraft();
+      if (ui.isCraftOpen()) {
+        ui.setCraftOpen(false);
+      } else {
+        ui.setCraftOpen(true);
+        // Ask the authoritative simulation what block the crosshair targets. If it is
+        // a crafting table, the same inventory switches to its 3×3 grid on the next state.
+        interactSequence = (interactSequence + 1) & 0xff;
+      }
     }
   }
   if (event.key === ' ' || event.key.startsWith('Arrow')) event.preventDefault();
@@ -312,8 +322,8 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.25 — inventory, punch, swimming, textures and terrain fixes';
-document.body.appendChild(profilerPanel);
+profilerPanel.textContent = 'Moddcraft ALPHA.26 — crafting table, falling sand, shadows and celestial cycle';
+// The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
 
 let fps = 0;
 let rafFramesSinceSample = 0;
@@ -358,7 +368,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `ALPHA.25 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.27 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -401,6 +411,8 @@ const game = await playInWorker({
         selected: 0,
         craft: 0,
         heartbeat: inputHeartbeat,
+        interact: interactSequence,
+        closeCraft: closeCraftSequence,
         inventoryAction: inventoryActionSequence,
         inventoryFrom: inventoryActionFrom,
         inventoryTo: inventoryActionTo,
@@ -419,6 +431,8 @@ const game = await playInWorker({
         selected: selectedSlot,
         craft: 0,
         heartbeat: inputHeartbeat,
+        interact: interactSequence,
+        closeCraft: closeCraftSequence,
         inventoryAction: inventoryActionSequence,
         inventoryFrom: inventoryActionFrom,
         inventoryTo: inventoryActionTo,
@@ -468,6 +482,8 @@ const game = await playInWorker({
       selected: selectedSlot,
       craft,
       heartbeat: inputHeartbeat,
+      interact: interactSequence,
+      closeCraft: closeCraftSequence,
       inventoryAction: inventoryActionSequence,
       inventoryFrom: inventoryActionFrom,
       inventoryTo: inventoryActionTo,
@@ -548,6 +564,7 @@ game.onFrame(({ state }) => {
   // HUD writes are deliberately throttled; rewriting every inventory slot at 60 Hz can
   // cause layout churn without making health or hunger feel more responsive.
   if (now - lastUiUpdate >= 100) {
+    ui.setCraftingTableMode(!!local.craftingTableOpen);
     ui.update(local, fps, merged.time);
     lastUiUpdate = now;
   }
