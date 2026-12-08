@@ -1,3 +1,9 @@
+# Moddcraft Alpha 0.1.24
+
+C24 focuses on the inventory mouse and world exploration. Opening the E inventory releases pointer lock and UI mouse movement cannot rotate the camera while a panel is open. World generation adds deterministic ocean shelves, island landmasses, lakes, sharper mountains, short/tall grass and translucent water chunk meshes. Water is non-solid and gives basic buoyancy/swimming movement. Animal yaw is corrected to match their movement direction and their leg gait is paired diagonally.
+
+The existing C23 deterministic rollback safeguards, bitECS, Rapier, Three.js, SDK entrypoints, shared world prediction mode and 20 ticks/s remain in place. Local syntax and procedural generation probes passed, but the official modd.io SDK build/play test was not available in this environment.
+
 # Moddcraft V0.1 ALPHA — Voxel Survival
 
 A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining loop. This is an original voxel implementation, not a copy of Minecraft's proprietary code or assets.

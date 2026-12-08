@@ -1,3 +1,14 @@
+## V0.1 ALPHA.24 — inventory mouse, water bodies, grass, mountain and animal direction fixes
+
+- Opening the inventory immediately releases pointer lock; mouse movement over an open panel no longer rotates the world or interferes with drag-to-move item slots.
+- World generation now has a more balanced continent field, offshore oceans/shelves, deterministic islands, inland lake basins, stronger multi-scale mountain ridges, short and tall grass.
+- Water is rendered in a separate translucent chunk mesh, is non-solid, allows mining rays to reach blocks below, and provides light buoyancy and slower horizontal movement while swimming.
+- Tall grass and short grass are visual plants rather than collision cubes; terrain collider generation excludes water and decorative plants.
+- Fixed animal yaw signs to align the model's local forward (-Z) direction with its movement vector; improved diagonal leg gait so animals no longer appear to moonwalk.
+- Preserved the C23 determinism fixes, the existing SDK entrypoints, `predict: 'world'`, bitECS, Rapier and 20 Hz room tick rate.
+- Local validation: TypeScript syntax checks, deterministic chunk generation/repeat probes, water/lake/ocean and grass feature probes, spawn safety, package JSON validation and ZIP integrity.
+- Not verified: official `moddio test`/published browser session, because the SDK dependencies cannot be installed in this environment.
+
 ## V0.1 ALPHA.23 — deterministic rollback and SDK audit
 
 - Replaced mutable per-world generated chunks with a bounded immutable base-terrain cache keyed only by world seed and chunk coordinates. All player-made edits live in the serializable sparse `state.blocks.modified` table and are applied on reads, so rollback cannot leave a future-frame edit in cached terrain bytes.

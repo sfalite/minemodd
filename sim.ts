@@ -6,7 +6,7 @@ import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
-import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, type TerrainModifications } from './worldgen.js';
+import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, type TerrainModifications } from './worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK_SIZE = TERRAIN_CHUNK_SIZE;
@@ -52,6 +52,9 @@ const RAW_CHICKEN = 25;
 const FEATHER = 26;
 const SEEDS = 27;
 const RAW_MUTTON = 28;
+const SHORT_GRASS = SHORT_GRASS_BLOCK;
+const TALL_GRASS = TALL_GRASS_BLOCK;
+const WATER = WATER_BLOCK;
 
 type Player = {
   name: string;
@@ -386,10 +389,18 @@ function blockAt(blocks: TerrainWorld, x: number, y: number, z: number): number 
   return getBaseTerrainChunk(blocks.seed, cx, cz)[index] ?? AIR;
 }
 
+function isDecorationBlock(type: number): boolean {
+  return type === YELLOW_FLOWER || type === RED_FLOWER || type === SHORT_GRASS || type === TALL_GRASS;
+}
+
+function isNonSolidBlock(type: number): boolean {
+  return type === AIR || type === WATER || isDecorationBlock(type);
+}
+
 function highestBlock(blocks: TerrainWorld, x: number, z: number): number {
   for (let y = WORLD_H - 1; y >= 0; y--) {
     const type = blockAt(blocks, x, y, z);
-    if (type !== AIR && type !== YELLOW_FLOWER && type !== RED_FLOWER) return y;
+    if (!isNonSolidBlock(type)) return y;
   }
   return 0;
 }
@@ -401,14 +412,15 @@ function animalSpeed(kind: AnimalKind): number { return kind === 'chicken' ? 1.2
 // introducing new cross-engine trig differences in wildlife movement during rollback/replay.
 const ANIMAL_DIAGONAL = 0.7071067811865476;
 const ANIMAL_DIRECTIONS = [
+  // Animal meshes face local -Z. Yaw signs below match the actual world movement vector.
   { dx: 0, dz: -1, yaw: 0, scale: 1 },
-  { dx: 1, dz: -1, yaw: Math.PI / 4, scale: ANIMAL_DIAGONAL },
-  { dx: 1, dz: 0, yaw: Math.PI / 2, scale: 1 },
-  { dx: 1, dz: 1, yaw: Math.PI * 3 / 4, scale: ANIMAL_DIAGONAL },
+  { dx: 1, dz: -1, yaw: -Math.PI / 4, scale: ANIMAL_DIAGONAL },
+  { dx: 1, dz: 0, yaw: -Math.PI / 2, scale: 1 },
+  { dx: 1, dz: 1, yaw: -Math.PI * 3 / 4, scale: ANIMAL_DIAGONAL },
   { dx: 0, dz: 1, yaw: Math.PI, scale: 1 },
-  { dx: -1, dz: 1, yaw: -Math.PI * 3 / 4, scale: ANIMAL_DIAGONAL },
-  { dx: -1, dz: 0, yaw: -Math.PI / 2, scale: 1 },
-  { dx: -1, dz: -1, yaw: -Math.PI / 4, scale: ANIMAL_DIAGONAL },
+  { dx: -1, dz: 1, yaw: Math.PI * 3 / 4, scale: ANIMAL_DIAGONAL },
+  { dx: -1, dz: 0, yaw: Math.PI / 2, scale: 1 },
+  { dx: -1, dz: -1, yaw: Math.PI / 4, scale: ANIMAL_DIAGONAL },
 ] as const;
 
 function randomGridOffset(rng: () => number, minimumRadius: number, maximumRadius: number): { x: number; z: number } {
@@ -430,7 +442,7 @@ function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: n
   const surface = blockAt(state.blocks, bx, groundY, bz);
   if (surface !== GRASS && surface !== SNOW) return false;
   const above = blockAt(state.blocks, bx, groundY + 1, bz);
-  if (above !== AIR && above !== YELLOW_FLOWER && above !== RED_FLOWER) return false;
+  if (!isNonSolidBlock(above)) return false;
   if (state.animals.some((animal) => (animal.x - (bx + 0.5)) ** 2 + (animal.z - (bz + 0.5)) ** 2 < 2.4 ** 2)) return false;
   const direction = Math.floor(rng() * ANIMAL_DIRECTIONS.length);
   state.animals.push({
@@ -496,7 +508,7 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
       const obstacle = blockAt(state.blocks, gx, groundY + 1, gz);
       const verticalDifference = Math.abs((groundY + 1) - animal.y);
       if ((surface === GRASS || surface === SNOW) && verticalDifference <= 1.25 &&
-          (obstacle === AIR || obstacle === YELLOW_FLOWER || obstacle === RED_FLOWER)) {
+          (obstacle === AIR || isDecorationBlock(obstacle))) {
         animal.x = nx; animal.z = nz; animal.y = groundY + 1;
       } else {
         // Turn to another fixed direction when blocked, rather than accumulating a random float angle.
@@ -586,8 +598,7 @@ function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, t
 function solidAt(blocks: TerrainWorld, _x: number, y: number, _z: number): boolean {
   if (y < 0) return true;
   if (y >= WORLD_H) return false;
-  const block = blockAt(blocks, _x, y, _z);
-  return block !== AIR && block !== YELLOW_FLOWER && block !== RED_FLOWER;
+  return !isNonSolidBlock(blockAt(blocks, _x, y, _z));
 }
 
 function canOccupy(blocks: TerrainWorld, x: number, y: number, z: number): boolean {
@@ -821,7 +832,7 @@ function traceBlock(state: ModdcraftState, p: Player): Hit | null {
     if (distance > REACH) return null;
     if (!inside(x, y, z)) continue;
     const type = blockAt(state.blocks, x, y, z);
-    if (type !== AIR) {
+    if (type !== AIR && type !== WATER) {
       return { x, y, z, placeX: previousX, placeY: previousY, placeZ: previousZ, type };
     }
   }
@@ -829,7 +840,7 @@ function traceBlock(state: ModdcraftState, p: Player): Hit | null {
 }
 
 function canPlaceAt(state: ModdcraftState, p: Player, x: number, y: number, z: number): boolean {
-  if (!inside(x, y, z) || blockAt(state.blocks, x, y, z) !== AIR || y === 0) return false;
+  if (!inside(x, y, z) || !isNonSolidBlock(blockAt(state.blocks, x, y, z)) || y === 0) return false;
   // Never create a block inside any player's body.
   for (const id of Object.keys(state.players).sort()) {
     const other = state.players[id];
@@ -841,6 +852,7 @@ function canPlaceAt(state: ModdcraftState, p: Player, x: number, y: number, z: n
 }
 
 function dropFor(block: number): number {
+  if (block === SHORT_GRASS || block === TALL_GRASS) return AIR;
   if (block === GRASS) return DIRT;
   if (block === COAL_ORE) return COAL;
   if (block === BEDROCK) return AIR;
@@ -898,11 +910,11 @@ function createTerrainChunkCollider(world: RapierWorld, blocks: TerrainWorld, ch
     for (let z = startZ; z < endZ; z++) {
       for (let x = startX; x < endX; x++) {
         const ownBlock = blockAt(blocks, x, y, z);
-        if (ownBlock === AIR || ownBlock === YELLOW_FLOWER || ownBlock === RED_FLOWER) continue;
+        if (isNonSolidBlock(ownBlock)) continue;
         for (let face = 0; face < 6; face++) {
           const offset = neighborOffsets[face];
           const neighbor = blockAt(blocks, x + offset[0], y + offset[1], z + offset[2]);
-          if (neighbor !== AIR && neighbor !== YELLOW_FLOWER && neighbor !== RED_FLOWER) continue;
+          if (!isNonSolidBlock(neighbor)) continue;
           const points = collisionFacePoints(x, y, z, face);
           const a = vertexIndex(points[0]);
           const b = vertexIndex(points[1]);
@@ -1065,6 +1077,13 @@ function groundedOnVoxel(blocks: TerrainWorld, x: number, y: number, z: number, 
     }
   }
   return false;
+}
+
+function playerWaterColumn(blocks: TerrainWorld, x: number, z: number): number {
+  for (let y = WORLD_H - 1; y >= 0; y--) {
+    if (blockAt(blocks, Math.floor(x), y, Math.floor(z)) === WATER) return y + 1;
+  }
+  return 0;
 }
 
 const PLAYER_GRAVITY = 28;
@@ -1359,7 +1378,10 @@ export default defineSim({
       }
 
       // Ground support comes only from the thin voxel layer beneath the feet.
+      const dt = 1 / TICK_RATE;
       p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, p.vy);
+      const inWater = blockAt(state.blocks, Math.floor(p.x), Math.floor(p.y + 0.55), Math.floor(p.z)) === WATER ||
+        blockAt(state.blocks, Math.floor(p.x), Math.floor(p.y + PLAYER_HEIGHT * 0.7), Math.floor(p.z)) === WATER;
       if (p.grounded) p.coyoteTicks = Math.max(1, Math.round(TICK_RATE * 0.1));
       else if (p.coyoteTicks > 0) p.coyoteTicks--;
 
@@ -1375,8 +1397,8 @@ export default defineSim({
       // press is not lost between ticks. No automatic hopping on block faces.
       if (p.jumpRequested) p.jumpBuffer = Math.max(1, Math.round(TICK_RATE * 0.15));
       p.jumpRequested = false;
-      if (p.jumpBuffer > 0 && (p.grounded || p.coyoteTicks > 0)) {
-        p.vy = JUMP_SPEED;
+      if (p.jumpBuffer > 0 && (p.grounded || p.coyoteTicks > 0 || inWater)) {
+        p.vy = inWater ? Math.max(p.vy, JUMP_SPEED * 0.55) : JUMP_SPEED;
         p.grounded = false;
         p.coyoteTicks = 0;
         p.jumpBuffer = 0;
@@ -1386,15 +1408,23 @@ export default defineSim({
       }
       if (p.grounded && p.vy < 0) p.vy = 0;
 
+      // Water gives a gentle buoyant force and dampens horizontal control, while SPACE lets the player swim upward.
+      if (inWater) {
+        const surfaceY = playerWaterColumn(state.blocks, p.x, p.z);
+        const buoyancyReferenceY = p.y + 0.45;
+        if (surfaceY > buoyancyReferenceY + 0.15) p.vy = Math.min(3.5, p.vy + 10 * dt);
+        else p.vy = Math.max(-2.2, p.vy - 2.8 * dt);
+      } else if (!p.grounded || p.vy > 0) {
+        p.vy = Math.max(-PLAYER_TERMINAL_SPEED, p.vy - PLAYER_GRAVITY * dt);
+      }
+
       // Integrate player movement against the voxel grid. Player movement deliberately
       // ignores other players: collision against a remote avatar can differ between
       // server and prediction snapshots and cause authoritative position corrections.
       // World-block collision remains authoritative; spawn positions are still separated.
       // Rapier remains active for dropped items only.
-      const dt = 1 / TICK_RATE;
-      p.vx = desiredVx;
-      p.vz = desiredVz;
-      if (!p.grounded || p.vy > 0) p.vy = Math.max(-PLAYER_TERMINAL_SPEED, p.vy - PLAYER_GRAVITY * dt);
+      p.vx = desiredVx * (inWater ? 0.72 : 1);
+      p.vz = desiredVz * (inWater ? 0.72 : 1);
       const moved = movePlayerOnVoxels(
         state.blocks, ecsPosition.x[eid], ecsPosition.y[eid], ecsPosition.z[eid],
         p.vx * dt, p.vy * dt, p.vz * dt,

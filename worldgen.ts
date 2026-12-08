@@ -14,6 +14,11 @@ export const BEDROCK_BLOCK = 17;
 export const CACTUS_BLOCK = 18;
 export const YELLOW_FLOWER_BLOCK = 19;
 export const RED_FLOWER_BLOCK = 20;
+export const SHORT_GRASS_BLOCK = 29;
+export const TALL_GRASS_BLOCK = 30;
+export const WATER_BLOCK = 32;
+export const SEA_LEVEL = 8;
+export const LAKE_LEVEL = 11;
 
 export type TerrainModifications = Record<string, Record<string, number>>;
 
@@ -74,22 +79,84 @@ function valueNoise3D(seed: number, x: number, y: number, z: number, sx: number,
 
 export type TerrainBiome = 'desert' | 'plains' | 'forest' | 'snow';
 
+function continentField(seed: number, x: number, z: number): number {
+  return valueNoise2D(seed, x, z, 248, 51) * 0.68 + valueNoise2D(seed, x, z, 116, 52) * 0.32;
+}
+
+function lakeField(seed: number, x: number, z: number): number {
+  return valueNoise2D(seed, x, z, 54, 61) * 0.64 + valueNoise2D(seed, x, z, 23, 62) * 0.36;
+}
+
+export function isOceanLocation(seed: number, x: number, z: number): boolean {
+  if (Math.sqrt(x * x + z * z) < 22) return false;
+  return continentField(seed, x, z) < -0.58;
+}
+
+export function isLakeLocation(seed: number, x: number, z: number): boolean {
+  if (Math.sqrt(x * x + z * z) < 26 || isOceanLocation(seed, x, z)) return false;
+  // Keep lake basins in lowlands and hills instead of carving through the high mountain ridges.
+  const mountainField = valueNoise2D(seed, x, z, 160, 70) * 0.72 + valueNoise2D(seed, x, z, 64, 71) * 0.28;
+  if (mountainField > 0.32) return false;
+  return lakeField(seed, x, z) > 0.43;
+}
+
+export function terrainWaterLevel(seed: number, x: number, z: number, height = terrainHeight(seed, x, z)): number {
+  if (height < SEA_LEVEL && isOceanLocation(seed, x, z)) return SEA_LEVEL;
+  if (height < LAKE_LEVEL && isLakeLocation(seed, x, z)) return LAKE_LEVEL;
+  return 0;
+}
+
 export function terrainHeight(seed: number, x: number, z: number): number {
   const broad = valueNoise2D(seed, x, z, 76, 11) * 5.7;
   const hills = valueNoise2D(seed, x, z, 31, 12) * 3.8;
   const detail = valueNoise2D(seed, x, z, 10, 13) * 1.25;
   const ridgeNoise = valueNoise2D(seed, x, z, 112, 14);
-  const mountains = Math.max(0, ridgeNoise - 0.14) * 12;
+  // A separate, multi-scale ridge field avoids seed-specific broad noise bias and creates distinct mountain chains.
+  const mountainField = valueNoise2D(seed, x, z, 160, 70) * 0.72 + valueNoise2D(seed, x, z, 64, 71) * 0.28;
+  const mountains = Math.pow(Math.max(0, mountainField - 0.18), 1.25) * 32;
   const ridgeDetail = valueNoise2D(seed, x, z, 19, 15) * 1.1;
   const valleyCarve = Math.max(0, 0.2 - valueNoise2D(seed, x, z, 88, 16)) * 3.2;
-  let height = Math.max(5, Math.min(23, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve)));
+  const landHeight = Math.max(5, Math.min(28, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve)));
+  const continental = continentField(seed, x, z);
+  let height = landHeight;
+
+  // Broad offshore basins create oceans; the transition band produces beaches and shelves.
+  if (continental < -0.68) {
+    height = Math.max(3, Math.min(6, Math.round(4.5 + valueNoise2D(seed, x, z, 35, 53) * 1.5)));
+  } else if (continental < -0.58) {
+    const coast = smooth((continental + 0.68) / 0.10);
+    height = Math.round(5 * (1 - coast) + landHeight * coast);
+  }
+
+  // Inland noise-carved basins become lakes. Shoreline and basin phases meet at the
+  // same height so crossing the lake threshold cannot create a sudden cliff.
   const spawnDistance = Math.sqrt(x * x + z * z);
+  if (spawnDistance >= 26 && continental >= -0.58) {
+    const lake = lakeField(seed, x, z);
+    // Fully carve the lake only in lowlands; fade the terrain effect at the mountain edge
+    // instead of abruptly turning the whole basin on/off at one noise threshold.
+    const lakeTerrainMask = smooth((0.34 - mountainField) / 0.02);
+    if (lake > 0.30 && lakeTerrainMask > 0) {
+      let lakeTarget: number;
+      if (lake <= 0.43) {
+        const shore = smooth((lake - 0.30) / 0.13);
+        lakeTarget = landHeight * (1 - shore) + 8 * shore;
+      } else {
+        const lakeFloor = 6 + Math.round((valueNoise2D(seed, x, z, 14, 63) + 1) * 0.5);
+        const basin = smooth((lake - 0.43) / 0.20);
+        lakeTarget = 8 * (1 - basin) + lakeFloor * basin;
+      }
+      height = Math.round(landHeight * (1 - lakeTerrainMask) + lakeTarget * lakeTerrainMask);
+    }
+  }
+
+  // Keep the starting region safe and level even if the surrounding continent field is oceanic.
   if (spawnDistance <= 5) height = 10;
   else if (spawnDistance < 12) {
     const t = smooth((spawnDistance - 5) / 7);
     height = Math.round(10 * (1 - t) + height * t);
   }
-  return height;
+  return Math.max(3, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
 }
 
 export function terrainBiome(seed: number, x: number, z: number, height: number): TerrainBiome {
@@ -116,12 +183,14 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const x = startX + lx, z = startZ + lz;
       const h = terrainHeight(seed, x, z);
       const biome = terrainBiome(seed, x, z, h);
+      const waterLevel = terrainWaterLevel(seed, x, z, h);
+      const underwater = waterLevel > h;
       heights[lx * size + lz] = h;
       biomes[lx * size + lz] = biome;
       for (let y = 0; y <= h; y++) {
         let type = STONE_BLOCK;
         if (y === 0) type = BEDROCK_BLOCK;
-        else if (y === h) type = biome === 'desert' ? SAND_BLOCK : biome === 'snow' ? SNOW_BLOCK : GRASS_BLOCK;
+        else if (y === h) type = underwater || biome === 'desert' ? SAND_BLOCK : biome === 'snow' ? SNOW_BLOCK : GRASS_BLOCK;
         else if (y >= h - (biome === 'desert' ? 4 : 2)) type = biome === 'desert' ? SAND_BLOCK : DIRT_BLOCK;
         else if (y >= 3 && y < h - 3 && hash01(seed, x, y, z, 31) > 0.988) type = COAL_ORE_BLOCK;
         if (y >= 3 && y < h - 3) {
@@ -144,6 +213,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const biome = terrainBiome(seed, x, z, h);
       const spawnDistance = Math.sqrt(x * x + z * z);
       if (spawnDistance < 9) continue;
+      if (terrainWaterLevel(seed, x, z, h) > h) continue;
       const roll = hash01(seed, x, 0, z, 73);
       // Deserts have cacti instead of trees. Forests have denser tree clusters.
       if (biome === 'desert') continue;
@@ -170,8 +240,9 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
             const tx = x + dx, ty = crownY + dy, tz = z + dz;
             const lx = tx - startX, lz = tz - startZ;
             if (lx < 0 || lx >= size || lz < 0 || lz >= size || ty < 1 || ty >= TERRAIN_WORLD_HEIGHT) continue;
-            // Keep desert columns cactus-only, even at tree-canopy borders.
+            // Keep desert columns cactus-only and avoid branches dipping into water.
             if (biomes[lx * size + lz] === 'desert') continue;
+            if (terrainWaterLevel(seed, tx, tz, terrainHeight(seed, tx, tz)) >= ty) continue;
             const index = localIndex(lx, ty, lz);
             if (blocks[index] === AIR_BLOCK) blocks[index] = LEAVES_BLOCK;
           }
@@ -185,6 +256,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
     for (let z = startZ - 1; z < startZ + size + 1; z++) {
       const h = terrainHeight(seed, x, z);
       if (terrainBiome(seed, x, z, h) !== 'desert') continue;
+      if (terrainWaterLevel(seed, x, z, h) > h) continue;
       if (Math.sqrt(x * x + z * z) < 12) continue;
       if (hash01(seed, x, 0, z, 91) > 0.018) continue;
       const cactusHeight = 1 + Math.floor(hash01(seed, x, 0, z, 92) * 3);
@@ -203,6 +275,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const h = heights[(x - startX) * size + (z - startZ)];
       const biome = biomes[(x - startX) * size + (z - startZ)];
       if (biome !== 'plains' && biome !== 'forest') continue;
+      if (terrainWaterLevel(seed, x, z, h) > h) continue;
       if (Math.sqrt(x * x + z * z) < 9) continue;
       const roll = hash01(seed, x, 0, z, 93);
       if (roll > (biome === 'forest' ? 0.009 : 0.018)) continue;
@@ -210,6 +283,37 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       if (y >= TERRAIN_WORLD_HEIGHT - 1) continue;
       const index = localIndex(x - startX, y, z - startZ);
       if (blocks[index] === AIR_BLOCK) blocks[index] = hash01(seed, x, 0, z, 94) < 0.55 ? YELLOW_FLOWER_BLOCK : RED_FLOWER_BLOCK;
+    }
+  }
+
+  // A mix of short and tall grass gives plains and forest clearings more visual texture.
+  for (let x = startX; x < startX + size; x++) {
+    for (let z = startZ; z < startZ + size; z++) {
+      const lx = x - startX, lz = z - startZ;
+      const h = heights[lx * size + lz];
+      const biome = biomes[lx * size + lz];
+      if (biome !== 'plains' && biome !== 'forest') continue;
+      if (Math.sqrt(x * x + z * z) < 9 || terrainWaterLevel(seed, x, z, h) > h) continue;
+      const y = h + 1;
+      if (y >= TERRAIN_WORLD_HEIGHT - 2) continue;
+      if (blocks[localIndex(lx, y, lz)] !== AIR_BLOCK) continue;
+      const roll = hash01(seed, x, 0, z, 95);
+      const tallChance = biome === 'forest' ? 0.07 : 0.055;
+      const totalChance = biome === 'forest' ? 0.24 : 0.18;
+      if (roll < tallChance) blocks[localIndex(lx, y, lz)] = TALL_GRASS_BLOCK;
+      else if (roll < totalChance) blocks[localIndex(lx, y, lz)] = SHORT_GRASS_BLOCK;
+    }
+  }
+
+  // Fill oceans and lakes after vegetation, ensuring the water surface is continuous at chunk edges.
+  for (let lx = 0; lx < size; lx++) {
+    for (let lz = 0; lz < size; lz++) {
+      const x = startX + lx, z = startZ + lz;
+      const h = heights[lx * size + lz];
+      const waterLevel = terrainWaterLevel(seed, x, z, h);
+      for (let y = h + 1; y <= waterLevel && y < TERRAIN_WORLD_HEIGHT; y++) {
+        blocks[localIndex(lx, y, lz)] = WATER_BLOCK;
+      }
     }
   }
 
