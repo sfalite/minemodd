@@ -6,7 +6,7 @@ import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
-import { applyTerrainModifications, generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, type TerrainModifications } from './worldgen.js';
+import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, type TerrainModifications } from './worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK_SIZE = TERRAIN_CHUNK_SIZE;
@@ -112,18 +112,31 @@ type TerrainWorld = {
   versions: Record<string, number>;
 };
 
-// Generated block buffers are a local cache, not replicated simulation state. Keeping them
-// outside TerrainWorld avoids shipping dozens of 8x8x32 Uint8Arrays to every client snapshot.
-// The seed and sparse edits remain authoritative; a restored/predicted world can rebuild its cache.
-const terrainChunkCacheByWorld = new WeakMap<TerrainWorld, Map<string, Uint8Array>>();
+// Immutable memoization for base terrain only. A cache entry is a pure function of
+// world seed + chunk coordinates; gameplay edits are NOT written into this cache.
+// This avoids a rollback hazard where a mutable WeakMap cache could retain a block
+// edit from a future predicted frame after the authoritative state has been restored.
+// The bounded cache affects performance only, never the simulation result.
+const BASE_TERRAIN_CACHE_LIMIT = 384;
+const baseTerrainChunkCache = new Map<string, Uint8Array>();
 
-function getTerrainChunkCache(world: TerrainWorld): Map<string, Uint8Array> {
-  let cache = terrainChunkCacheByWorld.get(world);
-  if (!cache) {
-    cache = new Map<string, Uint8Array>();
-    terrainChunkCacheByWorld.set(world, cache);
+function getBaseTerrainChunk(seed: number, cx: number, cz: number): Uint8Array {
+  const key = `${seed}:${terrainChunkKey(cx, cz)}`;
+  const cached = baseTerrainChunkCache.get(key);
+  if (cached) {
+    // Refresh LRU order without changing the immutable bytes.
+    baseTerrainChunkCache.delete(key);
+    baseTerrainChunkCache.set(key, cached);
+    return cached;
   }
-  return cache;
+  const generated = generateTerrainChunk(seed, cx, cz);
+  baseTerrainChunkCache.set(key, generated);
+  while (baseTerrainChunkCache.size > BASE_TERRAIN_CACHE_LIMIT) {
+    const oldestKey = baseTerrainChunkCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    baseTerrainChunkCache.delete(oldestKey);
+  }
+  return generated;
 }
 type ModdcraftState = {
   blocks: TerrainWorld;
@@ -360,24 +373,17 @@ function inside(_x: number, y: number, _z: number): boolean {
   return y >= 0 && y < WORLD_H;
 }
 
-function terrainChunk(state: TerrainWorld, cx: number, cz: number): Uint8Array {
-  const key = terrainChunkKey(cx, cz);
-  const cache = getTerrainChunkCache(state);
-  let chunk = cache.get(key);
-  if (!chunk) {
-    chunk = generateTerrainChunk(state.seed, cx, cz);
-    applyTerrainModifications(chunk, cx, cz, state.modified);
-    cache.set(key, chunk);
-  }
-  return chunk;
-}
-
 function blockAt(blocks: TerrainWorld, x: number, y: number, z: number): number {
   if (y < 0 || y >= WORLD_H) return AIR;
   const cx = Math.floor(x / CHUNK_SIZE);
   const cz = Math.floor(z / CHUNK_SIZE);
-  const chunk = terrainChunk(blocks, cx, cz);
-  return chunk[indexOf(x, y, z)] || AIR;
+  const key = terrainChunkKey(cx, cz);
+  const index = indexOf(x, y, z);
+  // Sparse edits are authoritative. Test against undefined, not truthiness, because
+  // AIR (0) is a meaningful edit when a player removes a generated block.
+  const edits = blocks.modified[key];
+  if (edits && edits[String(index)] !== undefined) return edits[String(index)];
+  return getBaseTerrainChunk(blocks.seed, cx, cz)[index] ?? AIR;
 }
 
 function highestBlock(blocks: TerrainWorld, x: number, z: number): number {
@@ -570,7 +576,8 @@ function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, t
   const cz = Math.floor(z / CHUNK_SIZE);
   const key = terrainChunkKey(cx, cz);
   const index = indexOf(x, y, z);
-  terrainChunk(state.blocks, cx, cz)[index] = type;
+  // Never mutate the immutable generated chunk cache. Every gameplay edit lives
+  // in the serializable sparse override table and can be restored exactly on rollback.
   if (!state.blocks.modified[key]) state.blocks.modified[key] = {};
   state.blocks.modified[key][String(index)] = type;
   markChunkDirty(state, x, z);
@@ -937,12 +944,11 @@ function refreshTerrainColliders(state: ModdcraftState, world: RapierWorld): voi
       for (const chunkZ of zs) {
         const key = terrainChunkKey(chunkX, chunkZ);
         wanted.add(key);
-        terrainChunk(state.blocks, chunkX, chunkZ);
       }
     }
   }
 
-  for (const key of Object.keys(state.physicsChunkHandles)) {
+  for (const key of Object.keys(state.physicsChunkHandles).sort()) {
     if (wanted.has(key)) continue;
     const handle = state.physicsChunkHandles[key];
     if (handle >= 0) {
@@ -966,31 +972,6 @@ function refreshTerrainColliders(state: ModdcraftState, world: RapierWorld): voi
     if (handle >= 0) state.physicsChunkHandles[key] = handle;
     else delete state.physicsChunkHandles[key];
     state.physicsChunkVersions[key] = version;
-  }
-}
-
-function pruneWorldChunks(state: ModdcraftState): void {
-  // Keep a small rolling terrain cache around all players and drops. Edits are persisted
-  // separately, so far-away chunks can be regenerated without losing placed/mined blocks.
-  const keep = new Set<string>();
-  const addArea = (x: number, z: number, radius: number) => {
-    const cx = Math.floor(x / CHUNK_SIZE);
-    const cz = Math.floor(z / CHUNK_SIZE);
-    for (let dx = -radius; dx <= radius; dx++) {
-      for (let dz = -radius; dz <= radius; dz++) keep.add(terrainChunkKey(cx + dx, cz + dz));
-    }
-  };
-  for (const id of Object.keys(state.players).sort()) {
-    const p = state.players[id];
-    addArea(p.x, p.z, 2);
-  }
-  for (const drop of state.drops) addArea(drop.x, drop.z, 2);
-  // Wildlife queries the terrain as it wanders. Keep a tiny cache around each animal so
-  // terrain chunks aren't regenerated every tick for animals several chunks from players.
-  for (const animal of state.animals) addArea(animal.x, animal.z, 1);
-  const chunkCache = getTerrainChunkCache(state.blocks);
-  for (const key of chunkCache.keys()) {
-    if (!keep.has(key) && state.physicsChunkHandles[key] === undefined) chunkCache.delete(key);
   }
 }
 
@@ -1198,7 +1179,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.22',
+  version: '0.1-alpha.23',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -1564,6 +1545,10 @@ export default defineSim({
     const { drop: dropIdentity, data: dropData } = dropEcs.components;
     const remainingDrops: DroppedItem[] = [];
     const dropEntities = [...query(dropEcs.world, [dropIdentity, dropData])];
+    // bitECS entity IDs are an implementation detail and can differ after rollback.
+    // Process drops in their persistent, serializable game-ID order so ECS allocation
+    // history cannot change pickup order, state.drops order or deterministic hashes.
+    dropEntities.sort((a, b) => (dropData.id[a] ?? 0) - (dropData.id[b] ?? 0));
     for (const eid of dropEntities) {
       if (!dropIdentity.active[eid]) continue;
       const dropId = dropData.id[eid];
@@ -1605,7 +1590,6 @@ export default defineSim({
       }
     }
     state.drops = remainingDrops;
-    pruneWorldChunks(state);
   },
 
   fingerprint(state, id, { physics }) {

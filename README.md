@@ -2,13 +2,15 @@
 
 A modd.io multiplayer voxel sandbox inspired by Minecraft's building and mining loop. This is an original voxel implementation, not a copy of Minecraft's proprietary code or assets.
 
+C23 focuses on deterministic rollback: generated terrain cache entries are immutable and keyed by seed/chunk, sparse edits are authoritative state, and dropped-item ECS iteration is sorted by persistent IDs.
+
 ## Project name and existing game
 
 The project/display name is **Moddcraft**. The `game` field in `moddio.json` remains `minemodd` intentionally, so importing these files updates the existing modd.io game instead of targeting a new slug.
 
 ## Version
 
-**V0.1 ALPHA.22** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain and an SDK validation preflight. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits separately, and keeps generated voxel buffers in a non-serialized side cache. This avoids replicating terrain buffers with player state. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
+**V0.1 ALPHA.23** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain and rollback-safe simulation data. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
 
 ## Rendering engines
 
@@ -71,18 +73,17 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Build and test
 
-The project now includes a source preflight and explicit official SDK scripts. In an environment with Node.js 22+, the official CLI dependencies and an authorized modd.io session, run:
+This project uses the official modd.io SDK (`moddio` 0.13.0) and requires Node.js 22 or newer for the CLI workflow. With dependencies installed and the CLI authorized to access the existing `minemodd` game, run the official commands from the project root:
 
 ```sh
-npm run preflight
-npm run security-check
-npm run play:multiplayer
-npm run publish
+npx moddio test
+npx moddio play --players 2 --seconds 12 --shots 3,8
+npx moddio publish
 ```
 
-`npm run preflight` checks local manifests and restricted-source patterns only. `npm run security-check` calls the official `moddio test`; `npm run publish` calls the official `moddio publish`, which builds/tests and asks the platform to begin its automatic review. A source ZIP or preflight command cannot force the editor's separate Security Check panel to appear.
+The official `moddio test` checks state agreement and replay determinism; `moddio publish` builds, tests and submits the bundle to the platform's automatic review. The separate editor Security Check panel is controlled by modd.io and cannot be triggered by a source-file flag. The full official SDK build/test was not runnable in this environment because `registry.npmjs.org` could not be resolved.
 
-The third-party packages listed in `npm/package.json` and pinned in `npm/package-lock.json` must be installed/bundled by the modd.io project build. The lockfile was validated with `npm install --package-lock-only --offline`; the current generation environment could not reach the npm registry, so the complete modd.io build/test has not been run here.
+The third-party packages listed in `npm/package.json` are pinned by `npm/package-lock.json`; the modd.io build installs/bundles them from the project `npm/` folder.
 
 ## Import notes
 
@@ -92,9 +93,8 @@ Keep the folder structure intact when importing the project. The game entry is `
 
 - For an import into an existing modd.io project, copy the contents of this project folder into the game's project root. `moddio.json`, `sim.ts`, `server.ts`, `client/` and `npm/` must be directly at that root, not nested inside another `minemodd/` directory.
 - The in-game server browser uses `pageRooms()` and `switchRoom()` from `@moddio/client/browser`, as documented by the modd.io SDK.
-- The Security Check/review is controlled by the modd.io platform. The project now has explicit scripts to invoke the official SDK test and publish flow, but simply importing a ZIP still cannot start the platform-owned panel by itself. The package has not been published from this workspace.
-- The missing `npm/package-lock.json` from the previous archive has been added with locked versions and verified integrity hashes for the renderer dependency tree. Its consistency with `npm/package.json` was validated locally.
-- The development environment could not resolve `registry.npmjs.org`, so the official SDK test/build could not be executed here. Do not treat local preflight as a successful platform Security Check.
+- The Security Check/review is controlled by the modd.io platform. C23 fixes two deterministic-simulation risks in the source but cannot force the platform-owned panel to render. The official SDK test/build must still run in the connected environment.
+- The npm dependency lockfile is present and consistent with `npm/package.json`; the environment used for this audit could not resolve `registry.npmjs.org`, so the official SDK test/build could not be executed. Do not treat static checks as a successful platform Security Check.
 
 ## V0.1 ALPHA hotfix — movement and first-person feel
 

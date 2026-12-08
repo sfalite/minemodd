@@ -1,12 +1,18 @@
-## V0.1 ALPHA.22 — deterministic SDK preflight
+## V0.1 ALPHA.23 — deterministic rollback and SDK audit
 
-- Added project-root npm scripts for local source preflight, `moddio test`, two-player smoke testing, and `moddio publish` so the official SDK validation flow is explicit and repeatable.
-- Added `scripts/moddio-preflight.mjs` to check the game manifest paths, package/lockfile agreement, common forbidden APIs in simulation/server source, and the bundled client entry point.
-- Changed wildlife wandering to use a fixed eight-direction table and integer-grid spawn candidates. This reduces newly introduced cross-engine floating-point/trigonometric divergence in the animal simulation; player movement behavior and terrain generation are unchanged.
-- Kept the existing game slug `minemodd`, npm dependency pins, Three.js/Rapier/bitECS, 20 Hz simulation and gameplay features.
-- This source preflight does not pretend to launch modd.io's UI Security Check; official `moddio test` and publish/review still must execute in the connected modd.io environment.
+- Replaced mutable per-world generated chunks with a bounded immutable base-terrain cache keyed only by world seed and chunk coordinates. All player-made edits live in the serializable sparse `state.blocks.modified` table and are applied on reads, so rollback cannot leave a future-frame edit in cached terrain bytes.
+- Sorted bitECS dropped-item entities by persistent game drop ID before physics, pickup and removal. Internal ECS entity allocation order no longer controls the order of the serialized `state.drops` array.
+- Sorted terrain-collider removals as well as creations, preventing object-property insertion history from deciding Rapier collider-removal order.
+- Audited configuration, entry paths, imports, lockfile consistency and common forbidden/non-deterministic APIs in simulation-owned files. Removed the C22 local Node-only preflight helper and its custom scripts from the package; they were not the platform Security Check and could confuse import/build steps.
+- Preserved existing gameplay, all pinned npm dependency versions, the `minemodd` target, Three.js/Rapier/bitECS and the modd.io SDK's current prediction / 20 Hz setup.
+- Local TypeScript syntax, JSON/lock consistency, generator determinism probes and archive integrity passed. The official `moddio test`, headless `moddio play` and publish review could not run here because `registry.npmjs.org` did not resolve. The platform-owned Security Check panel has not been confirmed in the editor.
 
-## V0.1 ALPHA.22 — inventory, crafting, wildlife and biome improvements
+## V0.1 ALPHA.22 — local preflight experiment (removed in C23)
+
+- Added a custom local Node-only preflight helper and package scripts in C22 to help inspect manifests and SDK paths.
+- This helper was not part of the modd.io platform Security Check and did not control the editor panel. C23 removes it from the import package and returns to the standard SDK package scripts/dependencies.
+
+## V0.1 ALPHA.21 — inventory, crafting, wildlife and biome improvements
 
 - Expanded player inventory from 9 slots to 36 slots while preserving the 9-slot hotbar and selection.
 - Added an E-toggle classic-style inventory panel with equipment/character preview, a live 2×2 crafting grid, result slot, item moving/swapping and the existing quick recipes.
