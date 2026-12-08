@@ -194,11 +194,21 @@ let fps = 0;
 let fpsFrames = 0;
 let lastFpsTime = performance.now();
 
+// Do not send meaningful input until the worker has produced the local player's
+// first render state. This avoids losing the first key press during startup without
+// flooding the room with a redundant input packet every frame.
+let controlsReady = false;
 const game = await playInWorker({
-  // Keep held inputs flowing while the room/worker finishes starting, so an
-  // early WASD, jump or mining command is not lost during initialization.
-  sendEveryBeat: true,
   input: () => {
+    if (!controlsReady) {
+      return {
+        move: [0, 0],
+        look: [0, 0],
+        selected: 0,
+        craft: 0,
+        buttons: { jump: false, mine: false, place: false },
+      };
+    }
     const [sdkMx, sdkMy] = input.move();
     const rawMx = (keyboardDown.has('d') || keyboardDown.has('arrowright') ? 1 : 0) -
       (keyboardDown.has('a') || keyboardDown.has('arrowleft') ? 1 : 0);
@@ -254,6 +264,10 @@ game.onFrame(({ state, self }) => {
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];
   if (!local) return;
+  if (!controlsReady) {
+    controlsReady = true;
+    focusGameCanvas();
+  }
   renderer.draw(merged, localPlayerId, { yaw, pitch });
   if (blockPreview) {
     const selectedId = local.slots[local.selected] || 0;
@@ -277,6 +291,10 @@ game.onFrame(({ state, self }) => {
     lastUiUpdate = now;
   }
 });
+
+// Attempt focus immediately after initialization. The first valid game frame above
+// retries focus as well, covering slower worker startup and embedded play pages.
+if (document.visibilityState === 'visible') requestAnimationFrame(focusGameCanvas);
 
 // Hide the loading note once the local game has begun rendering.
 statusElement.textContent = 'Generating your world…';

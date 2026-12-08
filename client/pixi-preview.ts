@@ -20,14 +20,15 @@ export async function createBlockPreview(host: HTMLElement): Promise<BlockPrevie
       width: 86,
       height: 86,
       preference: 'webgl',
-      antialias: true,
+      antialias: false,
       backgroundAlpha: 0,
-      resolution: Math.min(window.devicePixelRatio || 1, 1.5),
+      resolution: Math.min(window.devicePixelRatio || 1, 1.0),
       autoDensity: true,
     });
 
-    // This is only a small UI preview; cap its independent WebGL loop to reduce GPU contention.
-    app.ticker.maxFPS = 30;
+    // The preview is decorative and uses a second WebGL context. Keep its frame
+    // rate low so it cannot compete with the main voxel renderer on integrated GPUs.
+    app.ticker.maxFPS = 12;
     app.canvas.setAttribute('aria-hidden', 'true');
     app.canvas.style.display = 'block';
     app.canvas.style.width = '86px';
