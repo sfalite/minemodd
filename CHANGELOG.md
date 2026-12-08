@@ -251,3 +251,13 @@ Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generat
 - Inventory-to-crafting transfers now move the full stack up to the destination stack limit rather than one item at a time; existing drag/drop and output actions remain connected to the authoritative sim.
 - Added local Howler typing shim; all sound assets are bundled under `assets/sfx/` and no external URLs are used.
 - Local syntax, dependency manifest/lock consistency and ZIP integrity are checked. Official modd.io CLI build, deterministic multi-engine test and live audio/effects test have not been run because dependencies cannot be installed in this environment.
+
+
+## C33 — Death drops, respawn and footsteps
+- Added authoritative death state, inventory/crafting-grid stack drops, and explicit Respawn action.
+- Respawn restores player survival stats but starts with an empty inventory.
+- Added 3D dropped item models and a 360-degree rain volume around the player.
+- Added a local original footsteps WAV sample and grounded walking playback.
+- Kept sand falling as block movement rather than an item drop.
+- Increased drop capacity and skipped late-step damage/state updates for dead players.
+- Tuned client-only postprocessing slightly.

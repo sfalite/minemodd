@@ -74,6 +74,10 @@ const RAW_COPPER = 55;
 
 type Player = {
   name: string;
+  dead: boolean;
+  respawnRequested: boolean;
+  lastRespawnAction: number;
+  respawnSeen: boolean;
   x: number;
   y: number;
   z: number;
@@ -131,7 +135,7 @@ type Player = {
   mineProgress: number;
 };
 
-type DroppedItem = { id: number; item: number; body: number; x: number; y: number; z: number; age: number };
+type DroppedItem = { id: number; item: number; count: number; body: number; x: number; y: number; z: number; age: number };
 type FallingSand = { x: number; y: number; z: number };
 type FlowingWater = { x: number; y: number; z: number; distance: number };
 type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken';
@@ -313,6 +317,7 @@ type DropEcsComponents = {
     y: number[];
     z: number[];
     age: number[];
+    count: number[];
   };
 };
 type DropEcs = {
@@ -328,7 +333,7 @@ function createDropEcs(): DropEcs {
     world: createWorld(),
     components: {
       drop: { active: [] },
-      data: { id: [], item: [], body: [], x: [], y: [], z: [], age: [] },
+      data: { id: [], item: [], count: [], body: [], x: [], y: [], z: [], age: [] },
     },
     entityByDropId: new Map<number, number>(),
     dropIdByEntity: new Map<number, number>(),
@@ -348,6 +353,7 @@ function writeDropToEcs(ecs: DropEcs, drop: DroppedItem): number {
   identity.active[eid] = 1;
   data.id[eid] = drop.id;
   data.item[eid] = drop.item;
+  data.count[eid] = Math.max(1, Math.floor(drop.count || 1));
   data.body[eid] = drop.body;
   data.x[eid] = drop.x;
   data.y[eid] = drop.y;
@@ -386,6 +392,7 @@ function snapshotDrop(ecs: DropEcs, eid: number): DroppedItem {
   return {
     id: data.id[eid],
     item: data.item[eid],
+    count: Math.max(1, Math.floor(data.count[eid] || 1)),
     body: data.body[eid],
     x: data.x[eid],
     y: data.y[eid],
@@ -643,7 +650,7 @@ function tracePlayer(state: ModdcraftState, playerId: string, p: Player): Player
   for (const otherId of Object.keys(state.players).sort()) {
     if (otherId === playerId) continue;
     const other = state.players[otherId];
-    if (!other || other.health <= 0) continue;
+    if (!other || other.dead || other.health <= 0) continue;
     const ax = other.x - ox, az = other.z - oz;
     const along = (ax * dx + az * dz) / horizontalSquared;
     if (along <= 0 || along > REACH || (closest && along >= closest.distance)) continue;
@@ -764,31 +771,37 @@ function releaseUnsupportedPlants(state: ModdcraftState, world: RapierWorld, x: 
 function simulateFallingSand(state: ModdcraftState): void {
   if (state.fallingSand.length === 0) return;
   const queued = state.fallingSand.slice().sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y);
-  const candidates = new Map<string, FallingSand>();
-  const addCandidate = (x: number, y: number, z: number) => candidates.set(`${x},${y},${z}`, { x, y, z });
-  for (const sand of queued) {
-    if (blockAt(state.blocks, sand.x, sand.y, sand.z) !== SAND || sand.y <= 1) continue;
-    const below = blockAt(state.blocks, sand.x, sand.y - 1, sand.z);
-    if (!isNonSolidBlock(below)) continue;
-    if (isDecorationBlock(below) || below === CACTUS) {
-      setWorldBlock(state, sand.x, sand.y - 1, sand.z, AIR);
-    }
-    // One authoritative block per queued position falls one voxel each tick; it can
-    // replace water and pushes the next unsupported sand block into the active queue.
-    setWorldBlock(state, sand.x, sand.y, sand.z, AIR);
-    setWorldBlock(state, sand.x, sand.y - 1, sand.z, SAND);
-    if (sand.y - 1 > 1 && isNonSolidBlock(blockAt(state.blocks, sand.x, sand.y - 2, sand.z))) {
-      addCandidate(sand.x, sand.y - 1, sand.z);
-    }
-    if (blockAt(state.blocks, sand.x, sand.y + 1, sand.z) === SAND && isNonSolidBlock(blockAt(state.blocks, sand.x, sand.y, sand.z))) {
-      addCandidate(sand.x, sand.y + 1, sand.z);
+  const columns = new Map<string, { x: number; z: number }>();
+  for (const sand of queued) columns.set(`${sand.x},${sand.z}`, { x: sand.x, z: sand.z });
+  // Settle each active column from bottom to top. This lets stacked sand cascade all the
+  // way to support in one deterministic step instead of remaining suspended for many ticks.
+  // Sand is moved as a block in the world state and never spawns an item during falling.
+  const orderedColumns = Array.from(columns.values()).sort((a, b) => a.x - b.x || a.z - b.z);
+  for (const column of orderedColumns) {
+    for (let y = 2; y < WORLD_H; y++) {
+      if (blockAt(state.blocks, column.x, y, column.z) !== SAND) continue;
+      let currentY = y;
+      while (currentY > 1) {
+        const below = blockAt(state.blocks, column.x, currentY - 1, column.z);
+        if (!isNonSolidBlock(below)) break;
+        if (isDecorationBlock(below) || below === CACTUS) setWorldBlock(state, column.x, currentY - 1, column.z, AIR);
+        setWorldBlock(state, column.x, currentY, column.z, AIR);
+        setWorldBlock(state, column.x, currentY - 1, column.z, SAND);
+        currentY--;
+      }
     }
   }
-  // Recheck support after every move. Candidates are coordinates in serializable state,
-  // never physics handles, so rollback can replay falling identically.
-  state.fallingSand = Array.from(candidates.values())
-    .filter((entry) => entry.y > 1 && blockAt(state.blocks, entry.x, entry.y, entry.z) === SAND && isNonSolidBlock(blockAt(state.blocks, entry.x, entry.y - 1, entry.z)))
-    .sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y);
+  // Rebuild the serializable frontier from actual unsupported sand after the cascade.
+  const candidates = new Map<string, FallingSand>();
+  for (const column of orderedColumns) {
+    for (let y = 2; y < WORLD_H; y++) {
+      if (blockAt(state.blocks, column.x, y, column.z) === SAND && isNonSolidBlock(blockAt(state.blocks, column.x, y - 1, column.z))) {
+        const entry = { x: column.x, y, z: column.z };
+        candidates.set(`${entry.x},${entry.y},${entry.z}`, entry);
+      }
+    }
+  }
+  state.fallingSand = Array.from(candidates.values()).sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y);
 }
 
 function queueFlowCell(state: ModdcraftState, x: number, y: number, z: number, distance: number): void {
@@ -1355,7 +1368,7 @@ function removeRigidBody(world: RapierWorld, handle: number): void {
   if (body) world.removeRigidBody(body);
 }
 
-function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: number, y: number, z: number, rng: () => number): void {
+function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: number, y: number, z: number, rng: () => number, count = 1): void {
   // Rapier supplies the physical motion; bitECS tracks identity, item type,
   // body handle, position and age so dropped-item updates use an ECS query.
   const body = world.createRigidBody(
@@ -1377,13 +1390,14 @@ function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: n
   body.setLinvel({ x: (rng() - 0.5) * 2.0, y: 2.6 + rng() * 0.7, z: (rng() - 0.5) * 2.0 }, true);
   body.setAngvel({ x: (rng() - 0.5) * 4, y: (rng() - 0.5) * 4, z: (rng() - 0.5) * 4 }, true);
   const drop: DroppedItem = {
-    id: state.nextDropId++, item, body: body.handle,
+    id: state.nextDropId++, item, count: Math.max(1, Math.floor(count || 1)), body: body.handle,
     x: x + 0.5, y: y + 0.56, z: z + 0.5, age: 0,
   };
   state.drops.push(drop);
   const dropEcs = ensureDropEcs(state);
   writeDropToEcs(dropEcs, drop);
-  if (state.drops.length > 192) {
+  // Allow a full 16-player death drop (45 inventory/crafting stacks each) to remain in the world.
+  if (state.drops.length > 2048) {
     const oldest = state.drops.shift();
     if (oldest) {
       removeDropFromEcs(dropEcs, oldest.id);
@@ -1516,10 +1530,10 @@ function resolvePlayerCollisions(state: ModdcraftState, playerIds: string[]): vo
   const minimum = PLAYER_RADIUS * 2;
   for (let i = 0; i < playerIds.length; i++) {
     const a = state.players[playerIds[i]];
-    if (!a) continue;
+    if (!a || a.dead) continue;
     for (let j = i + 1; j < playerIds.length; j++) {
       const b = state.players[playerIds[j]];
-      if (!b || a.y >= b.y + PLAYER_HEIGHT || b.y >= a.y + PLAYER_HEIGHT) continue;
+      if (!b || b.dead || a.y >= b.y + PLAYER_HEIGHT || b.y >= a.y + PLAYER_HEIGHT) continue;
       let dx = b.x - a.x, dz = b.z - a.z;
       let distance = Math.sqrt(dx * dx + dz * dz);
       if (distance >= minimum) continue;
@@ -1543,7 +1557,7 @@ function resolvePlayerAnimalCollisions(state: ModdcraftState, playerIds: string[
   const animals = state.animals.slice().sort((a, b) => a.id - b.id);
   for (const playerId of playerIds) {
     const player = state.players[playerId];
-    if (!player) continue;
+    if (!player || player.dead) continue;
     for (const animal of animals) {
       if (!state.animals.some((entry) => entry.id === animal.id)) continue;
       if (player.y >= animal.y + animalHeight(animal.kind) || animal.y >= player.y + PLAYER_HEIGHT) continue;
@@ -1571,6 +1585,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     vx: 0, vy: 0, vz: 0,
     yaw: 0, pitch: 0,
     move: [0, 0],
+    dead: false, respawnRequested: false, lastRespawnAction: 0, respawnSeen: false,
     lastInputTick: 0,
     jumpHeld: false, jumpRequested: false, jumpBuffer: 0, coyoteTicks: 0, mine: false, place: false, placePressed: false, lastPlaceAction: 0, craft: 0,
     craftingTableOpen: false, lastInteractAction: 0, lastCloseCraftAction: 0,
@@ -1594,9 +1609,65 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
   };
 }
 
+function dropPlayerInventory(state: ModdcraftState, world: RapierWorld, p: Player, rng: () => number): void {
+  const dropX = Math.floor(p.x);
+  const dropY = Math.max(1, Math.min(WORLD_H - 2, Math.floor(p.y + 0.35)));
+  const dropZ = Math.floor(p.z);
+  for (let i = 0; i < p.slots.length; i++) {
+    const item = p.slots[i] || AIR;
+    const count = Math.max(0, Math.floor(p.counts[i] || 0));
+    if (item > AIR && count > 0) spawnDrop(state, world, item, dropX, dropY, dropZ, rng, count);
+  }
+  // The crafting grid is part of the player's inventory too; never silently discard ingredients.
+  for (let i = 0; i < p.craftSlots.length; i++) {
+    const item = p.craftSlots[i] || AIR;
+    const count = Math.max(0, Math.floor(p.craftCounts[i] || 0));
+    if (item > AIR && count > 0) spawnDrop(state, world, item, dropX, dropY, dropZ, rng, count);
+  }
+  p.slots.fill(AIR); p.counts.fill(0);
+  p.craftSlots.fill(AIR); p.craftCounts.fill(0);
+  p.craftingTableOpen = false;
+  p.selected = 0;
+}
+
+function respawnPlayer(state: ModdcraftState, p: Player, world: RapierWorld): void {
+  let sx = 0, sz = 0;
+  // Deterministically find a clear spawn, avoiding living players when possible.
+  for (let radius = 0; radius < 12; radius++) {
+    let found = false;
+    for (let dx = -radius; dx <= radius && !found; dx++) {
+      for (let dz = -radius; dz <= radius && !found; dz++) {
+        const x = dx, z = dz;
+        const y = highestBlock(state.blocks, x, z) + 1;
+        const occupied = Object.keys(state.players).sort().some((id) => {
+          const other = state.players[id];
+          return other !== p && !other.dead && Math.abs(other.x - (x + 0.5)) < 1.2 && Math.abs(other.z - (z + 0.5)) < 1.2;
+        });
+        if (!occupied && canOccupy(state.blocks, x + 0.5, y, z + 0.5)) { sx = x; sz = z; found = true; }
+      }
+    }
+    if (found) break;
+  }
+  const sy = highestBlock(state.blocks, sx, sz) + 1;
+  p.x = sx + 0.5; p.y = sy; p.z = sz + 0.5;
+  p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0];
+  p.jumpHeld = false; p.jumpRequested = false; p.jumpBuffer = 0; p.coyoteTicks = 0;
+  p.mine = false; p.place = false; p.placePressed = false; p.craft = 0;
+  p.health = 20; p.hunger = 20; p.air = 300; p.drownTicks = 0;
+  p.attackCooldown = 0; p.hurtTicks = 0; p.knockbackX = 0; p.knockbackZ = 0;
+  p.hungerTimer = 0; p.starvationTimer = 0; p.regenTimer = 0;
+  p.grounded = true; p.fallTop = p.y; p.actionCooldown = 0; p.hurtCooldown = 0;
+  p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
+  p.dead = false; p.respawnRequested = false; p.lastInputTick = state.time;
+  const body = world.getRigidBody(p.body);
+  body?.setTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z }, true);
+  body?.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  setNotice(p, 'Respawned — inventory empty', state.time);
+}
+
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.32',
+  version: '0.1-alpha.33',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -1618,6 +1689,7 @@ export default defineSim({
     closeCraft: 'u8',
     inventoryFrom: 'u8',
     inventoryTo: 'u8',
+    respawn: 'u8',
     buttons: { flags: ['jump', 'mine', 'place'] },
   },
 
@@ -1682,6 +1754,25 @@ export default defineSim({
     const p = state.players[id];
     if (!p) return;
     p.lastInputTick = state.time;
+    const respawnAction = (Number(input.respawn) || 0) & 0xff;
+    // Establish a baseline on the first packet. A reconnecting client initializes its local
+    // sequence to zero; treating that baseline as a button press could respawn unintentionally.
+    if (!p.respawnSeen) {
+      p.lastRespawnAction = respawnAction;
+      p.respawnSeen = true;
+    } else if (respawnAction !== p.lastRespawnAction) {
+      p.lastRespawnAction = respawnAction;
+      if (p.dead) p.respawnRequested = true;
+    }
+    if (p.dead) {
+      // A dead player can only request Respawn. Ignore stale movement, mining, placement,
+      // inventory and crafting input until the authoritative respawn transition.
+      p.move = [0, 0]; p.jumpHeld = false; p.jumpRequested = false; p.jumpBuffer = 0;
+      p.mine = false; p.place = false; p.placePressed = false; p.craft = 0;
+      const deadEcs = playerEcsByState.get(state) || synchronizePlayerEcs(state);
+      writePlayerToEcs(deadEcs, id, p);
+      return;
+    }
     p.move = [input.move[0] / 127, input.move[1] / 127];
     p.yaw = input.look[0] / 1000;
     p.pitch = Math.max(-1.45, Math.min(1.45, input.look[1] / 1000));
@@ -1747,6 +1838,17 @@ export default defineSim({
         body = ctx.physics.getRigidBody(p.body);
       }
       if (!body) continue;
+      if (p.dead) {
+        p.move = [0, 0]; p.jumpHeld = false; p.jumpRequested = false; p.mine = false; p.place = false; p.placePressed = false;
+        if (p.respawnRequested) {
+          respawnPlayer(state, p, ctx.physics);
+          body = ctx.physics.getRigidBody(p.body) || body;
+        } else {
+          body.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z });
+          writePlayerToEcs(playerEcs, id, p);
+          continue;
+        }
+      }
       if (p.attackCooldown > 0) p.attackCooldown--;
       if (p.hurtTicks > 0) p.hurtTicks--;
       // If the client stops sending inputs (for example, a suspended background tab),
@@ -2077,6 +2179,12 @@ export default defineSim({
         body = ctx.physics.getRigidBody(p.body);
       }
       if (!body) continue;
+      // Dead players stay anchored and cannot accumulate fall damage or other late-step
+      // state changes while waiting for the explicit Respawn input.
+      if (p.dead) {
+        writePlayerToEcs(playerEcs, id, p);
+        continue;
+      }
       // Keep the voxel simulation authoritative after Rapier advances the
       // kinematic target. Reading the body's solver pose here reintroduces snaps.
       if (!p.grounded) p.fallTop = Math.max(p.fallTop, p.y);
@@ -2090,14 +2198,17 @@ export default defineSim({
         }
         p.fallTop = p.y;
       }
-      if (p.health <= 0 || p.y < -5) {
-        const sx = 0, sz = 0;
-        const sy = highestBlock(state.blocks, sx, sz) + 1;
-        p.x = sx + 0.5; p.y = sy; p.z = sz + 0.5;
-        p.vx = 0; p.vy = 0; p.vz = 0;
-        p.health = 20; p.air = 300; p.drownTicks = 0; p.grounded = true; p.fallTop = p.y;
+      if (!p.dead && (p.health <= 0 || p.y < -5)) {
+        // Death is authoritative: release every occupied inventory/crafting stack into the world,
+        // clear the player's inventory, and wait for a deliberate Respawn button action.
+        dropPlayerInventory(state, ctx.physics, p, () => ctx.rng());
+        p.dead = true; p.respawnRequested = false;
+        p.health = 0; p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0];
+        p.jumpHeld = false; p.jumpRequested = false; p.mine = false; p.place = false; p.placePressed = false;
+        p.knockbackX = 0; p.knockbackZ = 0; p.mineProgress = 0;
         body.setTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z }, true);
-        setNotice(p, 'Respawned — your inventory is safe', state.time);
+        body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        setNotice(p, 'You died — your items were dropped', state.time);
       }
       writePlayerToEcs(playerEcs, id, p);
     }
@@ -2132,14 +2243,20 @@ export default defineSim({
       const dropZ = dropData.z[eid];
       const dropAge = dropData.age[eid];
       const itemType = dropData.item[eid];
+      let remainingCount = Math.max(1, Math.floor(dropData.count[eid] || 1));
       let collected = false;
       if (dropAge >= Math.max(1, Math.round(TICK_RATE * 0.3))) {
         for (const id of playerIds) {
           const p = state.players[id];
+          if (!p || p.dead) continue;
           const dx = p.x - dropX;
           const dy = p.y + 0.65 - dropY;
           const dz = p.z - dropZ;
-          if (dx * dx + dy * dy + dz * dz <= 1.55 * 1.55 && addItem(p, itemType, 1) === 0) {
+          if (dx * dx + dy * dy + dz * dz > 1.55 * 1.55) continue;
+          const before = remainingCount;
+          remainingCount = addItem(p, itemType, remainingCount);
+          if (remainingCount < before) dropData.count[eid] = remainingCount;
+          if (remainingCount <= 0) {
             removeRigidBody(ctx.physics, bodyHandle);
             collected = true;
             break;
