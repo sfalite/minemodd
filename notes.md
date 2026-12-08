@@ -11,3 +11,7 @@ Alpha 0.1.28 dependency integration notes:
 
 
 Alpha 0.1.30: Removed FastNoise Lite from the authoritative sim dependency graph and moved its use to client-only cloud visual variation. Stateless terrain noise reduces module-level mutable class state during replay. Official modd.io Security Check remains unverified because npm registry DNS resolution failed in the working environment.
+
+C38: rain collision/splashes, critical impact particles, MLG water impact handling, slower/narrower water flow, lower weather frequency, increased apple drops, smooth falling sand, and jump sound tied to actual simulated jump.
+
+C38: Rain uses swept voxel collision checks so droplets cannot tunnel through block roofs; local death camera exits at respawn while remote corpse visuals continue; falling sand settles above conflicting edits rather than disappearing.

@@ -151,11 +151,11 @@ export function terrainWaterLevel(seed: number, x: number, z: number, height = t
 
 export function terrainHeight(seed: number, x: number, z: number): number {
   const broad = valueNoise2D(seed, x, z, 76, 11) * 4.9 + noise2D(seed, x, z, 88, 111) * 1.45;
-  const hills = valueNoise2D(seed, x, z, 31, 12) * 3.2 + noise2D(seed, x, z, 34, 112) * 1.15;
-  const detail = valueNoise2D(seed, x, z, 10, 13) * 1.05 + noise2D(seed, x, z, 12, 113) * 0.42;
+  const hills = valueNoise2D(seed, x, z, 31, 12) * 3.55 + noise2D(seed, x, z, 34, 112) * 1.28;
+  const detail = valueNoise2D(seed, x, z, 10, 13) * 1.22 + noise2D(seed, x, z, 12, 113) * 0.48;
   // A separate, multi-scale ridge field avoids seed-specific broad noise bias and creates distinct mountain chains.
   const mountainField = mountainFieldAt(seed, x, z);
-  const mountains = Math.pow(Math.max(0, mountainField - 0.18), 1.25) * 32;
+  const mountains = Math.pow(Math.max(0, mountainField - 0.18), 1.28) * 34;
   const ridgeDetail = valueNoise2D(seed, x, z, 19, 15) * 1.1;
   const valleyCarve = Math.max(0, 0.2 - valueNoise2D(seed, x, z, 88, 16)) * 3.2;
   const landHeight = Math.max(5, Math.min(28, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve)));
@@ -167,7 +167,7 @@ export function terrainHeight(seed: number, x: number, z: number): number {
     // Local noise peaks become small offshore islands inside the ocean basin. Their
     // outlines are continuous across chunks because the field uses absolute coordinates.
     const island = islandField(seed, x, z);
-    if (Math.sqrt(x * x + z * z) > 32 && island > 0.55) {
+    if (Math.sqrt(x * x + z * z) > 32 && island > 0.53) {
       const crest = valueNoise2D(seed, x, z, 12, 99) * 1.2;
       height = Math.max(8, Math.min(15, Math.round(8 + (island - 0.55) * 28 + crest)));
     } else {

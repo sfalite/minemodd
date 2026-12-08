@@ -1,3 +1,14 @@
+# Moddcraft Alpha 0.1.38 (C38)
+
+- Rain drops stop at terrain/water surfaces and emit small water splash particles.
+- Critical hits emit synchronized amber/orange impact particles for players and mobs.
+- Waterfall impact is absorbed by water for player fall damage; wildlife has no separate fall-damage rule in this simulation.
+- Water flow is throttled, capped to a shorter distance, and follows narrower downward-first runnels.
+- Jump audio now follows a replicated jump serial raised only when a jump is actually executed.
+- Rain and storms are substantially less frequent; tree-leaf apple drop chance increased.
+- Unsupported sand now becomes a falling entity, moves at a deterministic rate, renders smoothly, and is scheduled when unsupported sand is placed.
+- Respawn continues to choose the central spawn region rather than the death position.
+
 ## V0.1 ALPHA.37 — mobs share the death animation
 
 - Added deterministic animal-death events to the replicated simulation snapshot.
