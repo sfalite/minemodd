@@ -241,7 +241,9 @@ let lastFpsTime = performance.now();
 let controlsReady = false;
 const game = await playInWorker({
   input: () => {
-    if (!controlsReady) {
+    // In the modd.io sandbox the iframe may not have keyboard focus on first load.
+    // Keep gameplay input neutral until an actual click/key gesture activates it.
+    if (!controlsReady || !gameActivated) {
       return {
         move: [0, 0],
         look: [0, 0],
