@@ -44,14 +44,16 @@ const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay u
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number; dead?: boolean;
-  air?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
+  air?: number; jumpSerial?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
   slots?: number[]; counts?: number[]; selected?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type AnimalDeathView = { eventId: number; animalId: number; kind: AnimalView['kind']; x: number; y: number; z: number; yaw: number; time: number };
+type CriticalHitView = { eventId: number; x: number; y: number; z: number; time: number };
+type FallingSandView = { x: number; y: number; z: number; progress: number };
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
-type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; animalDeathEvents?: AnimalDeathView[]; chunkVersions: Record<string, number>; breakEvents?: BreakEventView[]; time: number };
+type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; animalDeathEvents?: AnimalDeathView[]; criticalHitEvents?: CriticalHitView[]; fallingSand?: FallingSandView[]; chunkVersions: Record<string, number>; breakEvents?: BreakEventView[]; time: number };
 type LookAngles = { yaw: number; pitch: number };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number; signature: string };
 type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
@@ -693,6 +695,56 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const rainMaterial = new THREE.PointsMaterial({ map: rainDropletTexture, color: 0xd9efff, size: 0.26, sizeAttenuation: true, transparent: true, opacity: 0.56, alphaTest: 0.04, depthWrite: false });
   const rainDrops = new THREE.Points(rainGeometry, rainMaterial);
   rainDrops.frustumCulled = false; rainDrops.visible = false; rainDrops.renderOrder = 5; scene.add(rainDrops);
+  const rainCycleIndex = new Int32Array(RAIN_COUNT); rainCycleIndex.fill(-1);
+  const rainImpact = new Uint8Array(RAIN_COUNT);
+  const rainLastY = new Float32Array(RAIN_COUNT); rainLastY.fill(Number.NaN);
+  let rainClock = 0;
+
+  type WaterSplashParticle = { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; maxLife: number };
+  const MAX_RAIN_SPLASH_PARTICLES = 384;
+  const rainSplashParticles: WaterSplashParticle[] = [];
+  const rainSplashPositions = new Float32Array(MAX_RAIN_SPLASH_PARTICLES * 3);
+  const rainSplashColors = new Float32Array(MAX_RAIN_SPLASH_PARTICLES * 3);
+  const rainSplashGeometry = new THREE.BufferGeometry();
+  rainSplashGeometry.setAttribute('position', new THREE.BufferAttribute(rainSplashPositions, 3));
+  rainSplashGeometry.setAttribute('color', new THREE.BufferAttribute(rainSplashColors, 3));
+  rainSplashGeometry.setDrawRange(0, 0);
+  const rainSplashMaterial = new THREE.PointsMaterial({ color: 0xb8e9ff, size: 0.11, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true });
+  const rainSplashPoints = new THREE.Points(rainSplashGeometry, rainSplashMaterial);
+  rainSplashPoints.frustumCulled = false; rainSplashPoints.renderOrder = 6; scene.add(rainSplashPoints);
+
+  function spawnRainSplash(x: number, y: number, z: number, seed: number): void {
+    let s = (Math.imul(seed + 1, 0x45d9f3b) ^ 0x165667b1) >>> 0;
+    const random = () => { s = Math.imul(s ^ (s >>> 16), 0x45d9f3b) >>> 0; return s / 4294967296; };
+    for (let i = 0; i < 4; i++) {
+      if (rainSplashParticles.length >= MAX_RAIN_SPLASH_PARTICLES) rainSplashParticles.shift();
+      const angle = random() * Math.PI * 2;
+      const speed = 0.3 + random() * 0.85;
+      const life = 0.16 + random() * 0.13;
+      rainSplashParticles.push({ x: x + (random() - 0.5) * 0.12, y, z: z + (random() - 0.5) * 0.12,
+        vx: Math.cos(angle) * speed, vy: 0.25 + random() * 0.9, vz: Math.sin(angle) * speed, life, maxLife: life });
+    }
+  }
+
+  function updateRainSplashParticles(dt: number): void {
+    let count = 0;
+    for (let i = rainSplashParticles.length - 1; i >= 0; i--) {
+      const particle = rainSplashParticles[i]; particle.life -= dt;
+      if (particle.life <= 0) { rainSplashParticles.splice(i, 1); continue; }
+      particle.x += particle.vx * dt; particle.y += particle.vy * dt; particle.z += particle.vz * dt;
+      particle.vy -= 4.5 * dt;
+    }
+    for (const particle of rainSplashParticles) {
+      if (count >= MAX_RAIN_SPLASH_PARTICLES) break;
+      const offset = count * 3; const fade = Math.max(0, particle.life / particle.maxLife);
+      rainSplashPositions[offset] = particle.x; rainSplashPositions[offset + 1] = particle.y; rainSplashPositions[offset + 2] = particle.z;
+      rainSplashColors[offset] = 0.58 * fade; rainSplashColors[offset + 1] = 0.86 * fade; rainSplashColors[offset + 2] = fade;
+      count++;
+    }
+    rainSplashGeometry.setDrawRange(0, count);
+    (rainSplashGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (rainSplashGeometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+  }
 
   // Replicated block-break particles are rendered in one Points draw call. Only events in
   // the simulation snapshot produce particles, so all clients see the same block break.
@@ -837,6 +889,57 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     (deathGeometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
   }
 
+  type CriticalParticle = { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; maxLife: number; r: number; g: number; b: number };
+  const MAX_CRITICAL_PARTICLES = 384;
+  const criticalParticles: CriticalParticle[] = [];
+  const criticalPositions = new Float32Array(MAX_CRITICAL_PARTICLES * 3);
+  const criticalColors = new Float32Array(MAX_CRITICAL_PARTICLES * 3);
+  const criticalGeometry = new THREE.BufferGeometry();
+  criticalGeometry.setAttribute('position', new THREE.BufferAttribute(criticalPositions, 3));
+  criticalGeometry.setAttribute('color', new THREE.BufferAttribute(criticalColors, 3));
+  criticalGeometry.setDrawRange(0, 0);
+  const criticalMaterial = new THREE.PointsMaterial({ size: 0.19, vertexColors: true, transparent: true, opacity: 0.98, depthWrite: false, sizeAttenuation: true });
+  const criticalPoints = new THREE.Points(criticalGeometry, criticalMaterial);
+  criticalPoints.frustumCulled = false; criticalPoints.renderOrder = 8; scene.add(criticalPoints);
+  const seenCriticalEvents = new Map<number, number>();
+
+  function spawnCriticalParticles(event: CriticalHitView): void {
+    let seed = (Math.imul(event.eventId + 13, 0x45d9f3b) ^ 0x27d4eb2d) >>> 0;
+    const random = () => { seed = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0; return seed / 4294967296; };
+    for (let i = 0; i < 15; i++) {
+      if (criticalParticles.length >= MAX_CRITICAL_PARTICLES) criticalParticles.shift();
+      const angle = random() * Math.PI * 2; const speed = 0.7 + random() * 2.0; const life = 0.22 + random() * 0.22;
+      const hot = random();
+      criticalParticles.push({ x: event.x + (random() - 0.5) * 0.2, y: event.y + (random() - 0.5) * 0.18, z: event.z + (random() - 0.5) * 0.2,
+        vx: Math.cos(angle) * speed, vy: 1.0 + random() * 2.8, vz: Math.sin(angle) * speed, life, maxLife: life,
+        r: 1, g: 0.45 + hot * 0.48, b: 0.05 + hot * 0.10 });
+    }
+  }
+
+  function updateCriticalHitParticles(state: RenderState, dt: number): void {
+    for (const event of state.criticalHitEvents || []) {
+      if (state.time - event.time > 36 || seenCriticalEvents.has(event.eventId)) continue;
+      seenCriticalEvents.set(event.eventId, event.time);
+      spawnCriticalParticles(event);
+    }
+    for (const [id, tick] of seenCriticalEvents) if (state.time - tick > 50) seenCriticalEvents.delete(id);
+    let count = 0;
+    for (let i = criticalParticles.length - 1; i >= 0; i--) {
+      const particle = criticalParticles[i]; particle.life -= dt;
+      if (particle.life <= 0) { criticalParticles.splice(i, 1); continue; }
+      particle.x += particle.vx * dt; particle.y += particle.vy * dt; particle.z += particle.vz * dt; particle.vy -= 5.8 * dt;
+    }
+    for (const particle of criticalParticles) {
+      if (count >= MAX_CRITICAL_PARTICLES) break;
+      const offset = count * 3; const fade = Math.max(0, particle.life / particle.maxLife);
+      criticalPositions[offset] = particle.x; criticalPositions[offset + 1] = particle.y; criticalPositions[offset + 2] = particle.z;
+      criticalColors[offset] = particle.r * fade; criticalColors[offset + 1] = particle.g * fade; criticalColors[offset + 2] = particle.b * fade; count++;
+    }
+    criticalGeometry.setDrawRange(0, count);
+    (criticalGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (criticalGeometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
   function beginAvatarDeath(avatar: Avatar, player: PlayerView, playerId: string, now: number): void {
     avatar.deathStartedAt = now;
     avatar.deathSequenceActive = true;
@@ -940,6 +1043,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const avatars = new Map<string, Avatar>();
   let localDeathAvatar: Avatar | null = null;
   const dropMeshes = new Map<number, DropMeshEntry>();
+  const fallingSandMeshes = new Map<string, THREE.Mesh>();
   const animalMeshes = new Map<number, AnimalMeshEntry>();
   const animalSteering = new Map<number, AnimalSteeringAgent>();
   let canvasWidth = 0;
@@ -1204,6 +1308,24 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const materials = root.userData.disposeMaterials as THREE.Material[] | undefined;
     if (materials) for (const material of new Set(materials)) material.dispose();
   }
+  function syncFallingSandVisuals(falling: FallingSandView[] = []): void {
+    const visible = new Set<string>();
+    for (const sand of falling) {
+      const key = `${sand.x},${sand.y},${sand.z}`; visible.add(key);
+      let mesh = fallingSandMeshes.get(key);
+      if (!mesh) {
+        mesh = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.98, 0.98), new THREE.MeshLambertMaterial({ color: 0xc9b47a }));
+        mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = true;
+        fallingSandMeshes.set(key, mesh); scene.add(mesh);
+      }
+      mesh.position.set(sand.x + 0.5, sand.y + 0.5 - Math.max(0, Math.min(1, sand.progress || 0)), sand.z + 0.5);
+    }
+    for (const [key, mesh] of fallingSandMeshes) {
+      if (visible.has(key)) continue;
+      scene.remove(mesh); mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); fallingSandMeshes.delete(key);
+    }
+  }
+
   function syncDrops(drops: DropView[], now: number, dt: number) {
     const visible = new Set<number>();
     for (const drop of drops || []) {
@@ -1647,7 +1769,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       camera.translateX(Math.sin(now * 0.079) * shake);
       camera.translateY(Math.cos(now * 0.103) * shake * 0.72);
     }
-    const deathCameraActive = !!localDeathAvatar && (self.dead || localDeathAvatar.deathSequenceActive);
+    const deathCameraActive = !!localDeathAvatar && self.dead;
     if (deathCameraActive && localDeathAvatar) {
       const corpse = localDeathAvatar.deathOrigin;
       const yawAtDeath = localDeathAvatar.deathYaw;
@@ -1686,8 +1808,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const weatherHash = (Math.imul((state.worldSeed ^ weatherCycle) | 0, 1664525) + 1013904223) >>> 0;
     const weatherRoll = weatherHash / 4294967296;
     const weatherPhase = state.time % 4800;
-    const raining = weatherRoll > 0.54 && weatherPhase >= 500 && weatherPhase <= 4300;
-    const storm = raining && weatherRoll > 0.82;
+    const raining = weatherRoll > 0.82 && weatherPhase >= 650 && weatherPhase <= 4150;
+    const storm = raining && weatherRoll > 0.965;
     setAmbientSound('rain', raining);
     setAmbientSound('storm', storm);
     const lightning = storm && ((state.time + ((state.worldSeed >>> 0) % 1123)) % 1120) < 2;
@@ -1705,20 +1827,51 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (raining) {
       const goldenAngle = 2.399963229728653;
       const seedPhase = ((state.worldSeed >>> 0) % 10007) * 0.00017;
+      rainClock += dt;
       for (let i = 0; i < RAIN_COUNT; i++) {
-        // Deterministic droplets cover a full disk around the camera instead of a square pattern.
+        // Deterministic droplets cover a full disk around the camera. Each falls through
+        // air until its voxel query meets the top of a terrain/water block, then splashes.
         const turn = ((i * 0.7548776662466927 + seedPhase) % 1 + 1) % 1;
         const radius = 1.5 + Math.sqrt(turn) * 28;
         const angle = i * goldenAngle + seedPhase * 6.283185307179586;
         const ox = Math.cos(angle) * radius;
         const oz = Math.sin(angle) * radius;
-        const fallPhase = (state.time * (storm ? 1.12 : 0.78) + i * 7.31) % 20;
+        const totalFall = rainClock * (storm ? 32 : 24) + i * 7.31 + seedPhase * 120;
+        const cycle = Math.floor(totalFall / 22);
+        const fallPhase = totalFall - cycle * 22;
+        const wx = camera.position.x + ox;
+        const wz = camera.position.z + oz;
+        const wy = camera.position.y + 13 - fallPhase;
+        if (rainCycleIndex[i] !== cycle) {
+          rainCycleIndex[i] = cycle; rainImpact[i] = 0; rainLastY[i] = wy;
+        }
         const offset = i * 3;
-        rainPositions[offset] = camera.position.x + ox;
-        rainPositions[offset + 1] = camera.position.y + 13 - fallPhase;
-        rainPositions[offset + 2] = camera.position.z + oz;
+        if (!rainImpact[i]) {
+          const bx = Math.floor(wx), bz = Math.floor(wz);
+          const previousY = Number.isFinite(rainLastY[i]) ? rainLastY[i] : wy;
+          const highCell = Math.floor(Math.max(previousY, wy));
+          const lowCell = Math.floor(Math.min(previousY, wy));
+          let hitY = -1;
+          // Sweep every vertical voxel crossed since the previous frame. At high frame times
+          // this prevents fast rain particles from tunnelling through one-block roofs.
+          for (let by = highCell; by >= lowCell; by--) {
+            if (getWorldBlock(state, bx, by, bz) !== 0) { hitY = by; break; }
+          }
+          rainLastY[i] = wy;
+          if (hitY >= 0) {
+            spawnRainSplash(bx + 0.5, hitY + 1.015, bz + 0.5, i + cycle * RAIN_COUNT);
+            rainImpact[i] = 1;
+          }
+        } else {
+          rainLastY[i] = wy;
+        }
+        rainPositions[offset] = wx;
+        rainPositions[offset + 1] = rainImpact[i] ? camera.position.y + 60 : wy;
+        rainPositions[offset + 2] = wz;
       }
       (rainGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    } else {
+      rainClock += dt * 0.45;
     }
     crackMesh.visible = (self.mineProgress || 0) > 0 && (self.mineX ?? -1) >= 0 && (self.mineY ?? -1) >= 0 && (self.mineZ ?? -1) >= 0;
     if (crackMesh.visible) {
@@ -1773,8 +1926,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     syncAvatars(state.players, localPlayerId, dt, now);
     syncAnimals(state.animals || [], state.animalDeathEvents || [], camera.position.x, camera.position.z, dt);
     syncDrops(state.drops || [], now, dt);
+    syncFallingSandVisuals(state.fallingSand || []);
     updateBlockBreakParticles(state, dt);
     updateDeathParticles(dt);
+    updateRainSplashParticles(dt);
+    updateCriticalHitParticles(state, dt);
     composer.render(dt);
   }
 
@@ -1804,11 +1960,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       localDeathAvatar = null;
     }
     scene.remove(deathPoints); deathGeometry.dispose(); deathMaterial.dispose(); deathParticles.length = 0;
+    scene.remove(criticalPoints); criticalGeometry.dispose(); criticalMaterial.dispose(); criticalParticles.length = 0; seenCriticalEvents.clear();
+    scene.remove(rainSplashPoints); rainSplashGeometry.dispose(); rainSplashMaterial.dispose(); rainSplashParticles.length = 0;
     for (const material of handMaterials) material.dispose();
     for (const geometry of handGeometries) geometry.dispose();
     clearHeldObjects(heldItemRoot);
     for (const entry of dropMeshes.values()) disposeDropObject(entry.root);
     dropMeshes.clear();
+    for (const mesh of fallingSandMeshes.values()) { scene.remove(mesh); mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); }
+    fallingSandMeshes.clear();
     for (const entry of animalMeshes.values()) {
       for (const geometry of entry.geometries) geometry.dispose();
       for (const material of entry.materials) material.dispose();

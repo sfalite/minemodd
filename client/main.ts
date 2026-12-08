@@ -8,7 +8,7 @@ import { unlockGameAudio, playSfx, setGameAudioMuted } from './audio.js';
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number; hurtTicks: number; dead?: boolean;
-  slots: number[]; counts: number[]; selected: number; hunger: number; xp: number;
+  slots: number[]; counts: number[]; selected: number; hunger: number; xp: number; jumpSerial?: number;
   craftSlots: number[]; craftCounts: number[]; craftingTableOpen?: boolean; notice: string; noticeUntil: number;
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
@@ -61,7 +61,7 @@ let craftAction = 0;
 let inventoryActionSequence = 0;
 let placeActionSequence = 0;
 let lastPlaceActionActive = false;
-let lastJumpButtonActive = false;
+let lastSeenJumpSerial = -1;
 let lastMineActionActive = false;
 let lastMineSoundAt = -10000;
 let inventoryActionFrom = 0;
@@ -123,7 +123,7 @@ function clearHeldInputForFocusLoss(): void {
   rawMouseDown[1] = false;
   rawMouseDown[2] = false;
   lastPlaceActionActive = false;
-  lastJumpButtonActive = false;
+  lastSeenJumpSerial = -1;
   lastMineActionActive = false;
   touchJoystickPointers.clear();
   touchMine = false;
@@ -342,7 +342,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.37 — mob death animation';
+profilerPanel.textContent = 'Moddcraft ALPHA.38 — mob death animation';
 // The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
 
 let fps = 0;
@@ -388,7 +388,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `ALPHA.37 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.38 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -499,8 +499,6 @@ const game = await playInWorker({
     const overlayOpen = ui.isCraftOpen() || serverMenu.isOpen() || localDead;
     const mineAction = !overlayOpen && (rawMouseDown[0] || input.mouse.buttons[0] || touchMine);
     const placeAction = !overlayOpen && (rawMouseDown[2] || input.mouse.buttons[2] || touchPlace);
-    if (!overlayOpen && jumpButton && !lastJumpButtonActive) playSfx('jump');
-    lastJumpButtonActive = !overlayOpen && jumpButton;
     if (mineAction && !lastMineActionActive) {
       playSfx('attack');
       lastMineSoundAt = inputNow;
@@ -589,6 +587,10 @@ game.onFrame(({ state }) => {
   const local = merged.players[localPlayerId];
   if (!local) return;
   const receivedAt = performance.now();
+  const jumpSerial = Number(local.jumpSerial) || 0;
+  if (lastSeenJumpSerial < 0) lastSeenJumpSerial = jumpSerial;
+  else if (!local.dead && local.health > 0 && jumpSerial !== lastSeenJumpSerial) playSfx('jump');
+  lastSeenJumpSerial = jumpSerial;
   const deadNow = !!local.dead || local.health <= 0;
   if (deadNow !== localDead) {
     localDead = deadNow;
