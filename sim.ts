@@ -54,6 +54,7 @@ type Player = {
   yaw: number;
   pitch: number;
   move: [number, number];
+  lastInputTick: number;
   jumpHeld: boolean;
   jumpRequested: boolean;
   jumpBuffer: number;
@@ -743,6 +744,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     vx: 0, vy: 0, vz: 0,
     yaw: 0, pitch: 0,
     move: [0, 0],
+    lastInputTick: 0,
     jumpHeld: false, jumpRequested: false, jumpBuffer: 0, coyoteTicks: 0, mine: false, place: false, craft: 0,
     selected: 0,
     slots: Array<number>(9).fill(AIR),
@@ -765,7 +767,8 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.14',
+  version: '0.1-alpha.15',
+  predict: 'self',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
@@ -777,6 +780,7 @@ export default defineSim({
     look: ['i16', 'i16'],
     selected: 'u8',
     craft: 'u8',
+    heartbeat: 'u16',
     buttons: { flags: ['jump', 'mine', 'place'] },
   },
 
@@ -820,6 +824,7 @@ export default defineSim({
     }
     const sy = highestBlock(state.blocks, sx, sz) + 1;
     const p = createPlayer(info?.name || 'Player', sx + 0.5, sy, sz + 0.5);
+    p.lastInputTick = state.time;
     p.body = createPlayerBody(ctx.physics, p);
     p.grounded = true;
     state.players[id] = p;
@@ -834,6 +839,7 @@ export default defineSim({
   onInput(state, id, input) {
     const p = state.players[id];
     if (!p) return;
+    p.lastInputTick = state.time;
     p.move = [input.move[0] / 127, input.move[1] / 127];
     p.yaw = input.look[0] / 1000;
     p.pitch = Math.max(-1.45, Math.min(1.45, input.look[1] / 1000));
@@ -852,8 +858,25 @@ export default defineSim({
 
     for (const id of Object.keys(state.players).sort()) {
       const p = state.players[id];
-      const body = ctx.physics.getRigidBody(p.body);
+      let body = ctx.physics.getRigidBody(p.body);
+      // Physics fingerprints use a collider-free anchor. If rollback/restoration ever drops
+      // its handle, rebuild it at the authoritative pose rather than freezing player simulation.
+      if (!body) {
+        p.body = createPlayerBody(ctx.physics, p);
+        body = ctx.physics.getRigidBody(p.body);
+      }
       if (!body) continue;
+      // If the client stops sending inputs (for example, a suspended background tab),
+      // release held movement/actions after 1.25 seconds. Active clients refresh the heartbeat.
+      if (state.time - p.lastInputTick > TICK_RATE * 1.25) {
+        p.move = [0, 0];
+        p.jumpHeld = false;
+        p.jumpRequested = false;
+        p.jumpBuffer = 0;
+        p.mine = false;
+        p.place = false;
+        p.craft = 0;
+      }
       // p.x/y/z and velocities are the authoritative voxel-simulation state.
       // Never pull these values back from the physics solver: that is the source
       // of abrupt corrections seen with a dynamic capsule on the terrain trimesh.
@@ -1012,7 +1035,11 @@ export default defineSim({
     // Copy physics poses into plain serializable data for the renderer and prediction.
     for (const id of Object.keys(state.players).sort()) {
       const p = state.players[id];
-      const body = ctx.physics.getRigidBody(p.body);
+      let body = ctx.physics.getRigidBody(p.body);
+      if (!body) {
+        p.body = createPlayerBody(ctx.physics, p);
+        body = ctx.physics.getRigidBody(p.body);
+      }
       if (!body) continue;
       // Keep the voxel simulation authoritative after Rapier advances the
       // kinematic target. Reading the body's solver pose here reintroduces snaps.
@@ -1070,7 +1097,8 @@ export default defineSim({
 
   fingerprint(state, id, { physics }) {
     const p = state.players[id];
-    return p ? bodyFingerprint(physics, p.body) : 0;
+    if (!p || !physics.getRigidBody(p.body)) return 0;
+    return bodyFingerprint(physics, p.body);
   },
 
   render(state) {

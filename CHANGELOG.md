@@ -1,3 +1,12 @@
+## V0.1 ALPHA.15 — input resume and heartbeat guard
+
+- Re-focus the canvas over several bounded retries after startup, focus return, page show, and pointer-lock loss.
+- After blur/hidden-tab changes, clear stale keyboard, mouse, touch, and one-shot action state, then send one neutral input sample before accepting movement again.
+- On desktop, movement comes from the direct keyboard listener; the SDK movement vector is used only while a real left-side touch joystick contact is active.
+- Add a lightweight 250 ms input heartbeat. The simulation releases held movement/mining/place/jump state if no input update arrives for 1.25 seconds, avoiding stuck movement while a tab is suspended.
+- Make the collider-free Rapier player fingerprint anchor self-heal if its body handle is missing, instead of silently skipping player updates.
+- Keep 20 Hz simulation and `predict: 'self'`; no player speed, world collision, or gameplay balance changes.
+
 ## V0.1 ALPHA.14 — multiplayer stability attempt
 - Removed player-player movement blocking because local prediction can see remote player poses at a different point in time than the authority; block/world collision and separated spawn selection remain.
 - Restored direct drawing inside the SDK `onFrame` callback, which already delivers interpolated display frames; removed the redundant independent RAF queue introduced in C11.
