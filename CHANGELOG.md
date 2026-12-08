@@ -1,3 +1,10 @@
+## V0.1 ALPHA.14 — multiplayer stability attempt
+- Removed player-player movement blocking because local prediction can see remote player poses at a different point in time than the authority; block/world collision and separated spawn selection remain.
+- Restored direct drawing inside the SDK `onFrame` callback, which already delivers interpolated display frames; removed the redundant independent RAF queue introduced in C11.
+- Large non-respawn local and remote position corrections now ease instead of snapping across the map; explicit respawn notices still snap.
+- Added optional ping/lead/desync HUD diagnostics from `game.inspect()`.
+- Static validation only; live multiplayer must still be tested on modd.io.
+
 ## V0.1 ALPHA.13 — first click reaches canvas
 - Changed the startup prompt from an interactive button to a visual-only overlay with `pointer-events: none`.
 - The first click now targets the canvas itself, giving the embedded game frame a real user gesture for browser focus and pointer-lock activation.

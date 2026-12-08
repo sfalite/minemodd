@@ -659,19 +659,6 @@ const PLAYER_GRAVITY = 28;
 const PLAYER_TERMINAL_SPEED = 32;
 const VOXEL_MOVE_SUBSTEP = 0.04;
 
-function overlapsAnotherPlayer(state: ModdcraftState, id: string, x: number, y: number, z: number): boolean {
-  for (const otherId of Object.keys(state.players).sort()) {
-    if (otherId === id) continue;
-    const other = state.players[otherId];
-    const verticalOverlap = y < other.y + PLAYER_HEIGHT - 0.02 && y + PLAYER_HEIGHT > other.y + 0.02;
-    if (!verticalOverlap) continue;
-    // Preserve the previous player-vs-player blocking without letting Rapier's
-    // dynamic contact solver alter the movement of either avatar.
-    if (Math.abs(x - other.x) < PLAYER_RADIUS * 2 && Math.abs(z - other.z) < PLAYER_RADIUS * 2) return true;
-  }
-  return false;
-}
-
 function hasWalkableStepSupport(blocks: Uint8Array, x: number, feetY: number, z: number): boolean {
   const supportY = Math.floor(feetY - 0.035);
   const minX = Math.floor(x - PLAYER_RADIUS + 0.001);
@@ -778,7 +765,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.13',
+  version: '0.1-alpha.14',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
@@ -933,9 +920,11 @@ export default defineSim({
       }
       if (p.grounded && p.vy < 0) p.vy = 0;
 
-      // Integrate player movement ourselves against the voxel grid. The Rapier
-      // world remains active for dropped items, while the kinematic player capsule
-      // can no longer be kicked by the terrain contact solver.
+      // Integrate player movement against the voxel grid. Player movement deliberately
+      // ignores other players: collision against a remote avatar can differ between
+      // server and prediction snapshots and cause authoritative position corrections.
+      // World-block collision remains authoritative; spawn positions are still separated.
+      // Rapier remains active for dropped items only.
       const dt = 1 / TICK_RATE;
       p.vx = desiredVx;
       p.vz = desiredVz;
@@ -943,7 +932,7 @@ export default defineSim({
       const moved = movePlayerOnVoxels(
         state.blocks, p.x, p.y, p.z,
         p.vx * dt, p.vy * dt, p.vz * dt,
-        (x, y, z) => canOccupy(state.blocks, x, y, z) && !overlapsAnotherPlayer(state, id, x, y, z),
+        (x, y, z) => canOccupy(state.blocks, x, y, z),
         p.grounded && p.vy <= 0 && moveLength > 0.01,
       );
       p.x = moved.x; p.y = moved.y; p.z = moved.z;
