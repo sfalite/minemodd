@@ -1,3 +1,14 @@
+## V0.1 ALPHA.20 — infinite chunk world, clouds and mining
+
+- Replaced the finite 64×64 map with an endless horizontal world built from deterministic 8×8 chunks. Global coordinate-based terrain generation makes chunk borders consistent and creates varied hills, plains/desert/snow biomes, caves, coal ore and forests.
+- Added sparse chunk-local edit persistence so blocks survive chunk unloading/reloading. The simulation keeps only nearby terrain cache entries around players and drops.
+- The renderer streams chunks around the local player, builds a small number of meshes per frame to avoid startup freezes, unloads distant geometry/data, and retains frustum culling.
+- Limited Rapier terrain colliders to dropped-item neighborhoods instead of building physics meshes for every loaded chunk.
+- Clouds are now opaque pure white with multiple silhouettes and scales and follow the camera to remain present across the infinite terrain.
+- Stone can be broken with an empty hand after eight seconds, but hand mining produces no stone drop; coal ore still needs a pickaxe.
+- Kept the modd.io SDK world prediction (`predict: 'world'`), immediate input flow and 20 ticks/s. Generated voxel arrays now live in a non-serialized per-world WeakMap cache, so the replicated state only needs the seed, sparse edits, chunk versions, players and drops.
+- TypeScript syntax/manifest checks and deterministic chunk-generation checks were run; no live modd.io build/publish was available here.
+
 ## V0.1 ALPHA.19 — shared-world prediction for lower remote latency
 
 - Switched the modd.io simulation from `predict: 'self'` to `predict: 'world'` so remote player movement is drawn from the SDK's shared predicted world instead of only the self-mode interpolated room snapshots.

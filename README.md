@@ -8,7 +8,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.19** — a low-latency multiplayer pass on the C17 bitECS foundation. The modd.io SDK now uses `predict: 'world'` so the whole deterministic world, including remote players, is predicted rather than drawing remote players only from the self-mode playout interpolation. `inputLead: false` keeps changed inputs flowing to the room immediately, and the client draws the shared predicted state without redundant `mergeSelf` work. The room remains at 20 ticks/s to avoid multiplying CPU cost before testing.
+**V0.1 ALPHA.20** — deterministic infinite horizontal chunk terrain. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits separately, and keeps generated voxel buffers in a non-serialized side cache. This avoids replicating terrain buffers with player state. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
 
 ## Rendering engines
 
@@ -19,7 +19,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Current features
 
-- 64×64 procedurally generated voxel landscape with smooth connected hills, a flat safe spawn clearing, grassland, desert and snowy regions, forests, coal ore, shallow caves and bedrock. All block geometry remains exactly 1×1×1.
+- Infinite horizontal procedurally generated voxel terrain with smooth connected hills, a flat safe spawn clearing, grassland, desert and snowy regions, forests, coal ore, shallow caves and bedrock. Terrain is streamed in 8×8 chunks at a fixed 32-block build height; all block geometry remains exactly 1×1×1.
 - Multiplayer players in the same room with simple blocky avatars.
 - First-person WASD movement, mouse look, collision, jumping, falling and fall damage.
 - Camera rotation is driven by the local mouse-look angles instead of interpolated state angles, preventing the long-way-around spin when yaw crosses the +/-PI boundary.
@@ -114,3 +114,15 @@ The simulation now uses the SDK's `predict: 'world'` mode, which draws a shared 
 ## Multiplayer latency pass (Alpha 0.1.18)
 
 `client/main.ts` passes `inputLead: false` to `playInWorker` to avoid adaptive future-frame scheduling and prioritize prompt remote response. Local `predict: 'self'` remains configured in `sim.ts`; because disabling input lead trades some jitter tolerance for faster propagation, verify PC + phone movement and check the in-game PING/LEAD/DESYNC diagnostics after import. `client/renderer.ts` now trusts the remote player positions already interpolated by the SDK, removing a second position-easing layer and directly applying the shortest yaw delta. The simulation remains at 20 ticks/s and retains the existing voxel movement, Rapier physics and bitECS data. See `README-MULTIPLAYER-C18.txt`.
+
+
+## V0.1 ALPHA.20 — infinite chunk terrain and world polish
+
+- Replaced the fixed 64×64 terrain with an unbounded horizontal chunk world generated deterministically from a shared seed and global coordinates. Terrain heights, climate-based biomes, caves, coal ore and trees are consistent across chunk seams.
+- Added sparse per-chunk block edits so mined/placed blocks persist when distant generated chunks leave the active cache.
+- Renderer creates only nearby chunks, builds at most three meshes per display frame, unloads distant mesh and voxel caches, and keeps Three.js frustum culling enabled.
+- Dropped-item Rapier terrain colliders are now limited to chunks near drops and adjacent chunks only when needed around chunk borders.
+- Clouds are fully opaque white, use a basic unlit material, have varied blocky silhouettes and sizes, and follow the camera across the infinite world.
+- Stone can be broken by hand after eight seconds but does not drop a stone item; coal ore still requires a pickaxe.
+- Retained the modd.io SDK world prediction and immediate input settings, while keeping the 20 Hz room clock.
+- This source package was statically checked; the actual modd.io build and live multiplayer test remain to be run after import.

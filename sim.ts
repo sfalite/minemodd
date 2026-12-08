@@ -6,18 +6,16 @@ import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
+import { applyTerrainModifications, generateTerrainChunk, terrainChunkIndex, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, type TerrainModifications } from './worldgen.js';
 
-const WORLD_W = 64;
-const WORLD_D = 64;
-const WORLD_H = 32;
-const CHUNK_SIZE = 8;
+const WORLD_H = TERRAIN_WORLD_HEIGHT;
+const CHUNK_SIZE = TERRAIN_CHUNK_SIZE;
 const TICK_RATE = 20;
 const DAY_TICKS = TICK_RATE * 60 * 20; // 20-minute day at the actual room tick rate
 const WALK_SPEED = 6.2;
 const JUMP_SPEED = 9.2;
 const TERRAIN_GROUPS = 0x00010004; // terrain collides with dropped items; player motion uses voxel queries
 const DROP_GROUPS = 0x00040005; // drops collide with terrain and other drops
-const CHUNKS_PER_AXIS = WORLD_W / CHUNK_SIZE;
 const PLAYER_HEIGHT = 1.8;
 const PLAYER_RADIUS = 0.27;
 const PLAYER_HALF_HEIGHT = PLAYER_HEIGHT / 2;
@@ -86,13 +84,33 @@ type Player = {
 };
 
 type DroppedItem = { id: number; item: number; body: number; x: number; y: number; z: number; age: number };
+type TerrainWorld = {
+  seed: number;
+  // Sparse player edits persist even after distant chunks are unloaded.
+  modified: TerrainModifications;
+  // Versions are stored only for edited chunks and their mesh-neighbours.
+  versions: Record<string, number>;
+};
+
+// Generated block buffers are a local cache, not replicated simulation state. Keeping them
+// outside TerrainWorld avoids shipping dozens of 8x8x32 Uint8Arrays to every client snapshot.
+// The seed and sparse edits remain authoritative; a restored/predicted world can rebuild its cache.
+const terrainChunkCacheByWorld = new WeakMap<TerrainWorld, Map<string, Uint8Array>>();
+
+function getTerrainChunkCache(world: TerrainWorld): Map<string, Uint8Array> {
+  let cache = terrainChunkCacheByWorld.get(world);
+  if (!cache) {
+    cache = new Map<string, Uint8Array>();
+    terrainChunkCacheByWorld.set(world, cache);
+  }
+  return cache;
+}
 type ModdcraftState = {
-  blocks: Uint8Array;
+  blocks: TerrainWorld;
   players: Record<string, Player>;
   drops: DroppedItem[];
-  chunkVersions: number[];
-  physicsChunkHandles: number[];
-  physicsChunkVersions: number[];
+  physicsChunkHandles: Record<string, number>;
+  physicsChunkVersions: Record<string, number>;
   nextDropId: number;
   time: number;
 };
@@ -310,23 +328,37 @@ function snapshotDrop(ecs: DropEcs, eid: number): DroppedItem {
 type Hit = { x: number; y: number; z: number; placeX: number; placeY: number; placeZ: number; type: number };
 
 function indexOf(x: number, y: number, z: number): number {
-  return (y * WORLD_D + z) * WORLD_W + x;
+  const cx = Math.floor(x / CHUNK_SIZE);
+  const cz = Math.floor(z / CHUNK_SIZE);
+  return terrainChunkIndex(x - cx * CHUNK_SIZE, y, z - cz * CHUNK_SIZE);
 }
 
-function inside(x: number, y: number, z: number): boolean {
-  return x >= 0 && x < WORLD_W && z >= 0 && z < WORLD_D && y >= 0 && y < WORLD_H;
+function inside(_x: number, y: number, _z: number): boolean {
+  // X/Z have no world border; only the vertical build height is bounded.
+  return y >= 0 && y < WORLD_H;
 }
 
-function blockAt(blocks: Uint8Array, x: number, y: number, z: number): number {
-  if (!inside(x, y, z)) return AIR;
-  return blocks[indexOf(x, y, z)] || AIR;
+function terrainChunk(state: TerrainWorld, cx: number, cz: number): Uint8Array {
+  const key = terrainChunkKey(cx, cz);
+  const cache = getTerrainChunkCache(state);
+  let chunk = cache.get(key);
+  if (!chunk) {
+    chunk = generateTerrainChunk(state.seed, cx, cz);
+    applyTerrainModifications(chunk, cx, cz, state.modified);
+    cache.set(key, chunk);
+  }
+  return chunk;
 }
 
-function setBlock(blocks: Uint8Array, x: number, y: number, z: number, type: number): void {
-  if (inside(x, y, z)) blocks[indexOf(x, y, z)] = type;
+function blockAt(blocks: TerrainWorld, x: number, y: number, z: number): number {
+  if (y < 0 || y >= WORLD_H) return AIR;
+  const cx = Math.floor(x / CHUNK_SIZE);
+  const cz = Math.floor(z / CHUNK_SIZE);
+  const chunk = terrainChunk(blocks, cx, cz);
+  return chunk[indexOf(x, y, z)] || AIR;
 }
 
-function highestBlock(blocks: Uint8Array, x: number, z: number): number {
+function highestBlock(blocks: TerrainWorld, x: number, z: number): number {
   for (let y = WORLD_H - 1; y >= 0; y--) {
     if (blockAt(blocks, x, y, z) !== AIR) return y;
   }
@@ -336,31 +368,38 @@ function highestBlock(blocks: Uint8Array, x: number, z: number): number {
 function markChunkDirty(state: ModdcraftState, x: number, z: number): void {
   const cx = Math.floor(x / CHUNK_SIZE);
   const cz = Math.floor(z / CHUNK_SIZE);
+  const localX = x - cx * CHUNK_SIZE;
+  const localZ = z - cz * CHUNK_SIZE;
   const mark = (nx: number, nz: number) => {
-    if (nx >= 0 && nx < CHUNKS_PER_AXIS && nz >= 0 && nz < CHUNKS_PER_AXIS) {
-      state.chunkVersions[nz * CHUNKS_PER_AXIS + nx]++;
-    }
+    const key = terrainChunkKey(nx, nz);
+    state.blocks.versions[key] = (state.blocks.versions[key] || 0) + 1;
   };
   mark(cx, cz);
-  if (x % CHUNK_SIZE === 0) mark(cx - 1, cz);
-  if (x % CHUNK_SIZE === CHUNK_SIZE - 1) mark(cx + 1, cz);
-  if (z % CHUNK_SIZE === 0) mark(cx, cz - 1);
-  if (z % CHUNK_SIZE === CHUNK_SIZE - 1) mark(cx, cz + 1);
+  if (localX === 0) mark(cx - 1, cz);
+  if (localX === CHUNK_SIZE - 1) mark(cx + 1, cz);
+  if (localZ === 0) mark(cx, cz - 1);
+  if (localZ === CHUNK_SIZE - 1) mark(cx, cz + 1);
 }
 
 function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, type: number): void {
   if (!inside(x, y, z)) return;
-  state.blocks[indexOf(x, y, z)] = type;
+  const cx = Math.floor(x / CHUNK_SIZE);
+  const cz = Math.floor(z / CHUNK_SIZE);
+  const key = terrainChunkKey(cx, cz);
+  const index = indexOf(x, y, z);
+  terrainChunk(state.blocks, cx, cz)[index] = type;
+  if (!state.blocks.modified[key]) state.blocks.modified[key] = {};
+  state.blocks.modified[key][String(index)] = type;
   markChunkDirty(state, x, z);
 }
 
-function solidAt(blocks: Uint8Array, x: number, y: number, z: number): boolean {
-  if (x < 0 || x >= WORLD_W || z < 0 || z >= WORLD_D || y < 0) return true;
+function solidAt(blocks: TerrainWorld, _x: number, y: number, _z: number): boolean {
+  if (y < 0) return true;
   if (y >= WORLD_H) return false;
-  return blockAt(blocks, x, y, z) !== AIR;
+  return blockAt(blocks, _x, y, _z) !== AIR;
 }
 
-function canOccupy(blocks: Uint8Array, x: number, y: number, z: number): boolean {
+function canOccupy(blocks: TerrainWorld, x: number, y: number, z: number): boolean {
   const minX = Math.floor(x - PLAYER_RADIUS + 0.001);
   const maxX = Math.floor(x + PLAYER_RADIUS - 0.001);
   const minZ = Math.floor(z - PLAYER_RADIUS + 0.001);
@@ -536,166 +575,11 @@ function dropFor(block: number): number {
   return block;
 }
 
-function smoothStep(value: number): number {
-  const t = Math.max(0, Math.min(1, value));
-  return t * t * (3 - 2 * t);
-}
-
-function sampleHeightGrid(grid: number[][], x: number, z: number, spacing: number): number {
-  const maxX = grid.length - 1;
-  const maxZ = grid[0].length - 1;
-  const gridX = Math.min(maxX - 1, Math.floor(x / spacing));
-  const gridZ = Math.min(maxZ - 1, Math.floor(z / spacing));
-  const tx = smoothStep((x - gridX * spacing) / spacing);
-  const tz = smoothStep((z - gridZ * spacing) / spacing);
-  const a = grid[gridX][gridZ] * (1 - tx) + grid[gridX + 1][gridZ] * tx;
-  const b = grid[gridX][gridZ + 1] * (1 - tx) + grid[gridX + 1][gridZ + 1] * tx;
-  return a * (1 - tz) + b * tz;
-}
-
-function biomeAt(x: number, z: number, height: number): 'desert' | 'plains' | 'snow' {
-  if (x < 19 && z > 27 && !(Math.abs(x - 32) < 10 && Math.abs(z - 32) < 10)) return 'desert';
-  if ((x > 41 && z < 28) || (height >= 15 && x > 28)) return 'snow';
-  return 'plains';
-}
-
-function makeWorld(rng: () => number): Uint8Array {
-  const blocks = new Uint8Array(WORLD_W * WORLD_D * WORLD_H);
-  const heights: number[][] = Array.from({ length: WORLD_W }, () => Array<number>(WORLD_D).fill(10));
-
-  // Broad control points plus a smaller, softer detail grid produce connected hills
-  // rather than independently randomized columns with abrupt 1–3 block spikes.
-  const macroSpacing = 8;
-  const detailSpacing = 4;
-  const macro: number[][] = Array.from(
-    { length: Math.ceil(WORLD_W / macroSpacing) + 1 },
-    () => Array<number>(Math.ceil(WORLD_D / macroSpacing) + 1).fill(0),
-  );
-  const detail: number[][] = Array.from(
-    { length: Math.ceil(WORLD_W / detailSpacing) + 1 },
-    () => Array<number>(Math.ceil(WORLD_D / detailSpacing) + 1).fill(0),
-  );
-  for (let gx = 0; gx < macro.length; gx++) {
-    for (let gz = 0; gz < macro[gx].length; gz++) macro[gx][gz] = Math.floor(rng() * 7) - 3;
-  }
-  for (let gx = 0; gx < detail.length; gx++) {
-    for (let gz = 0; gz < detail[gx].length; gz++) detail[gx][gz] = Math.floor(rng() * 3) - 1;
-  }
-
-  for (let x = 0; x < WORLD_W; x++) {
-    for (let z = 0; z < WORLD_D; z++) {
-      const broad = sampleHeightGrid(macro, x, z, macroSpacing);
-      const small = sampleHeightGrid(detail, x, z, detailSpacing) * 0.65;
-      const mountainDistance = Math.sqrt((x - 51) * (x - 51) + (z - 15) * (z - 15));
-      const mountain = Math.max(0, 1 - mountainDistance / 23) * 3.2;
-      let h = Math.max(6, Math.min(18, Math.round(10 + broad + small + mountain)));
-
-      // A deliberately flat, safe central clearing for player spawns.
-      const spawnDistance = Math.sqrt((x - 32) * (x - 32) + (z - 32) * (z - 32));
-      if (spawnDistance <= 5) h = 10;
-      else if (spawnDistance < 11) {
-        const blend = smoothStep((spawnDistance - 5) / 6);
-        h = Math.round(10 * (1 - blend) + h * blend);
-      }
-      heights[x][z] = h;
-    }
-  }
-
-  // Limit adjacent terrain heights to one block. The earlier height field looked smooth
-  // at large scale, but rounding could still create 2-block vertical faces that the old
-  // voxel controller could not climb; players would appear to freeze against these faces.
-  // The forward/reverse relaxations are deterministic and preserve the central spawn pad.
-  for (let pass = 0; pass < 4; pass++) {
-    for (let x = 1; x < WORLD_W - 1; x++) {
-      for (let z = 1; z < WORLD_D - 1; z++) {
-        heights[x][z] = Math.min(heights[x][z], heights[x - 1][z] + 1, heights[x][z - 1] + 1);
-      }
-    }
-    for (let x = WORLD_W - 2; x >= 1; x--) {
-      for (let z = WORLD_D - 2; z >= 1; z--) {
-        heights[x][z] = Math.min(heights[x][z], heights[x + 1][z] + 1, heights[x][z + 1] + 1);
-      }
-    }
-  }
-
-  // Build voxels only after the height field has been relaxed. This keeps the visible
-  // terrain and the collision grid in agreement, including the biome surface block.
-  for (let x = 0; x < WORLD_W; x++) {
-    for (let z = 0; z < WORLD_D; z++) {
-      const h = heights[x][z];
-      const biome = biomeAt(x, z, h);
-      for (let y = 0; y <= h; y++) {
-        let type = STONE;
-        if (y === 0) type = BEDROCK;
-        else if (y === h) type = biome === 'desert' ? SAND : biome === 'snow' ? SNOW : GRASS;
-        else if (y >= h - (biome === 'desert' ? 4 : 2)) type = biome === 'desert' ? SAND : DIRT;
-        else if (y < h - 3 && rng() < 0.024) type = COAL_ORE;
-        setBlock(blocks, x, y, z, type);
-      }
-      // A short bedrock rim marks the edge without making a huge artificial wall.
-      if (x === 0 || z === 0 || x === WORLD_W - 1 || z === WORLD_D - 1) {
-        const wallTop = Math.min(WORLD_H - 1, h);
-        for (let y = 1; y <= wallTop; y++) setBlock(blocks, x, y, z, BEDROCK);
-      }
-    }
-  }
-
-  // Forests follow the plains and snowy foothills; deserts stay mostly open.
-  // A spacing check prevents overlapping trunks and giant tangled canopies.
-  const treeCenters: { x: number; z: number }[] = [];
-  for (let x = 4; x < WORLD_W - 4; x++) {
-    for (let z = 4; z < WORLD_D - 4; z++) {
-      const ground = heights[x][z];
-      const biome = biomeAt(x, z, ground);
-      const spawnDistance = Math.sqrt((x - 32) * (x - 32) + (z - 32) * (z - 32));
-      if (spawnDistance < 8) continue;
-      const chance = biome === 'desert' ? 0.002 : biome === 'snow' ? 0.018 : 0.027;
-      if (rng() >= chance) continue;
-      const surface = blockAt(blocks, x, ground, z);
-      if (surface !== GRASS && surface !== SNOW) continue;
-      let tooClose = false;
-      for (const tree of treeCenters) {
-        const dx = tree.x - x, dz = tree.z - z;
-        if (dx * dx + dz * dz < 25) { tooClose = true; break; }
-      }
-      if (tooClose) continue;
-      treeCenters.push({ x, z });
-      const trunkHeight = biome === 'snow' ? 4 + Math.floor(rng() * 3) : 3 + Math.floor(rng() * 3);
-      for (let y = ground + 1; y <= ground + trunkHeight && y < WORLD_H - 2; y++) setBlock(blocks, x, y, z, LOG);
-      const crownY = ground + trunkHeight;
-      const radius = biome === 'snow' ? 2 : 2;
-      for (let dx = -radius; dx <= radius; dx++) {
-        for (let dz = -radius; dz <= radius; dz++) {
-          for (let dy = -2; dy <= 2; dy++) {
-            if (Math.abs(dx) + Math.abs(dz) + Math.max(0, dy) > (biome === 'snow' ? 4 : 5)) continue;
-            if (dx === 0 && dz === 0 && dy <= 0) continue;
-            const tx = x + dx, ty = crownY + dy, tz = z + dz;
-            if (inside(tx, ty, tz) && tx > 0 && tx < WORLD_W - 1 && tz > 0 && tz < WORLD_D - 1 && blockAt(blocks, tx, ty, tz) === AIR) setBlock(blocks, tx, ty, tz, LEAVES);
-          }
-        }
-      }
-    }
-  }
-
-  // Small underground cave pockets; never punch through bedrock or the spawn clearing.
-  for (let cave = 0; cave < 14; cave++) {
-    const cx = 5 + Math.floor(rng() * (WORLD_W - 10));
-    const cz = 5 + Math.floor(rng() * (WORLD_D - 10));
-    const spawnDistance = Math.sqrt((cx - 32) * (cx - 32) + (cz - 32) * (cz - 32));
-    if (spawnDistance < 10) continue;
-    const cy = 3 + Math.floor(rng() * 5);
-    const radius = 2 + Math.floor(rng() * 2);
-    for (let dx = -radius; dx <= radius; dx++) {
-      for (let dz = -radius; dz <= radius; dz++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          if (dx * dx + dz * dz + dy * dy * 2 > radius * radius) continue;
-          const tx = cx + dx, ty = cy + dy, tz = cz + dz;
-          if (ty > 0 && blockAt(blocks, tx, ty, tz) === STONE) setBlock(blocks, tx, ty, tz, AIR);
-        }
-      }
-    }
-  }
-  return blocks;
+function makeWorld(rng: () => number): TerrainWorld {
+  // The seed is public to all predicted worlds, so every client generates the same chunk
+  // from its world coordinates without depending on chunk load order.
+  const seed = Math.max(1, Math.floor(rng() * 0x7ffffffe));
+  return { seed, modified: {}, versions: {} };
 }
 
 
@@ -711,11 +595,11 @@ function collisionFacePoints(x: number, y: number, z: number, face: number): Vox
   return [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]];
 }
 
-function createTerrainChunkCollider(world: RapierWorld, blocks: Uint8Array, chunkX: number, chunkZ: number): number {
+function createTerrainChunkCollider(world: RapierWorld, blocks: TerrainWorld, chunkX: number, chunkZ: number): number {
   const startX = chunkX * CHUNK_SIZE;
-  const endX = Math.min(startX + CHUNK_SIZE, WORLD_W);
+  const endX = startX + CHUNK_SIZE;
   const startZ = chunkZ * CHUNK_SIZE;
-  const endZ = Math.min(startZ + CHUNK_SIZE, WORLD_D);
+  const endZ = startZ + CHUNK_SIZE;
   const vertices: number[] = [];
   const indices: number[] = [];
   // A compact vertex index only for this chunk. Neighbouring chunks are separate
@@ -736,8 +620,7 @@ function createTerrainChunkCollider(world: RapierWorld, blocks: Uint8Array, chun
   };
   const neighborOffsets: VoxelPoint[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
-  // Build only this 8x8 vertical slice. Editing one block now rebuilds at most
-  // its chunk and edge neighbours instead of the entire 64x64 world mesh.
+  // Build one 8x8 vertical slice. Only chunks near dropped items receive Rapier terrain colliders.
   for (let y = 0; y < WORLD_H; y++) {
     for (let z = startZ; z < endZ; z++) {
       for (let x = startX; x < endX; x++) {
@@ -768,23 +651,78 @@ function createTerrainChunkCollider(world: RapierWorld, blocks: Uint8Array, chun
 }
 
 function refreshTerrainColliders(state: ModdcraftState, world: RapierWorld): void {
-  // Collision geometry follows the dirty versions of the render chunks. Player
-  // movement never touches these colliders, so chunk seams cannot kick/teleport
-  // the player; the colliders are for physical dropped items only.
-  for (let chunkZ = 0; chunkZ < CHUNKS_PER_AXIS; chunkZ++) {
-    for (let chunkX = 0; chunkX < CHUNKS_PER_AXIS; chunkX++) {
-      const i = chunkZ * CHUNKS_PER_AXIS + chunkX;
-      if (state.physicsChunkVersions[i] === state.chunkVersions[i]) continue;
-      const oldHandle = state.physicsChunkHandles[i];
-      if (oldHandle >= 0) {
-        const oldCollider = world.getCollider(oldHandle);
-        if (oldCollider) world.removeCollider(oldCollider, true);
+  // The player controller collides through voxel queries. Rapier terrain meshes are only
+  // needed around dropped items; neighbour chunks are added only when a drop nears a seam.
+  const wanted = new Set<string>();
+  for (const drop of state.drops) {
+    const cx = Math.floor(drop.x / CHUNK_SIZE);
+    const cz = Math.floor(drop.z / CHUNK_SIZE);
+    const localX = drop.x - cx * CHUNK_SIZE;
+    const localZ = drop.z - cz * CHUNK_SIZE;
+    const xs = [cx];
+    const zs = [cz];
+    if (localX < 1) xs.push(cx - 1);
+    else if (localX > CHUNK_SIZE - 1) xs.push(cx + 1);
+    if (localZ < 1) zs.push(cz - 1);
+    else if (localZ > CHUNK_SIZE - 1) zs.push(cz + 1);
+    for (const chunkX of xs) {
+      for (const chunkZ of zs) {
+        const key = terrainChunkKey(chunkX, chunkZ);
+        wanted.add(key);
+        terrainChunk(state.blocks, chunkX, chunkZ);
       }
-      state.physicsChunkHandles[i] = createTerrainChunkCollider(world, state.blocks, chunkX, chunkZ);
-      state.physicsChunkVersions[i] = state.chunkVersions[i];
     }
   }
+
+  for (const key of Object.keys(state.physicsChunkHandles)) {
+    if (wanted.has(key)) continue;
+    const handle = state.physicsChunkHandles[key];
+    if (handle >= 0) {
+      const oldCollider = world.getCollider(handle);
+      if (oldCollider) world.removeCollider(oldCollider, true);
+    }
+    delete state.physicsChunkHandles[key];
+    delete state.physicsChunkVersions[key];
+  }
+
+  for (const key of Array.from(wanted).sort()) {
+    const version = state.blocks.versions[key] || 0;
+    const oldHandle = state.physicsChunkHandles[key];
+    if (oldHandle !== undefined && oldHandle >= 0 && state.physicsChunkVersions[key] === version) continue;
+    if (oldHandle !== undefined && oldHandle >= 0) {
+      const oldCollider = world.getCollider(oldHandle);
+      if (oldCollider) world.removeCollider(oldCollider, true);
+    }
+    const [chunkX, chunkZ] = key.split(',').map(Number);
+    const handle = createTerrainChunkCollider(world, state.blocks, chunkX, chunkZ);
+    if (handle >= 0) state.physicsChunkHandles[key] = handle;
+    else delete state.physicsChunkHandles[key];
+    state.physicsChunkVersions[key] = version;
+  }
 }
+
+function pruneWorldChunks(state: ModdcraftState): void {
+  // Keep a small rolling terrain cache around all players and drops. Edits are persisted
+  // separately, so far-away chunks can be regenerated without losing placed/mined blocks.
+  const keep = new Set<string>();
+  const addArea = (x: number, z: number, radius: number) => {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) keep.add(terrainChunkKey(cx + dx, cz + dz));
+    }
+  };
+  for (const id of Object.keys(state.players).sort()) {
+    const p = state.players[id];
+    addArea(p.x, p.z, 2);
+  }
+  for (const drop of state.drops) addArea(drop.x, drop.z, 2);
+  const chunkCache = getTerrainChunkCache(state.blocks);
+  for (const key of chunkCache.keys()) {
+    if (!keep.has(key) && state.physicsChunkHandles[key] === undefined) chunkCache.delete(key);
+  }
+}
+
 function createPlayerBody(world: RapierWorld, p: Player): number {
   // The voxel controller below is the one authoritative player collision system.
   // A Rapier capsule here only added redundant contact generation against every
@@ -852,13 +790,14 @@ function miningTicks(block: number, held: number): number {
   else if (block === GRASS || block === DIRT || block === SAND) ticksAt30Hz = 9;
   else if (block === SNOW) ticksAt30Hz = 6;
   else if (block === LOG) ticksAt30Hz = held === WOODEN_PICKAXE || held === STONE_PICKAXE ? 14 : 22;
-  else if (block === STONE || block === COAL_ORE) ticksAt30Hz = held === STONE_PICKAXE ? 22 : 48;
+  else if (block === STONE) ticksAt30Hz = held === STONE_PICKAXE ? 18 : held === WOODEN_PICKAXE ? 30 : 48;
+  else if (block === COAL_ORE) ticksAt30Hz = held === STONE_PICKAXE ? 22 : 36;
   else if (block === PLANKS || block === CRAFTING_TABLE) ticksAt30Hz = 15;
   else if (block === STONE_BRICKS) ticksAt30Hz = held === STONE_PICKAXE ? 24 : 52;
   return Math.max(1, Math.round(ticksAt30Hz * TICK_RATE / 30));
 }
 
-function groundedOnVoxel(blocks: Uint8Array, x: number, y: number, z: number, verticalVelocity: number): boolean {
+function groundedOnVoxel(blocks: TerrainWorld, x: number, y: number, z: number, verticalVelocity: number): boolean {
   // Never call a player "grounded" while rising. Check only the thin voxel layer
   // below the feet, rather than testing the whole player AABB (which also reports
   // side walls as support and can make jump eligibility flicker at block edges).
@@ -880,7 +819,7 @@ const PLAYER_GRAVITY = 28;
 const PLAYER_TERMINAL_SPEED = 32;
 const VOXEL_MOVE_SUBSTEP = 0.04;
 
-function hasWalkableStepSupport(blocks: Uint8Array, x: number, feetY: number, z: number): boolean {
+function hasWalkableStepSupport(blocks: TerrainWorld, x: number, feetY: number, z: number): boolean {
   const supportY = Math.floor(feetY - 0.035);
   const minX = Math.floor(x - PLAYER_RADIUS + 0.001);
   const maxX = Math.floor(x + PLAYER_RADIUS - 0.001);
@@ -903,7 +842,7 @@ type VoxelMoveResult = {
 };
 
 function movePlayerOnVoxels(
-  blocks: Uint8Array,
+  blocks: TerrainWorld,
   x: number, y: number, z: number,
   dx: number, dy: number, dz: number,
   canOccupyPosition?: (x: number, y: number, z: number) => boolean,
@@ -987,10 +926,9 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.19',
-  // Predict the shared world so remote-player motion starts from the latest received inputs,
-  // rather than waiting for the SDK's self-only remote playout interpolation. This costs more
-  // CPU and can produce corrections if the room disagrees, so keep the simulation at 20 Hz.
+  version: '0.1-alpha.20',
+  // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
+  // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
   tickRate: TICK_RATE,
   maxPlayers: 16,
@@ -1012,9 +950,8 @@ export default defineSim({
       blocks: makeWorld(() => ctx.rng()),
       players: {},
       drops: [],
-      chunkVersions: Array<number>(CHUNKS_PER_AXIS * CHUNKS_PER_AXIS).fill(0),
-      physicsChunkHandles: Array<number>(CHUNKS_PER_AXIS * CHUNKS_PER_AXIS).fill(-1),
-      physicsChunkVersions: Array<number>(CHUNKS_PER_AXIS * CHUNKS_PER_AXIS).fill(-1),
+      physicsChunkHandles: {},
+      physicsChunkVersions: {},
       nextDropId: 1,
       time: 0,
     };
@@ -1023,15 +960,14 @@ export default defineSim({
   },
 
   join(state, id, ctx, info) {
-    let sx = 32;
-    let sz = 32;
+    let sx = 0;
+    let sz = 0;
     // Spawn near the flat central clearing, avoiding other players.
     for (let radius = 0; radius < 12; radius++) {
       let found = false;
       for (let dx = -radius; dx <= radius && !found; dx++) {
         for (let dz = -radius; dz <= radius && !found; dz++) {
-          const x = 32 + dx, z = 32 + dz;
-          if (x < 2 || x >= WORLD_W - 2 || z < 2 || z >= WORLD_D - 2) continue;
+          const x = dx, z = dz;
           const y = highestBlock(state.blocks, x, z) + 1;
           // Player iteration in the deterministic sim must use a stable order across engines.
           const occupiedByPlayer = Object.keys(state.players).sort().some((otherId) => {
@@ -1127,7 +1063,7 @@ export default defineSim({
       if (p.actionCooldown > 0) p.actionCooldown--;
       if (p.hurtCooldown > 0) p.hurtCooldown--;
 
-      // One hunger point every 60 seconds at 60 simulation ticks per second.
+      // One hunger point every 60 seconds at the actual room tick rate.
       p.hungerTimer++;
       if (p.hungerTimer >= TICK_RATE * 60) {
         p.hungerTimer = 0;
@@ -1230,21 +1166,26 @@ export default defineSim({
             p.mineX = hit.x; p.mineY = hit.y; p.mineZ = hit.z; p.mineBlock = hit.type; p.mineProgress = 0;
           }
           const held = selectedItem(p);
-          const hasPickaxe = held === WOODEN_PICKAXE || held === STONE_PICKAXE;
-          if ((hit.type === STONE || hit.type === COAL_ORE) && !hasPickaxe) {
+          const hasWoodenPickaxe = held === WOODEN_PICKAXE;
+          const hasStonePickaxe = held === STONE_PICKAXE;
+          const hasPickaxe = hasWoodenPickaxe || hasStonePickaxe;
+          if (hit.type === COAL_ORE && !hasPickaxe) {
             p.mineProgress = 0;
-            if (state.time % TICK_RATE === 0) setNotice(p, 'You need a pickaxe for stone and coal ore', state.time);
+            if (state.time % TICK_RATE === 0) setNotice(p, 'You need a pickaxe for coal ore', state.time);
           } else {
-            const requiredTicks = miningTicks(hit.type, held);
+            // Stone can be broken by hand, but it takes 8 seconds and yields no stone item.
+            const handMiningStone = hit.type === STONE && !hasPickaxe;
+            const requiredTicks = handMiningStone ? TICK_RATE * 8 : miningTicks(hit.type, held);
             p.mineProgress = Math.min(1, p.mineProgress + 1 / requiredTicks);
             if (p.mineProgress >= 1) {
-              const drop = dropFor(hit.type);
+              const drop = handMiningStone ? AIR : dropFor(hit.type);
               setWorldBlock(state, hit.x, hit.y, hit.z, AIR);
               if (drop !== AIR) spawnDrop(state, ctx.physics, drop, hit.x, hit.y, hit.z, () => ctx.rng());
               if (hit.type === LEAVES && ctx.rng() < 0.16) {
                 spawnDrop(state, ctx.physics, APPLE, hit.x, hit.y, hit.z, () => ctx.rng());
               }
-              setNotice(p, `Broke ${hit.type === COAL_ORE ? 'coal ore' : hit.type === LOG ? 'wood' : 'block'} — collect the drop`, state.time);
+              const message = handMiningStone ? 'Stone broken by hand — no drop' : `Broke ${hit.type === COAL_ORE ? 'coal ore' : hit.type === LOG ? 'wood' : 'block'} — collect the drop`;
+              setNotice(p, message, state.time);
               p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
             }
           }
@@ -1303,7 +1244,7 @@ export default defineSim({
         p.fallTop = p.y;
       }
       if (p.health <= 0 || p.y < -5) {
-        const sx = 32, sz = 32;
+        const sx = 0, sz = 0;
         const sy = highestBlock(state.blocks, sx, sz) + 1;
         p.x = sx + 0.5; p.y = sy; p.z = sz + 0.5;
         p.vx = 0; p.vy = 0; p.vz = 0;
@@ -1362,6 +1303,7 @@ export default defineSim({
       }
     }
     state.drops = remainingDrops;
+    pruneWorldChunks(state);
   },
 
   fingerprint(state, id, { physics }) {
@@ -1373,10 +1315,11 @@ export default defineSim({
   render(state) {
     // Expose only plain state data. Physics handles remain internal; positions are copied above.
     return {
-      blocks: state.blocks,
+      worldSeed: state.blocks.seed,
+      modifiedChunks: state.blocks.modified,
+      chunkVersions: state.blocks.versions,
       players: state.players,
       drops: state.drops,
-      chunkVersions: state.chunkVersions,
       time: state.time,
     };
   },
