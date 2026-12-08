@@ -239,7 +239,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft MOTION/FREEZE FIX C10 — profiler starting…';
+profilerPanel.textContent = 'Moddcraft SMOOTH RENDER C11 — profiler starting…';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -284,7 +284,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `MOTION/FREEZE FIX C10 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `SMOOTH RENDER C11 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `LONG TASKS ${longTasksSinceSample} (max ${maxLongTaskMsSinceSample.toFixed(1)} ms) | JS HEAP ${heapText}`;
     rafFramesSinceSample = 0;
@@ -369,6 +369,24 @@ const game = await playInWorker({
 
 const localPlayerId = game.player;
 controlsReady = true;
+
+// The room advances the simulation at 20 Hz, but the browser can render at 60–144 Hz.
+// Keep state collection/UI updates on the SDK callback and render the latest immutable
+// snapshot on requestAnimationFrame. This lets the renderer's time-based correction
+// offsets advance every display frame instead of only once per simulation callback.
+let latestRenderState: RenderState | null = null;
+function smoothRenderFrame(): void {
+  const current = latestRenderState;
+  if (current) {
+    const drawStartedAt = performance.now();
+    renderer.draw(current, localPlayerId, { yaw, pitch });
+    lastDrawMs = performance.now() - drawStartedAt;
+    maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
+  }
+  requestAnimationFrame(smoothRenderFrame);
+}
+requestAnimationFrame(smoothRenderFrame);
+
 game.onFrame(({ state, self }) => {
   const merged = mergeSelf(state, self, 'players', localPlayerId) as unknown as RenderState | null;
   if (!merged || !merged.players) return;
@@ -383,13 +401,10 @@ game.onFrame(({ state, self }) => {
     if (tickDelta > 0 && tickDelta < 1000) simTicksSinceSample += tickDelta;
   }
   lastObservedSimTick = lastStateTick;
-
-  // Modd.io onFrame already delivers screen-frame-interpolated state. Draw this state
-  // once; a second RAF + snapshot interpolation added unnecessary delay and pose jumps.
-  const drawStartedAt = performance.now();
-  renderer.draw(merged, localPlayerId, { yaw, pitch });
-  lastDrawMs = performance.now() - drawStartedAt;
-  maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
+  // Do not render directly from this callback: store the newest read-only snapshot.
+  // smoothRenderFrame draws it at the browser's display refresh rate and advances
+  // correction smoothing during frames where the 20 Hz simulation has not ticked.
+  latestRenderState = merged;
 
   const selectedId = local.slots[local.selected] || 0;
   if (selectedId !== lastPreviewSelected) {

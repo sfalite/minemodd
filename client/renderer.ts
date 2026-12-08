@@ -9,6 +9,7 @@ const CHUNKS = WORLD_W / CHUNK;
 const FOG_NEAR = 30;
 const FOG_FAR = 62;
 const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
+const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay unchanged
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
@@ -27,6 +28,7 @@ type Avatar = {
   lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean;
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
+type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
 
 const BLOCK_COLORS: Record<number, Color> = {
   1: [0.38, 0.67, 0.26], // grass
@@ -240,7 +242,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const blockMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
   const chunks: ChunkCache[] = Array.from({ length: CHUNKS * CHUNKS }, () => ({ mesh: null, version: -1 }));
   const avatars = new Map<string, Avatar>();
-  const dropMeshes = new Map<number, { mesh: THREE.Mesh; item: number }>();
+  const dropMeshes = new Map<number, DropMeshEntry>();
   let canvasWidth = 0;
   let canvasHeight = 0;
   let handAction = false;
@@ -284,7 +286,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
-  function syncDrops(drops: DropView[], now: number) {
+  function syncDrops(drops: DropView[], now: number, dt: number) {
     const visible = new Set<number>();
     for (const drop of drops || []) {
       visible.add(drop.id);
@@ -303,11 +305,36 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         const mesh = new THREE.Mesh(geometry, material);
         mesh.castShadow = false;
         mesh.frustumCulled = true;
-        entry = { mesh, item: drop.item };
+        entry = { mesh, item: drop.item, lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false };
         dropMeshes.set(drop.id, entry);
         scene.add(mesh);
       }
-      entry.mesh.position.set(drop.x, drop.y, drop.z);
+      const target = new THREE.Vector3(drop.x, drop.y, drop.z);
+      if (!entry.hasTarget) {
+        entry.lastTarget.copy(target);
+        entry.visualOffset.set(0, 0, 0);
+        entry.hasTarget = true;
+      } else {
+        const delta = target.distanceTo(entry.lastTarget);
+        if (delta > 0.005 && delta < 2.5) {
+          // Preserve the current visual pose when a physics snapshot advances.
+          entry.visualOffset.set(
+            entry.mesh.position.x - target.x,
+            entry.mesh.position.y - target.y,
+            entry.mesh.position.z - target.z,
+          );
+        } else if (delta >= 2.5) {
+          // Newly collected/respawned/relocated drops should not glide across the map.
+          entry.visualOffset.set(0, 0, 0);
+        }
+      }
+      entry.visualOffset.multiplyScalar(Math.exp(-dt * VISUAL_CORRECTION_RATE));
+      entry.mesh.position.set(
+        target.x + entry.visualOffset.x,
+        target.y + entry.visualOffset.y,
+        target.z + entry.visualOffset.z,
+      );
+      entry.lastTarget.copy(target);
       entry.mesh.rotation.set(0.25, now * 0.0016 + drop.id * 0.47, 0.15);
     }
     for (const [id, entry] of dropMeshes) {
@@ -357,14 +384,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         avatar.visualOffset.set(0, 0, 0);
         avatar.hasTarget = true;
       }
-      avatar.visualOffset.multiplyScalar(Math.exp(-dt * 28));
+      avatar.visualOffset.multiplyScalar(Math.exp(-dt * VISUAL_CORRECTION_RATE));
       avatar.root.position.set(
         target.x + avatar.visualOffset.x,
         target.y + avatar.visualOffset.y,
         target.z + avatar.visualOffset.z,
       );
       avatar.lastTarget.copy(target);
-      avatar.root.rotation.y = -p.yaw;
+      const desiredYaw = -p.yaw;
+      const yawDelta = Math.atan2(Math.sin(desiredYaw - avatar.root.rotation.y), Math.cos(desiredYaw - avatar.root.rotation.y));
+      avatar.root.rotation.y += yawDelta * (1 - Math.exp(-dt * 20));
       const movement = p.move ? Math.min(1, Math.hypot(p.move[0], p.move[1])) : 0;
       const walking = movement > 0.04 && p.grounded !== false ? movement : 0;
       avatar.walkPhase += dt * (5 + walking * 9);
@@ -424,7 +453,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       localVisualOffset.set(0, 0, 0);
       hasLocalTarget = true;
     }
-    localVisualOffset.multiplyScalar(Math.exp(-dt * 28));
+    localVisualOffset.multiplyScalar(Math.exp(-dt * VISUAL_CORRECTION_RATE));
     const visualX = targetPosition.x + localVisualOffset.x;
     const visualY = targetPosition.y + localVisualOffset.y;
     const visualZ = targetPosition.z + localVisualOffset.z;
@@ -464,7 +493,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
 
     syncAvatars(state.players, localPlayerId, dt);
-    syncDrops(state.drops || [], now);
+    syncDrops(state.drops || [], now, dt);
     renderer.render(scene, camera);
   }
 
