@@ -9,7 +9,7 @@ type PlayerView = {
 
 const DAY_TICKS = 24_000;
 const LOG = 4, PLANKS = 9, CRAFTING_TABLE = 10, STICKS = 13, COAL = 12, SAND = 6, COBBLESTONE = 41, SANDSTONE = 40, STONE_BRICKS = 11, TORCH = 45, FURNACE = 47;
-type InventoryAction = (from: number, to: number) => void;
+type InventoryAction = (from: number, to: number, mode?: number) => void;
 
 function countItem(p: PlayerView, id: number): number {
   let count = 0;
@@ -17,47 +17,51 @@ function countItem(p: PlayerView, id: number): number {
   return count;
 }
 
-function craftPreview(grid: number[], tableMode = false): { item: number; amount: number } | null {
+function craftPreview(grid: number[], tableMode = false, counts: number[] = []): { item: number; amount: number } | null {
+  const make = (item: number, perRecipe: number, consumed: number[]): { item: number; amount: number } | null => {
+    const runs = consumed.length ? Math.max(0, Math.min(...consumed.map((index) => Math.floor(counts[index] ?? 1)))) : 1;
+    return runs > 0 ? { item, amount: perRecipe * runs } : null;
+  };
   const size = tableMode ? 9 : 4;
   const active = grid.slice(0, size);
   const occupied = active.map((id, index) => id > 0 ? index : -1).filter((index) => index >= 0);
-  if (occupied.length === 1 && active[occupied[0]] === LOG) return { item: PLANKS, amount: 4 };
+  if (occupied.length === 1 && active[occupied[0]] === LOG) return make(PLANKS, 4, [occupied[0]]);
   const starts = tableMode ? [0, 1, 3, 4] : [0];
   for (const topLeft of starts) {
     const row = tableMode ? Math.floor(topLeft / 3) : 0;
     const col = tableMode ? topLeft % 3 : 0;
     const cells = tableMode ? [row * 3 + col, row * 3 + col + 1, (row + 1) * 3 + col, (row + 1) * 3 + col + 1] : [0, 1, 2, 3];
-    if (occupied.length === 4 && cells.every((index) => active[index] === PLANKS)) return { item: CRAFTING_TABLE, amount: 1 };
+    if (occupied.length === 4 && cells.every((index) => active[index] === PLANKS)) return make(CRAFTING_TABLE, 1, cells);
   }
   if (occupied.length === 2 && occupied.every((index) => active[index] === PLANKS)) {
     const [a, b] = occupied;
     const width = tableMode ? 3 : 2;
-    if ((Math.floor(a / width) === Math.floor(b / width) && Math.abs(a - b) === 1) || Math.abs(a - b) === width) return { item: STICKS, amount: 4 };
+    if ((Math.floor(a / width) === Math.floor(b / width) && Math.abs(a - b) === 1) || Math.abs(a - b) === width) return make(STICKS, 4, [a, b]);
   }
   if (occupied.length === 2) {
     const coalIndex = occupied.find((index) => active[index] === COAL);
     const stickIndex = occupied.find((index) => active[index] === STICKS);
     const width = tableMode ? 3 : 2;
-    if (coalIndex !== undefined && stickIndex !== undefined && Math.abs(coalIndex - stickIndex) === width && Math.floor(coalIndex / width) < Math.floor(stickIndex / width)) return { item: TORCH, amount: 4 };
+    if (coalIndex !== undefined && stickIndex !== undefined && Math.abs(coalIndex - stickIndex) === width && Math.floor(coalIndex / width) < Math.floor(stickIndex / width)) return make(TORCH, 4, [coalIndex, stickIndex]);
   }
   if (occupied.length === 4) {
     const starts = tableMode ? [0, 1, 3, 4] : [0];
     for (const topLeft of starts) {
       const row = tableMode ? Math.floor(topLeft / 3) : 0, col = tableMode ? topLeft % 3 : 0;
       const cells = tableMode ? [row*3+col, row*3+col+1, (row+1)*3+col, (row+1)*3+col+1] : [0,1,2,3];
-      if (cells.every((index) => active[index] === COBBLESTONE)) return { item: STONE_BRICKS, amount: 4 };
-      if (cells.every((index) => active[index] === SAND)) return { item: SANDSTONE, amount: 4 };
+      if (cells.every((index) => active[index] === COBBLESTONE)) return make(STONE_BRICKS, 4, cells);
+      if (cells.every((index) => active[index] === SAND)) return make(SANDSTONE, 4, cells);
     }
   }
   if (tableMode && occupied.length === 8) {
     const ring = [0,1,2,3,5,6,7,8];
-    if (ring.every((index) => active[index] === COBBLESTONE) && active[4] === 0) return { item: FURNACE, amount: 1 };
+    if (ring.every((index) => active[index] === COBBLESTONE) && active[4] === 0) return make(FURNACE, 1, ring);
   }
   if (tableMode && occupied.length === 5) {
     const woodPick = active[0] === PLANKS && active[1] === PLANKS && active[2] === PLANKS && active[4] === STICKS && active[7] === STICKS;
     const stonePick = active[0] === COBBLESTONE && active[1] === COBBLESTONE && active[2] === COBBLESTONE && active[4] === STICKS && active[7] === STICKS;
-    if (woodPick) return { item: 14, amount: 1 };
-    if (stonePick) return { item: 15, amount: 1 };
+    if (woodPick) return make(14, 1, [0, 1, 2, 4, 7]);
+    if (stonePick) return make(15, 1, [0, 1, 2, 4, 7]);
   }
   return null;
 }
@@ -91,6 +95,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   let open = false;
   let tableMode = false;
   let selectedAddress: number | null = null;
+  let selectedAddressIsSource = false;
   let latestPlayerView: PlayerView | null = null;
   let deathVisible = false;
   const deathScreen = document.createElement('div');
@@ -182,8 +187,8 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   }
   function handleAddressClick(address: number): void {
     if (!open) return;
-    if (selectedAddress === null) { selectedAddress = address; refreshSelection(); return; }
-    if (selectedAddress === address) { selectedAddress = null; refreshSelection(); return; }
+    if (selectedAddress === null) { selectedAddress = address; selectedAddressIsSource = false; refreshSelection(); return; }
+    if (selectedAddress === address) { selectedAddress = null; selectedAddressIsSource = false; refreshSelection(); return; }
     // Support both directions: click an item then its destination, or choose an empty
     // destination first and then click the occupied source (useful for the crafting grid).
     const slotInfo = (slot: number): { id: number; count: number } => {
@@ -194,9 +199,16 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     };
     const first = slotInfo(selectedAddress);
     const second = slotInfo(address);
-    if ((first.id === 0 || first.count <= 0) && second.id > 0 && second.count > 0) onInventoryAction(address, selectedAddress);
-    else onInventoryAction(selectedAddress, address);
-    selectedAddress = null; refreshSelection();
+    if ((first.id === 0 || first.count <= 0) && second.id > 0 && second.count > 0) {
+      onInventoryAction(address, selectedAddress, 1);
+      selectedAddress = address;
+      selectedAddressIsSource = true;
+    } else {
+      onInventoryAction(selectedAddress, address, 1);
+      // Keep the source selected so repeated clicks distribute one item at a time.
+      selectedAddressIsSource = true;
+    }
+    refreshSelection();
   }
   function attachDragAndDrop(button: HTMLButtonElement, address: number): void {
     button.draggable = true;
@@ -208,6 +220,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
         : { id: latestPlayerView.craftSlots?.[source - 36] || 0, count: latestPlayerView.craftCounts?.[source - 36] || 0 };
       if (info.id <= 0 || info.count <= 0) { event.preventDefault(); return; }
       selectedAddress = source;
+      selectedAddressIsSource = true;
       refreshSelection();
       if (event.dataTransfer) {
         event.dataTransfer.setData('text/plain', String(source));
@@ -226,13 +239,14 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
         onInventoryAction(source, address);
       }
       selectedAddress = null;
+      selectedAddressIsSource = false;
       refreshSelection();
     });
   }
   craftOutput.draggable = true;
   craftOutput.addEventListener('dragstart', (event) => {
     if (!open) { event.preventDefault(); return; }
-    const output = craftPreview(latestPlayerView?.craftSlots || [], tableMode);
+    const output = craftPreview(latestPlayerView?.craftSlots || [], tableMode, latestPlayerView?.craftCounts || []);
     if (!output) { event.preventDefault(); return; }
     if (event.dataTransfer) { event.dataTransfer.setData('text/plain', String(tableMode ? 45 : 40)); event.dataTransfer.effectAllowed = 'copy'; }
   });
@@ -246,7 +260,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   craftOutput.addEventListener('click', (event) => {
     event.preventDefault(); event.stopPropagation();
     if (!open) return;
-    selectedAddress = null; refreshSelection();
+    selectedAddress = null; selectedAddressIsSource = false; refreshSelection();
     onInventoryAction(tableMode ? 45 : 40, 0);
   });
 
@@ -260,7 +274,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       // Inventory is an interactive UI: release the captured mouse immediately so slots can be clicked.
       try { document.exitPointerLock(); } catch { /* Some embedded browsers may already have released it. */ }
     }
-    if (!open) { selectedAddress = null; refreshSelection(); }
+    if (!open) { selectedAddress = null; selectedAddressIsSource = false; refreshSelection(); }
     if (wasOpen && !open) onCloseInventory();
   };
   function setCraftingTableMode(value: boolean): void {
@@ -307,6 +321,12 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
 
   function update(p: PlayerView, fps: number, time: number) {
     latestPlayerView = p;
+    if (selectedAddress !== null && selectedAddressIsSource) {
+      const address = selectedAddress;
+      const item = address < 36 ? (p.slots[address] || 0) : (p.craftSlots?.[address - 36] || 0);
+      const count = address < 36 ? (p.counts[address] || 0) : (p.craftCounts?.[address - 36] || 0);
+      if (item <= 0 || count <= 0) { selectedAddress = null; selectedAddressIsSource = false; refreshSelection(); }
+    }
     const shouldShowDeath = !!p.dead;
     if (shouldShowDeath !== deathVisible) {
       deathVisible = shouldShowDeath;
@@ -332,7 +352,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       setButtonItem(gridSlots[i], itemId, p.craftCounts?.[i] || 0);
       gridSlots[i].draggable = open && (tableMode || i < 4) && itemId > 0 && (p.craftCounts?.[i] || 0) > 0;
     }
-    const output = craftPreview(p.craftSlots || [], tableMode);
+    const output = craftPreview(p.craftSlots || [], tableMode, p.craftCounts || []);
     craftOutput.draggable = open && !!output;
     setButtonItem(craftOutput, output?.item || 0, output?.amount || 0);
     craftOutput.classList.toggle('craft-ready', !!output);

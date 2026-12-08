@@ -49,7 +49,9 @@ type PlayerView = {
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
-type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; chunkVersions: Record<string, number>; time: number };
+type AnimalDeathView = { eventId: number; animalId: number; kind: AnimalView['kind']; x: number; y: number; z: number; yaw: number; time: number };
+type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
+type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; animalDeathEvents?: AnimalDeathView[]; chunkVersions: Record<string, number>; breakEvents?: BreakEventView[]; time: number };
 type LookAngles = { yaw: number; pitch: number };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number; signature: string };
 type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
@@ -60,11 +62,18 @@ type Avatar = {
   root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
   leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number; baseColors: number[];
   lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean; lastNotice: string;
-  heldRoot: THREE.Group; heldMesh: THREE.Mesh | null; heldItemId: number;
+  heldRoot: THREE.Group; heldObject: THREE.Group | null; heldItemId: number;
+  deathStartedAt: number; deathWasDead: boolean; deathSequenceActive: boolean; deathEffectSpawned: boolean;
+  deathOrigin: THREE.Vector3; deathDirection: number; deathYaw: number;
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 type DropMeshEntry = { root: THREE.Group; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
-type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Object3D[]; baseColors: number[]; navHeading: { x: number; z: number } | null; lastNavAt: number };
+type AnimalMeshEntry = {
+  root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
+  legs: THREE.Object3D[]; baseColors: number[]; navHeading: { x: number; z: number } | null; lastNavAt: number;
+  deathStartedAt: number; deathSequenceActive: boolean; deathEffectSpawned: boolean; deathOrigin: THREE.Vector3;
+  deathDirection: number; deathYaw: number; deathEventId: number;
+};
 type AnimalSteeringAgent = { vehicle: Vehicle; target: YukaVector3; arrive: ArriveBehavior };
 
 const BLOCK_COLORS: Record<number, Color> = {
@@ -438,7 +447,9 @@ function createAvatar(id: string): Avatar {
     root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0,
     baseColors: [shirt.color.getHex(), skin.color.getHex(), pants.color.getHex()],
     lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false, lastNotice: '',
-    heldRoot, heldMesh: null, heldItemId: 0,
+    heldRoot, heldObject: null, heldItemId: 0,
+    deathStartedAt: -1, deathWasDead: false, deathSequenceActive: false, deathEffectSpawned: false,
+    deathOrigin: new THREE.Vector3(), deathDirection: 1, deathYaw: 0,
   };
 }
 
@@ -611,63 +622,60 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   blockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();
   const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true });
-  const heldItemTextures = new Map<number, THREE.CanvasTexture>();
-  function heldTexture(itemId: number): THREE.CanvasTexture {
-    let texture = heldItemTextures.get(itemId);
-    if (!texture) {
-      texture = new THREE.CanvasTexture(createItemIconCanvas(itemId, 32));
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
-      texture.generateMipmaps = false; texture.needsUpdate = true;
-      heldItemTextures.set(itemId, texture);
+  // Held objects reuse the same actual 3D models as world drops (cubes, tools,
+  // plants and faceted item meshes), rather than flattening non-block items into icon planes.
+  // These are created lazily when a hotbar slot changes, then disposed on replacement.
+  function makeHeldObject(itemId: number): THREE.Group {
+    const object = makeDropObject(itemId);
+    object.userData.itemId = itemId;
+    return object;
+  }
+  function removeHeldObject(rootGroup: THREE.Group, object: THREE.Group | null): void {
+    if (!object) return;
+    rootGroup.remove(object);
+    disposeDropObject(object);
+  }
+  function clearHeldObjects(rootGroup: THREE.Group): void {
+    for (const child of [...rootGroup.children]) {
+      rootGroup.remove(child);
+      if (child instanceof THREE.Group) disposeDropObject(child);
+      else if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        const material = child.material;
+        if (Array.isArray(material)) material.forEach((entry) => entry.dispose()); else material.dispose();
+      }
     }
-    return texture;
-  }
-  const planeHeldItems = new Set([12,13,14,15,16,19,20,22,23,24,25,26,27,28,29,30,45,48,49,54,55]);
-  function makeHeldMesh(itemId: number): THREE.Mesh {
-    const isBlock = itemInfo(itemId).placeable && !planeHeldItems.has(itemId);
-    const geometry = isBlock ? new THREE.BoxGeometry(0.26, 0.26, 0.26) : new THREE.PlaneGeometry(0.30, 0.30);
-    const material = new THREE.MeshLambertMaterial({ map: heldTexture(itemId), transparent: true, alphaTest: 0.04, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.userData.itemId = itemId;
-    mesh.castShadow = false; mesh.receiveShadow = false;
-    if (!isBlock) mesh.rotation.set(0.12, 0.2, -0.12);
-    return mesh;
-  }
-  function removeHeldMesh(rootGroup: THREE.Group, mesh: THREE.Mesh | null): void {
-    if (!mesh) return;
-    rootGroup.remove(mesh);
-    mesh.geometry.dispose();
-    const material = mesh.material;
-    if (Array.isArray(material)) material.forEach((entry) => entry.dispose()); else material.dispose();
   }
   function syncLocalHeldItem(itemId: number): void {
     if (itemId <= 0) {
-      if (heldItemRoot.children.length) {
-        for (const child of [...heldItemRoot.children]) {
-          if (child instanceof THREE.Mesh) removeHeldMesh(heldItemRoot, child);
-        }
-      }
+      clearHeldObjects(heldItemRoot);
       heldItemRoot.visible = false;
       return;
     }
-    const current = heldItemRoot.children.find((child) => child instanceof THREE.Mesh && child.userData.itemId === itemId) as THREE.Mesh | undefined;
+    const current = heldItemRoot.children.find((child) => child instanceof THREE.Group && child.userData.itemId === itemId) as THREE.Group | undefined;
     if (current) { heldItemRoot.visible = true; return; }
-    for (const child of [...heldItemRoot.children]) if (child instanceof THREE.Mesh) removeHeldMesh(heldItemRoot, child);
-    const mesh = makeHeldMesh(itemId);
-    heldItemRoot.add(mesh);
+    clearHeldObjects(heldItemRoot);
+    const object = makeHeldObject(itemId);
+    // First-person held items are slightly larger and tipped toward the camera so their 3D
+    // silhouette is clearly visible next to the hand, including non-placeable tools and food.
+    object.scale.setScalar(1.12);
+    heldItemRoot.add(object);
     heldItemRoot.visible = true;
   }
   function syncAvatarHeldItem(avatar: Avatar, itemId: number): void {
-    if (avatar.heldItemId === itemId && avatar.heldMesh) { avatar.heldMesh.visible = itemId > 0; return; }
-    removeHeldMesh(avatar.heldRoot, avatar.heldMesh);
-    avatar.heldMesh = null;
+    if (avatar.heldItemId === itemId && avatar.heldObject) {
+      avatar.heldObject.visible = itemId > 0;
+      avatar.heldRoot.visible = itemId > 0;
+      return;
+    }
+    removeHeldObject(avatar.heldRoot, avatar.heldObject);
+    avatar.heldObject = null;
     avatar.heldItemId = itemId;
     if (itemId <= 0) { avatar.heldRoot.visible = false; return; }
-    avatar.heldMesh = makeHeldMesh(itemId);
-    avatar.heldRoot.add(avatar.heldMesh);
+    avatar.heldObject = makeHeldObject(itemId);
+    avatar.heldObject.scale.setScalar(0.78);
+    avatar.heldRoot.add(avatar.heldObject);
     avatar.heldRoot.visible = true;
-    if (avatar.heldMesh.geometry instanceof THREE.BoxGeometry) avatar.heldMesh.scale.setScalar(0.75);
   }
   const waterTexture = createWaterTexture();
   const waterMaterial = new THREE.MeshLambertMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
@@ -685,6 +693,221 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const rainMaterial = new THREE.PointsMaterial({ map: rainDropletTexture, color: 0xd9efff, size: 0.26, sizeAttenuation: true, transparent: true, opacity: 0.56, alphaTest: 0.04, depthWrite: false });
   const rainDrops = new THREE.Points(rainGeometry, rainMaterial);
   rainDrops.frustumCulled = false; rainDrops.visible = false; rainDrops.renderOrder = 5; scene.add(rainDrops);
+
+  // Replicated block-break particles are rendered in one Points draw call. Only events in
+  // the simulation snapshot produce particles, so all clients see the same block break.
+  type BreakParticle = { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; maxLife: number; r: number; g: number; b: number };
+  const MAX_BREAK_PARTICLES = 768;
+  const breakParticles: BreakParticle[] = [];
+  const breakPositions = new Float32Array(MAX_BREAK_PARTICLES * 3);
+  const breakColors = new Float32Array(MAX_BREAK_PARTICLES * 3);
+  const breakGeometry = new THREE.BufferGeometry();
+  breakGeometry.setAttribute('position', new THREE.BufferAttribute(breakPositions, 3));
+  breakGeometry.setAttribute('color', new THREE.BufferAttribute(breakColors, 3));
+  breakGeometry.setDrawRange(0, 0);
+  const breakMaterial = new THREE.PointsMaterial({ size: 0.115, vertexColors: true, transparent: true, opacity: 0.94, depthWrite: false, sizeAttenuation: true });
+  const breakPoints = new THREE.Points(breakGeometry, breakMaterial);
+  breakPoints.frustumCulled = false; breakPoints.renderOrder = 6; scene.add(breakPoints);
+  const seenBreakEvents = new Map<string, number>();
+  let lastBreakEventTime = -1;
+
+  function addBlockBreakParticles(event: BreakEventView): void {
+    const base = BLOCK_COLORS[event.block] || [0.62, 0.62, 0.62];
+    for (let i = 0; i < 18; i++) {
+      // Cheap deterministic scatter prevents render-frame randomness from influencing simulation.
+      let h = (Math.imul(event.id + 17, 0x45d9f3b) ^ Math.imul(i + event.block * 13, 0x27d4eb2d)) >>> 0;
+      h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+      const r1 = (h & 0xffff) / 65535;
+      h = Math.imul(h ^ 0x9e3779b9, 0x45d9f3b) >>> 0;
+      const r2 = (h & 0xffff) / 65535;
+      h = Math.imul(h ^ 0x85ebca6b, 0xc2b2ae35) >>> 0;
+      const r3 = (h & 0xffff) / 65535;
+      if (breakParticles.length >= MAX_BREAK_PARTICLES) breakParticles.shift();
+      const shade = 0.78 + r3 * 0.34;
+      breakParticles.push({
+        x: event.x + 0.18 + r1 * 0.64, y: event.y + 0.18 + r2 * 0.64, z: event.z + 0.18 + r3 * 0.64,
+        vx: (r1 - 0.5) * 3.2, vy: 1.1 + r2 * 3.0, vz: (r3 - 0.5) * 3.2,
+        life: 0.42 + r1 * 0.28, maxLife: 0.70, r: Math.min(1, base[0] * shade), g: Math.min(1, base[1] * shade), b: Math.min(1, base[2] * shade),
+      });
+    }
+  }
+
+  function updateBlockBreakParticles(state: RenderState, dt: number): void {
+    for (const event of state.breakEvents || []) {
+      if (state.time - event.time > 12) continue;
+      const key = `${event.id}:${event.time}:${event.x},${event.y},${event.z}`;
+      if (seenBreakEvents.has(key)) continue;
+      seenBreakEvents.set(key, event.time);
+      addBlockBreakParticles(event);
+    }
+    if (state.time !== lastBreakEventTime) {
+      lastBreakEventTime = state.time;
+      for (const [key, eventTime] of seenBreakEvents) {
+        if (state.time - eventTime > 24) seenBreakEvents.delete(key);
+      }
+    }
+    let count = 0;
+    for (let i = breakParticles.length - 1; i >= 0; i--) {
+      const particle = breakParticles[i];
+      particle.life -= dt;
+      if (particle.life <= 0) { breakParticles.splice(i, 1); continue; }
+      particle.x += particle.vx * dt; particle.y += particle.vy * dt; particle.z += particle.vz * dt;
+      particle.vy -= 8.5 * dt;
+    }
+    for (const particle of breakParticles) {
+      if (count >= MAX_BREAK_PARTICLES) break;
+      const offset = count * 3;
+      const fade = Math.min(1, particle.life / Math.max(0.01, particle.maxLife * 0.38));
+      breakPositions[offset] = particle.x; breakPositions[offset + 1] = particle.y; breakPositions[offset + 2] = particle.z;
+      breakColors[offset] = particle.r * fade; breakColors[offset + 1] = particle.g * fade; breakColors[offset + 2] = particle.b * fade;
+      count++;
+    }
+    breakGeometry.setDrawRange(0, count);
+    (breakGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (breakGeometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  // Death is a client-only visual sequence. The authoritative simulation still marks the
+  // player dead immediately; each client animates the last replicated pose for a short time.
+  type DeathParticle = { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; maxLife: number };
+  const MAX_DEATH_PARTICLES = 384;
+  const deathParticles: DeathParticle[] = [];
+  const deathPositions = new Float32Array(MAX_DEATH_PARTICLES * 3);
+  const deathColors = new Float32Array(MAX_DEATH_PARTICLES * 3);
+  const deathGeometry = new THREE.BufferGeometry();
+  deathGeometry.setAttribute('position', new THREE.BufferAttribute(deathPositions, 3));
+  deathGeometry.setAttribute('color', new THREE.BufferAttribute(deathColors, 3));
+  deathGeometry.setDrawRange(0, 0);
+  const deathMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 0.16, vertexColors: true, transparent: true, opacity: 0.98, depthWrite: false, sizeAttenuation: true });
+  const deathPoints = new THREE.Points(deathGeometry, deathMaterial);
+  deathPoints.frustumCulled = false; deathPoints.renderOrder = 7; scene.add(deathPoints);
+
+  function spawnDeathParticles(playerId: string, position: THREE.Vector3): void {
+    let seed = 0x6d2b79f5;
+    for (let i = 0; i < playerId.length; i++) seed = (Math.imul(seed ^ playerId.charCodeAt(i), 0x45d9f3b) + i) | 0;
+    const random = () => {
+      seed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      seed ^= seed + Math.imul(seed ^ (seed >>> 7), 61 | seed);
+      return ((seed ^ (seed >>> 14)) >>> 0) / 4294967296;
+    };
+    // White pixel-like motes appear only after the red body has disappeared.
+    for (let i = 0; i < 30; i++) {
+      if (deathParticles.length >= MAX_DEATH_PARTICLES) deathParticles.shift();
+      const angle = random() * Math.PI * 2;
+      const spread = 0.35 + random() * 0.65;
+      const life = 0.48 + random() * 0.32;
+      deathParticles.push({
+        x: position.x + (random() - 0.5) * 0.34,
+        y: position.y + (random() - 0.5) * 0.28,
+        z: position.z + (random() - 0.5) * 0.34,
+        vx: Math.cos(angle) * spread,
+        vy: 0.55 + random() * 1.85,
+        vz: Math.sin(angle) * spread,
+        life, maxLife: life,
+      });
+    }
+  }
+
+  function updateDeathParticles(dt: number): void {
+    let count = 0;
+    for (let i = deathParticles.length - 1; i >= 0; i--) {
+      const particle = deathParticles[i];
+      particle.life -= dt;
+      if (particle.life <= 0) { deathParticles.splice(i, 1); continue; }
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+      particle.z += particle.vz * dt;
+      particle.vy -= 2.8 * dt;
+    }
+    for (const particle of deathParticles) {
+      if (count >= MAX_DEATH_PARTICLES) break;
+      const offset = count * 3;
+      const fade = Math.max(0, Math.min(1, particle.life / particle.maxLife));
+      deathPositions[offset] = particle.x;
+      deathPositions[offset + 1] = particle.y;
+      deathPositions[offset + 2] = particle.z;
+      // White RGB remains neutral; fading is encoded through vertex color intensity.
+      deathColors[offset] = fade;
+      deathColors[offset + 1] = fade;
+      deathColors[offset + 2] = fade;
+      count++;
+    }
+    deathGeometry.setDrawRange(0, count);
+    (deathGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (deathGeometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  function beginAvatarDeath(avatar: Avatar, player: PlayerView, playerId: string, now: number): void {
+    avatar.deathStartedAt = now;
+    avatar.deathSequenceActive = true;
+    avatar.deathEffectSpawned = false;
+    avatar.deathWasDead = true;
+    avatar.deathOrigin.set(player.x, player.y, player.z);
+    avatar.deathYaw = player.yaw || 0;
+    let hash = 0;
+    for (let i = 0; i < playerId.length; i++) hash = (Math.imul(hash, 31) + playerId.charCodeAt(i)) | 0;
+    avatar.deathDirection = (hash & 1) === 0 ? -1 : 1;
+    avatar.root.position.copy(avatar.deathOrigin);
+    avatar.root.rotation.set(0, -avatar.deathYaw, 0);
+    avatar.root.scale.set(1, 1, 1);
+  }
+
+  // Returns true while the death pose owns the avatar transform for this frame.
+  function updateAvatarDeath(avatar: Avatar, player: PlayerView, playerId: string, now: number): boolean {
+    const dead = !!player.dead;
+    if (dead && (!avatar.deathWasDead || avatar.deathStartedAt < 0)) beginAvatarDeath(avatar, player, playerId, now);
+    if (dead) avatar.deathWasDead = true;
+    else if (avatar.deathWasDead) avatar.deathWasDead = false;
+
+    if (!avatar.deathSequenceActive) {
+      if (dead) { avatar.root.visible = false; return true; }
+      return false;
+    }
+
+    const elapsed = Math.max(0, now - avatar.deathStartedAt);
+    const fallDuration = 540;
+    const fadeStart = 540;
+    const disappearAt = 1010;
+    const sequenceEnd = 1370;
+    const origin = avatar.deathOrigin;
+    if (elapsed < fallDuration) {
+      const t = Math.max(0, Math.min(1, elapsed / fallDuration));
+      const eased = t * t * (3 - 2 * t);
+      avatar.root.visible = true;
+      avatar.root.position.set(origin.x, origin.y + Math.sin(t * Math.PI) * 0.13, origin.z);
+      avatar.root.rotation.set(0.10 * eased, -avatar.deathYaw, avatar.deathDirection * 1.43 * eased);
+      avatar.root.scale.set(1, 1 - 0.05 * eased, 1);
+      for (const material of avatar.materials) (material as THREE.MeshLambertMaterial).color.setHex(0xb9282e);
+      return true;
+    }
+    if (elapsed < disappearAt) {
+      const t = Math.max(0, Math.min(1, (elapsed - fadeStart) / (disappearAt - fadeStart)));
+      const remain = Math.max(0.015, 1 - t);
+      avatar.root.visible = true;
+      avatar.root.position.set(origin.x, origin.y - t * 0.20, origin.z);
+      avatar.root.rotation.set(0.10, -avatar.deathYaw, avatar.deathDirection * 1.43);
+      avatar.root.scale.set(remain * 0.98, remain, remain * 0.98);
+      for (const material of avatar.materials) (material as THREE.MeshLambertMaterial).color.setHex(0xb9282e);
+      return true;
+    }
+
+    avatar.root.visible = false;
+    if (!avatar.deathEffectSpawned) {
+      spawnDeathParticles(playerId, new THREE.Vector3(origin.x, origin.y + 0.82, origin.z));
+      avatar.deathEffectSpawned = true;
+    }
+    // If the player already respawned, keep the old death animation anchored at the old
+    // position until the particles have spawned, then allow the avatar to appear at spawn.
+    if (!dead && elapsed >= sequenceEnd) {
+      avatar.deathSequenceActive = false;
+      avatar.deathStartedAt = -1;
+      avatar.root.scale.set(1, 1, 1);
+      avatar.root.rotation.set(0, 0, 0);
+      return false;
+    }
+    return true;
+  }
+
   const chunks = new Map<string, ChunkCache>();
   const chunkData = new Map<string, ChunkDataCache>();
   const chunkSignatureCache = new WeakMap<object, Map<string, string>>();
@@ -715,6 +938,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   targetOutline.renderOrder = 4;
   scene.add(targetOutline);
   const avatars = new Map<string, Avatar>();
+  let localDeathAvatar: Avatar | null = null;
   const dropMeshes = new Map<number, DropMeshEntry>();
   const animalMeshes = new Map<number, AnimalMeshEntry>();
   const animalSteering = new Map<number, AnimalSteeringAgent>();
@@ -1083,23 +1307,109 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.05, 0.06, 0.035, 0x202020, 0.07, 0.86, -0.354);
       legsFor(0xd89a2e, 0.25, 0.07, -0.02, 0.12);
     }
-    return { root, kind, materials, geometries, legs, baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()), navHeading: null, lastNavAt: -10000 };
+    return {
+      root, kind, materials, geometries, legs,
+      baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()),
+      navHeading: null, lastNavAt: -10000,
+      deathStartedAt: -1, deathSequenceActive: false, deathEffectSpawned: false,
+      deathOrigin: new THREE.Vector3(), deathDirection: 1, deathYaw: 0, deathEventId: -1,
+    };
   }
 
-  function syncAnimals(animals: AnimalView[], cameraX: number, cameraZ: number, dt: number) {
+  const seenAnimalDeathEvents = new Set<number>();
+  const animalDeathEventOrder: number[] = [];
+
+  function releaseAnimalMesh(id: number, entry: AnimalMeshEntry): void {
+    scene.remove(entry.root);
+    for (const geometry of entry.geometries) geometry.dispose();
+    for (const material of entry.materials) material.dispose();
+    animalMeshes.delete(id);
+    animalSteering.delete(id);
+  }
+
+  function beginAnimalDeath(entry: AnimalMeshEntry, event: AnimalDeathView, now: number): void {
+    entry.deathStartedAt = now;
+    entry.deathSequenceActive = true;
+    entry.deathEffectSpawned = false;
+    entry.deathOrigin.set(event.x, event.y, event.z);
+    entry.deathYaw = event.yaw || 0;
+    entry.deathEventId = event.eventId;
+    entry.deathDirection = ((event.animalId * 1103515245 + 12345) & 1) === 0 ? -1 : 1;
+    entry.root.position.copy(entry.deathOrigin);
+    entry.root.rotation.set(0, -entry.deathYaw, 0);
+    entry.root.scale.set(1, 1, 1);
+    entry.root.visible = true;
+    animalSteering.delete(event.animalId);
+  }
+
+  function updateAnimalDeath(entry: AnimalMeshEntry, now: number): boolean {
+    if (!entry.deathSequenceActive) return false;
+    const elapsed = Math.max(0, now - entry.deathStartedAt);
+    const fallDuration = 540;
+    const disappearAt = 1010;
+    const sequenceEnd = 1370;
+    const origin = entry.deathOrigin;
+    if (elapsed < fallDuration) {
+      const t = Math.max(0, Math.min(1, elapsed / fallDuration));
+      const eased = t * t * (3 - 2 * t);
+      entry.root.visible = true;
+      entry.root.position.set(origin.x, origin.y + Math.sin(t * Math.PI) * 0.08, origin.z);
+      entry.root.rotation.set(0.12 * eased, -entry.deathYaw, entry.deathDirection * 1.38 * eased);
+      entry.root.scale.set(1, 1 - 0.04 * eased, 1);
+      for (const material of entry.materials) (material as THREE.MeshLambertMaterial).color.setHex(0xb9282e);
+      return true;
+    }
+    if (elapsed < disappearAt) {
+      const t = Math.max(0, Math.min(1, (elapsed - fallDuration) / (disappearAt - fallDuration)));
+      const remain = Math.max(0.015, 1 - t);
+      entry.root.visible = true;
+      entry.root.position.set(origin.x, origin.y - t * 0.18, origin.z);
+      entry.root.rotation.set(0.12, -entry.deathYaw, entry.deathDirection * 1.38);
+      entry.root.scale.set(remain * 0.98, remain, remain * 0.98);
+      for (const material of entry.materials) (material as THREE.MeshLambertMaterial).color.setHex(0xb9282e);
+      return true;
+    }
+    entry.root.visible = false;
+    if (!entry.deathEffectSpawned) {
+      spawnDeathParticles(`animal:${entry.deathEventId}`, new THREE.Vector3(origin.x, origin.y + 0.52, origin.z));
+      entry.deathEffectSpawned = true;
+    }
+    return elapsed < sequenceEnd;
+  }
+
+  function syncAnimals(animals: AnimalView[], animalDeaths: AnimalDeathView[], cameraX: number, cameraZ: number, dt: number) {
     const visible = new Set<number>();
     const now = performance.now();
     const animationTime = now * 0.009;
+
+    // Consume explicit kill events replicated by the authoritative simulation. This avoids
+    // mistaking distant/despawned wildlife for a death and makes every client play one sequence.
+    for (const event of animalDeaths || []) {
+      if (seenAnimalDeathEvents.has(event.eventId)) continue;
+      seenAnimalDeathEvents.add(event.eventId);
+      animalDeathEventOrder.push(event.eventId);
+      if (animalDeathEventOrder.length > 256) {
+        const expired = animalDeathEventOrder.shift();
+        if (expired !== undefined) seenAnimalDeathEvents.delete(expired);
+      }
+      const distanceSquared = (event.x - cameraX) ** 2 + (event.z - cameraZ) ** 2;
+      if (distanceSquared > 100 ** 2) continue;
+      let entry = animalMeshes.get(event.animalId);
+      if (!entry || entry.kind !== event.kind) {
+        if (entry) releaseAnimalMesh(event.animalId, entry);
+        entry = createAnimalMesh(event.kind);
+        animalMeshes.set(event.animalId, entry);
+        scene.add(entry.root);
+      }
+      beginAnimalDeath(entry, event, now);
+    }
+
     for (const animal of animals || []) {
       visible.add(animal.id);
       let entry = animalMeshes.get(animal.id);
+      if (entry?.deathSequenceActive) continue;
       if (!entry || entry.kind !== animal.kind) {
-        if (entry) {
-          animalSteering.delete(animal.id);
-          scene.remove(entry.root);
-          for (const geometry of entry.geometries) geometry.dispose();
-          for (const material of entry.materials) material.dispose();
-        }
+        if (entry) releaseAnimalMesh(animal.id, entry);
         entry = createAnimalMesh(animal.kind);
         animalMeshes.set(animal.id, entry);
         scene.add(entry.root);
@@ -1124,15 +1434,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const distanceToCameraSquared = (animal.x - cameraX) ** 2 + (animal.z - cameraZ) ** 2;
       entry.root.visible = distanceToCameraSquared <= 90 ** 2;
       const vehicle = agent.vehicle;
-      // Let Yuka maintain a steering/turning signal, but never integrate its position
-      // independently from the authoritative interpolated animal pose. This prevents
-      // client-only steering from pushing a mob through voxel walls after knockback.
+      // Steering remains a visual heading hint. The server's replicated position stays authoritative.
       const directTarget = { x: animal.x + animal.dirX * 5, y: animal.y, z: animal.z + animal.dirZ * 5 };
       if (distanceToCameraSquared <= 18 * 18 && now - entry.lastNavAt > 420 && animal.speed > 0.05) {
         const candidate = navigationHeading({ x: animal.x, y: animal.y + 0.08, z: animal.z }, directTarget);
         if (candidate) {
           const agreement = candidate.x * animal.dirX + candidate.z * animal.dirZ;
-          // Keep Recast as an advisory turning hint, not an alternative source of movement/physics.
           entry.navHeading = agreement > 0.25 ? candidate : null;
         } else entry.navHeading = null;
         entry.lastNavAt = now;
@@ -1154,21 +1461,21 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const hurt = (animal.hurtTicks || 0) > 0;
       for (let i = 0; i < entry.materials.length; i++) (entry.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : entry.baseColors[i]);
       const moving = animal.speed > 0.05;
-      // Local-only animation avoids network updates for individual limb movement.
       const stride = moving ? Math.sin(animationTime + animal.id) * 0.36 : 0;
       for (let i = 0; i < entry.legs.length; i++) entry.legs[i].rotation.x = stride * ((i === 0 || i === 3) ? 1 : -1);
     }
     for (const [id, entry] of animalMeshes) {
+      if (entry.deathSequenceActive) {
+        updateAnimalDeath(entry, now);
+        if (now - entry.deathStartedAt >= 1370) releaseAnimalMesh(id, entry);
+        continue;
+      }
       if (visible.has(id)) continue;
-      scene.remove(entry.root);
-      for (const geometry of entry.geometries) geometry.dispose();
-      for (const material of entry.materials) material.dispose();
-      animalMeshes.delete(id);
-      animalSteering.delete(id);
+      releaseAnimalMesh(id, entry);
     }
   }
 
-  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number) {
+  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number, now: number) {
     for (const [id, avatar] of avatars) {
       if (id in players && id !== localPlayerId) continue;
       scene.remove(avatar.root);
@@ -1186,15 +1493,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         avatars.set(id, avatar);
         scene.add(avatar.root);
       }
-      avatar.root.visible = !p.dead;
       const target = new THREE.Vector3(p.x, p.y, p.z);
-      // The modd.io SDK already interpolates remote state between room ticks.
-      // Do not layer another position smoother over that delayed stream: it made remote
-      // players trail behind by another fraction of a second, especially after jitter.
-      avatar.root.position.copy(target);
       const heldIndex = Math.max(0, Math.min(8, Math.trunc(p.selected || 0)));
       const heldId = (p.slots?.[heldIndex] || 0) > 0 && (p.counts?.[heldIndex] || 0) > 0 ? p.slots![heldIndex] : 0;
       syncAvatarHeldItem(avatar, heldId);
+      if (updateAvatarDeath(avatar, p, id, now)) continue;
+      // The modd.io SDK already interpolates remote state between room ticks.
+      // Do not layer another position smoother over that delayed stream.
+      avatar.root.visible = true;
+      avatar.root.scale.set(1, 1, 1);
+      avatar.root.position.copy(target);
+      avatar.root.rotation.x = 0;
+      avatar.root.rotation.z = 0;
       avatar.lastTarget.copy(target);
       avatar.visualOffset.set(0, 0, 0);
       avatar.hasTarget = true;
@@ -1213,6 +1523,21 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       avatar.rightLeg.rotation.x = -stride;
       avatar.leftArm.rotation.x = -stride * 0.7;
       avatar.rightArm.rotation.x = stride * 0.7;
+    }
+  }
+
+  function updateLocalDeathAvatar(self: PlayerView, playerId: string, now: number): void {
+    if (self.dead && !localDeathAvatar) {
+      localDeathAvatar = createAvatar(playerId);
+      scene.add(localDeathAvatar.root);
+    }
+    if (!localDeathAvatar) return;
+    if (self.dead || localDeathAvatar.deathSequenceActive) {
+      const handled = updateAvatarDeath(localDeathAvatar, self, playerId, now);
+      if (!self.dead && !handled) localDeathAvatar.root.visible = false;
+    } else {
+      // The local player is first-person while alive; the extra avatar only exists for death FX.
+      localDeathAvatar.root.visible = false;
     }
   }
 
@@ -1266,6 +1591,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     for (let i = 0; i < handMaterials.length; i++) (handMaterials[i] as THREE.MeshLambertMaterial).color.setHex(localHurt ? 0xff2828 : handBaseColors[i]);
     const dt = Math.max(0.001, Math.min(0.05, (now - lastDrawTime) / 1000));
     lastDrawTime = now;
+    updateLocalDeathAvatar(self, localPlayerId, now);
 
     // onFrame already interpolates simulation ticks. A second smoothed follow added latency
     // on top of that interpolation, making movement feel like a slide at otherwise-high FPS.
@@ -1320,6 +1646,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const shake = Math.max(0, (cameraShakeUntil - now) / 260) * 0.15;
       camera.translateX(Math.sin(now * 0.079) * shake);
       camera.translateY(Math.cos(now * 0.103) * shake * 0.72);
+    }
+    const deathCameraActive = !!localDeathAvatar && (self.dead || localDeathAvatar.deathSequenceActive);
+    if (deathCameraActive && localDeathAvatar) {
+      const corpse = localDeathAvatar.deathOrigin;
+      const yawAtDeath = localDeathAvatar.deathYaw;
+      camera.position.set(corpse.x + Math.sin(yawAtDeath) * 3.4, corpse.y + 2.25, corpse.z + Math.cos(yawAtDeath) * 3.4);
+      camera.lookAt(corpse.x, corpse.y + 0.72, corpse.z);
     }
 
     const swingAge = (now - lastHandSwingAt) / 220;
@@ -1437,9 +1770,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
 
     updateTargetOutline(state, self);
-    syncAvatars(state.players, localPlayerId, dt);
-    syncAnimals(state.animals || [], camera.position.x, camera.position.z, dt);
+    syncAvatars(state.players, localPlayerId, dt, now);
+    syncAnimals(state.animals || [], state.animalDeathEvents || [], camera.position.x, camera.position.z, dt);
     syncDrops(state.drops || [], now, dt);
+    updateBlockBreakParticles(state, dt);
+    updateDeathParticles(dt);
     composer.render(dt);
   }
 
@@ -1457,15 +1792,21 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     chunks.clear();
     chunkData.clear();
     for (const avatar of avatars.values()) {
-      removeHeldMesh(avatar.heldRoot, avatar.heldMesh);
+      removeHeldObject(avatar.heldRoot, avatar.heldObject);
       for (const material of avatar.materials) material.dispose();
       for (const geometry of avatar.geometries) geometry.dispose();
     }
+    if (localDeathAvatar) {
+      scene.remove(localDeathAvatar.root);
+      removeHeldObject(localDeathAvatar.heldRoot, localDeathAvatar.heldObject);
+      for (const material of localDeathAvatar.materials) material.dispose();
+      for (const geometry of localDeathAvatar.geometries) geometry.dispose();
+      localDeathAvatar = null;
+    }
+    scene.remove(deathPoints); deathGeometry.dispose(); deathMaterial.dispose(); deathParticles.length = 0;
     for (const material of handMaterials) material.dispose();
     for (const geometry of handGeometries) geometry.dispose();
-    if (heldItemRoot.children.length) for (const child of [...heldItemRoot.children]) if (child instanceof THREE.Mesh) removeHeldMesh(heldItemRoot, child);
-    for (const texture of heldItemTextures.values()) texture.dispose();
-    heldItemTextures.clear();
+    clearHeldObjects(heldItemRoot);
     for (const entry of dropMeshes.values()) disposeDropObject(entry.root);
     dropMeshes.clear();
     for (const entry of animalMeshes.values()) {
@@ -1477,6 +1818,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudGeometry.dispose();
     cloudMaterial.dispose();
     scene.remove(rainDrops); rainGeometry.dispose(); rainMaterial.dispose(); rainDropletTexture.dispose();
+    scene.remove(breakPoints); breakGeometry.dispose(); breakMaterial.dispose(); breakParticles.length = 0; seenBreakEvents.clear();
     scene.remove(crackMesh); crackMesh.geometry.dispose(); crackMaterial.dispose(); crackTexture.dispose();
     sunDisc.geometry.dispose();
     sunDiscMaterial.dispose();
