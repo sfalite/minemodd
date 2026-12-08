@@ -1,5 +1,5 @@
 /** Browser entry point. Input/netcode run through the modd.io client SDK. */
-import { controls, mergeSelf, playInWorker } from '@moddio/client/browser';
+import { controls, playInWorker } from '@moddio/client/browser';
 import { createRenderer } from './renderer.js';
 import { createUI } from './ui.js';
 import { createServerMenu } from './servers.js';
@@ -286,7 +286,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft MULTIPLAYER C18 — low-latency input + direct remote interpolation';
+profilerPanel.textContent = 'Moddcraft MULTIPLAYER C19 — shared-world prediction + immediate inputs';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -332,7 +332,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `MULTIPLAYER C18 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `MULTIPLAYER C19 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -478,8 +478,10 @@ readNetDiagnostics = () => {
   }
 };
 
-game.onFrame(({ state, self }) => {
-  const merged = mergeSelf(state, self, 'players', localPlayerId) as unknown as RenderState | null;
+game.onFrame(({ state }) => {
+  // In predict:'world', modd.io supplies one predicted world for both state and self.
+  // Draw it directly: mergeSelf is unnecessary and adds client work each display frame.
+  const merged = state as unknown as RenderState | null;
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];
   if (!local) return;
