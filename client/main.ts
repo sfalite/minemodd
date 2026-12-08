@@ -77,11 +77,14 @@ function focusGameFrameFromGesture(): void {
 // A genuine click is the reliable browser gesture for activating an embedded game;
 // never rely on switching away from and back to the tab as an implicit focus fix.
 let gameplayStarted = false;
-const startOverlay = document.createElement('button');
+// This is visual-only. It must not intercept the first real click: when a button
+// overlay receives that click, some embedded browsers keep keyboard focus on the
+// modd.io host page. Let the click land on the canvas so the iframe gets browser focus
+// and the canvas mousedown can request pointer lock in the same user gesture.
+const startOverlay = document.createElement('div');
 startOverlay.id = 'moddcraft-start-overlay';
-startOverlay.type = 'button';
-startOverlay.setAttribute('aria-label', 'Click to play Moddcraft');
-startOverlay.style.cssText = 'position:fixed;z-index:100000;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:235px;padding:17px 24px;border:1px solid #c7f59d;border-radius:12px;color:#f7ffef;background:rgba(15,27,19,.96);box-shadow:0 10px 40px #0009;cursor:pointer;font:900 15px system-ui,sans-serif;letter-spacing:.09em;pointer-events:auto;';
+startOverlay.setAttribute('aria-hidden', 'true');
+startOverlay.style.cssText = 'position:fixed;z-index:100000;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:235px;padding:17px 24px;border:1px solid #c7f59d;border-radius:12px;color:#f7ffef;background:rgba(15,27,19,.96);box-shadow:0 10px 40px #0009;font:900 15px system-ui,sans-serif;letter-spacing:.09em;pointer-events:none;';
 const startLabel = document.createElement('span');
 startLabel.textContent = 'CLICK TO PLAY';
 const startHelp = document.createElement('span');
@@ -104,16 +107,9 @@ function startGameFromGesture(requestMouseCapture: boolean): void {
     } catch { /* Pointer lock is optional; keyboard movement still works. */ }
   }
 }
-// Activate on pointerdown, before the browser can give keyboard focus to the
-// temporary button. Do NOT request pointer lock on this first gesture: in embedded
-// modd.io frames, combining button removal + pointer lock can leave keyboard input
-// attached to the host page. Mouse capture is requested later by a click on the canvas.
-startOverlay.addEventListener('pointerdown', (event) => {
-  event.preventDefault();
-  startGameFromGesture(false);
-});
-// Keep keyboard/assistive activation working when the button is triggered without a mouse.
-startOverlay.addEventListener('click', () => startGameFromGesture(false));
+// Because the visual prompt has pointer-events:none, the first user click reaches
+// the canvas itself. Activate the game from that trusted gesture; the following
+// canvas mousedown handler can request pointer lock without requiring a second click.
 canvas.addEventListener('pointerdown', () => {
   startGameFromGesture(false);
 }, true);
@@ -255,7 +251,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft INPUT FOCUS C12 — profiler starting…';
+profilerPanel.textContent = 'Moddcraft FIRST-CLICK FOCUS C13 — profiler starting…';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -300,7 +296,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `INPUT FOCUS C12 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `FIRST-CLICK FOCUS C13 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `LONG TASKS ${longTasksSinceSample} (max ${maxLongTaskMsSinceSample.toFixed(1)} ms) | JS HEAP ${heapText}`;
     rafFramesSinceSample = 0;
