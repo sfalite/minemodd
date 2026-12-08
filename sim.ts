@@ -479,11 +479,9 @@ function collisionFacePoints(x: number, y: number, z: number, face: number): Vox
 function createTerrainCollider(world: RapierWorld, blocks: Uint8Array): number {
   const vertices: number[] = [];
   const indices: number[] = [];
-  // Share vertex indices across the entire terrain mesh. Duplicating the same
-  // position for every block face makes Rapier treat adjoining surfaces as
-  // unrelated edges; the capsule can snag at those edges and get corrected by
-  // multiplayer prediction. A single welded mesh removes both chunk seams and
-  // duplicate internal edges.
+  // Share vertex indices across the terrain mesh. The Rapier FIX_INTERNAL_EDGES
+  // flag below also merges collision treatment across adjoining flat triangles;
+  // vertex sharing alone does not prevent bad contact normals at triangle edges.
   const vertexIndices = new Int32Array((WORLD_W + 1) * (WORLD_H + 1) * (WORLD_D + 1));
   vertexIndices.fill(-1);
   const vertexIndex = (point: VoxelPoint): number => {
@@ -517,7 +515,11 @@ function createTerrainCollider(world: RapierWorld, blocks: Uint8Array): number {
     }
   }
   if (vertices.length === 0 || indices.length === 0) return -1;
-  const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), new Uint32Array(indices))
+  const desc = RAPIER.ColliderDesc.trimesh(
+    new Float32Array(vertices),
+    new Uint32Array(indices),
+    RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
+  )
     .setFriction(0.8)
     .setRestitution(0)
     .setCollisionGroups(TERRAIN_GROUPS);
