@@ -1,10 +1,12 @@
 # Moddcraft V0.1 ALPHA — update notes
 
-## 0.1-alpha.5 — Deterministic preflight fix
+## 0.1-alpha.9 — Startup input and voxel movement audit
 
-- Sorted player keys in the spawn-clearance occupancy check to follow the modd.io simulation SDK rule requiring stable player iteration order.
-- Revalidated the npm dependency lock offline and checked that the manifest and dependency versions agree.
-- This is a source-level compliance fix; the modd.io-hosted Security Check has not been observable from this environment.
+- Prime canvas focus at runtime startup and after the first state frame; do not require a browser-tab visibility change to attempt input focus.
+- Preserve held-key state across `focus` so startup focus cannot erase an input between keydown and the next input sample. Blur/hidden events still clear stale keys.
+- Relax the generated terrain height field so neighboring ground columns differ by at most one block; add a grounded one-block step assist to the voxel movement controller.
+- Smooth only abrupt local/remote pose corrections in the renderer. Normal movement remains un-delayed, and large respawn/room changes snap instead of interpolating across the map.
+- Full project validation: TypeScript syntax checks passed; source-extracted voxel tests passed for 12,000 terrain movement ticks and 2,400 jump ticks. The modd.io authenticated editor, multiplayer publish, and official `moddio test` were unavailable in this environment.
 
 
 ## World, survival HUD and controls

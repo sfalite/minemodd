@@ -387,6 +387,31 @@ function makeWorld(rng: () => number): Uint8Array {
         h = Math.round(10 * (1 - blend) + h * blend);
       }
       heights[x][z] = h;
+    }
+  }
+
+  // Limit adjacent terrain heights to one block. The earlier height field looked smooth
+  // at large scale, but rounding could still create 2-block vertical faces that the old
+  // voxel controller could not climb; players would appear to freeze against these faces.
+  // The forward/reverse relaxations are deterministic and preserve the central spawn pad.
+  for (let pass = 0; pass < 4; pass++) {
+    for (let x = 1; x < WORLD_W - 1; x++) {
+      for (let z = 1; z < WORLD_D - 1; z++) {
+        heights[x][z] = Math.min(heights[x][z], heights[x - 1][z] + 1, heights[x][z - 1] + 1);
+      }
+    }
+    for (let x = WORLD_W - 2; x >= 1; x--) {
+      for (let z = WORLD_D - 2; z >= 1; z--) {
+        heights[x][z] = Math.min(heights[x][z], heights[x + 1][z] + 1, heights[x][z + 1] + 1);
+      }
+    }
+  }
+
+  // Build voxels only after the height field has been relaxed. This keeps the visible
+  // terrain and the collision grid in agreement, including the biome surface block.
+  for (let x = 0; x < WORLD_W; x++) {
+    for (let z = 0; z < WORLD_D; z++) {
+      const h = heights[x][z];
       const biome = biomeAt(x, z, h);
       for (let y = 0; y <= h; y++) {
         let type = STONE;
@@ -656,6 +681,23 @@ function overlapsAnotherPlayer(state: ModdcraftState, id: string, x: number, y: 
   return false;
 }
 
+function hasWalkableStepSupport(blocks: Uint8Array, x: number, feetY: number, z: number): boolean {
+  const supportY = Math.floor(feetY - 0.035);
+  const minX = Math.floor(x - PLAYER_RADIUS + 0.001);
+  const maxX = Math.floor(x + PLAYER_RADIUS - 0.001);
+  const minZ = Math.floor(z - PLAYER_RADIUS + 0.001);
+  const maxZ = Math.floor(z + PLAYER_RADIUS - 0.001);
+  for (let bz = minZ; bz <= maxZ; bz++) {
+    for (let bx = minX; bx <= maxX; bx++) {
+      const type = blockAt(blocks, bx, supportY, bz);
+      // Step assist is for walkable block tops, not tree trunks/leaves or the side of a wall.
+      if (type === GRASS || type === DIRT || type === STONE || type === SAND || type === SNOW ||
+          type === PLANKS || type === CRAFTING_TABLE || type === STONE_BRICKS) return true;
+    }
+  }
+  return false;
+}
+
 type VoxelMoveResult = {
   x: number; y: number; z: number;
   blockedX: boolean; blockedY: boolean; blockedZ: boolean;
@@ -666,6 +708,7 @@ function movePlayerOnVoxels(
   x: number, y: number, z: number,
   dx: number, dy: number, dz: number,
   canOccupyPosition?: (x: number, y: number, z: number) => boolean,
+  allowStepUp = false,
 ): VoxelMoveResult {
   // Axis-separated substeps keep the player from tunnelling through voxel faces.
   // Smaller than half the capsule radius also avoids a large one-tick correction.
@@ -678,17 +721,27 @@ function movePlayerOnVoxels(
   let blockedY = false;
   let blockedZ = false;
   const canMoveTo = canOccupyPosition || ((testX: number, testY: number, testZ: number) => canOccupy(blocks, testX, testY, testZ));
+  const tryStepUp = (nextX: number, nextZ: number): boolean => {
+    if (!allowStepUp) return false;
+    const baseY = Math.round(y);
+    if (Math.abs(y - baseY) > 0.045) return false;
+    const raisedY = baseY + 1;
+    if (!canMoveTo(nextX, raisedY, nextZ) || !hasWalkableStepSupport(blocks, nextX, raisedY, nextZ)) return false;
+    x = nextX;
+    y = raisedY;
+    return true;
+  };
 
   for (let i = 0; i < steps; i++) {
     if (sx !== 0) {
       const nextX = x + sx;
       if (canMoveTo(nextX, y, z)) x = nextX;
-      else blockedX = true;
+      else if (!tryStepUp(nextX, z)) blockedX = true;
     }
     if (sz !== 0) {
       const nextZ = z + sz;
       if (canMoveTo(x, y, nextZ)) z = nextZ;
-      else blockedZ = true;
+      else if (!tryStepUp(x, nextZ)) blockedZ = true;
     }
     if (sy !== 0) {
       const nextY = y + sy;
@@ -734,7 +787,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.8',
+  version: '0.1-alpha.9',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
@@ -900,6 +953,7 @@ export default defineSim({
         state.blocks, p.x, p.y, p.z,
         p.vx * dt, p.vy * dt, p.vz * dt,
         (x, y, z) => canOccupy(state.blocks, x, y, z) && !overlapsAnotherPlayer(state, id, x, y, z),
+        p.grounded && p.vy <= 0 && moveLength > 0.01,
       );
       p.x = moved.x; p.y = moved.y; p.z = moved.z;
       if (moved.blockedX) p.vx = 0;
