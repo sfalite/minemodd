@@ -23,6 +23,7 @@ type Color = [number, number, number];
 type Avatar = {
   root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
   leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number;
+  lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean;
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 
@@ -144,7 +145,10 @@ function createAvatar(id: string): Avatar {
   const rightArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, 0.325, 1.04, 0);
   const leftLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, -0.135, 0.31, 0);
   const rightLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, 0.135, 0.31, 0);
-  return { root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0 };
+  return {
+    root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0,
+    lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false,
+  };
 }
 
 export function createRenderer(canvas: HTMLCanvasElement) {
@@ -244,6 +248,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let walkPhase = 0;
   let walkAmount = 0;
   const skyColor = new THREE.Color();
+  const localLastTarget = new THREE.Vector3();
+  const localLastVisual = new THREE.Vector3();
+  const localVisualOffset = new THREE.Vector3();
+  let hasLocalTarget = false;
 
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
@@ -329,7 +337,32 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         avatars.set(id, avatar);
         scene.add(avatar.root);
       }
-      avatar.root.position.set(p.x, p.y, p.z);
+      const target = new THREE.Vector3(p.x, p.y, p.z);
+      if (avatar.hasTarget) {
+        const jumpDistance = target.distanceTo(avatar.lastTarget);
+        const normalFrameDistance = Math.max(0.22, dt * 9.5 + 0.06);
+        if (jumpDistance > normalFrameDistance && jumpDistance < 2.5) {
+          // Correct small prediction/step snaps from the currently rendered location.
+          avatar.visualOffset.set(
+            avatar.root.position.x - target.x,
+            avatar.root.position.y - target.y,
+            avatar.root.position.z - target.z,
+          );
+        } else if (jumpDistance >= 2.5) {
+          // Respawns/room changes should snap immediately, never glide across the map.
+          avatar.visualOffset.set(0, 0, 0);
+        }
+      } else {
+        avatar.visualOffset.set(0, 0, 0);
+        avatar.hasTarget = true;
+      }
+      avatar.visualOffset.multiplyScalar(Math.exp(-dt * 28));
+      avatar.root.position.set(
+        target.x + avatar.visualOffset.x,
+        target.y + avatar.visualOffset.y,
+        target.z + avatar.visualOffset.z,
+      );
+      avatar.lastTarget.copy(target);
       avatar.root.rotation.y = -p.yaw;
       const movement = p.move ? Math.min(1, Math.hypot(p.move[0], p.move[1])) : 0;
       const walking = movement > 0.04 && p.grounded !== false ? movement : 0;
@@ -370,7 +403,33 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const yaw = localLook ? localLook.yaw : self.yaw;
     const pitch = localLook ? localLook.pitch : self.pitch;
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
-    camera.position.set(self.x, self.y + 1.62, self.z);
+    const targetPosition = new THREE.Vector3(self.x, self.y, self.z);
+    if (hasLocalTarget) {
+      const correctionDistance = targetPosition.distanceTo(localLastTarget);
+      const normalFrameDistance = Math.max(0.22, dt * 9.5 + 0.06);
+      if (correctionDistance > normalFrameDistance && correctionDistance < 2.5) {
+        // Smooth only abrupt one-block steps or small prediction corrections. Normal
+        // 60 Hz movement stays direct, preserving responsiveness and avoiding camera lag.
+        localVisualOffset.set(
+          localLastVisual.x - targetPosition.x,
+          localLastVisual.y - targetPosition.y,
+          localLastVisual.z - targetPosition.z,
+        );
+      } else if (correctionDistance >= 2.5) {
+        // A respawn is an intentional teleport; snap instead of animating across the map.
+        localVisualOffset.set(0, 0, 0);
+      }
+    } else {
+      localVisualOffset.set(0, 0, 0);
+      hasLocalTarget = true;
+    }
+    localVisualOffset.multiplyScalar(Math.exp(-dt * 28));
+    const visualX = targetPosition.x + localVisualOffset.x;
+    const visualY = targetPosition.y + localVisualOffset.y;
+    const visualZ = targetPosition.z + localVisualOffset.z;
+    camera.position.set(visualX, visualY + 1.62, visualZ);
+    localLastTarget.copy(targetPosition);
+    localLastVisual.set(visualX, visualY, visualZ);
     camera.translateX(sideBob);
     camera.translateY(headBob);
 

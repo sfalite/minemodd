@@ -64,13 +64,65 @@ let lastMouseY: number | null = null;
 // returning to a tab clears stale held keys without pausing or locking the player.
 function focusGameCanvas(): void {
   if (document.visibilityState !== 'visible') return;
-  try { canvas.focus({ preventScroll: true }); } catch { /* The browser may refuse programmatic focus. */ }
+  // Calling focus on the canvas directly is important in the modd.io sandbox iframe:
+  // it receives key events only after its document becomes the active frame. Do not
+  // use requestPointerLock here; focus and mouse capture are separate operations.
+  try { window.focus(); } catch { /* Embedded browsers may ignore window focus requests. */ }
+  try { canvas.focus({ preventScroll: true }); } catch { /* A user click will retry focus. */ }
 }
-canvas.addEventListener('pointerdown', focusGameCanvas, true);
+function primeGameInputFocus(): void {
+  if (document.visibilityState !== 'visible') return;
+  focusGameCanvas();
+  requestAnimationFrame(() => {
+    focusGameCanvas();
+    requestAnimationFrame(focusGameCanvas);
+  });
+}
+
+// Sandboxed game frames are not guaranteed to receive keyboard focus automatically.
+// A genuine click is the reliable browser gesture for activating an embedded game;
+// never rely on switching away from and back to the tab as an implicit focus fix.
+let gameplayStarted = false;
+const startOverlay = document.createElement('button');
+startOverlay.id = 'moddcraft-start-overlay';
+startOverlay.type = 'button';
+startOverlay.setAttribute('aria-label', 'Click to play Moddcraft');
+startOverlay.style.cssText = 'position:fixed;z-index:100000;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:235px;padding:17px 24px;border:1px solid #c7f59d;border-radius:12px;color:#f7ffef;background:rgba(15,27,19,.96);box-shadow:0 10px 40px #0009;cursor:pointer;font:900 15px system-ui,sans-serif;letter-spacing:.09em;pointer-events:auto;';
+const startLabel = document.createElement('span');
+startLabel.textContent = 'CLICK TO PLAY';
+const startHelp = document.createElement('span');
+startHelp.textContent = 'WASD · SPACE · MOUSE';
+startHelp.style.cssText = 'color:#c9d9c2;font-size:10px;font-weight:650;letter-spacing:.04em;';
+startOverlay.append(startLabel, startHelp);
+document.body.appendChild(startOverlay);
+function startGameFromGesture(requestMouseCapture: boolean): void {
+  if (!gameplayStarted) {
+    gameplayStarted = true;
+    startOverlay.remove();
+  }
+  focusGameCanvas();
+  if (requestMouseCapture && !input.touch && document.pointerLockElement !== canvas) {
+    try {
+      const lockResult = canvas.requestPointerLock?.();
+      if (lockResult && typeof (lockResult as Promise<void>).catch === 'function') {
+        void (lockResult as Promise<void>).catch(() => { /* Mouse drag remains available. */ });
+      }
+    } catch { /* Pointer lock is optional; keyboard movement still works. */ }
+  }
+}
+startOverlay.addEventListener('click', () => startGameFromGesture(true));
+canvas.addEventListener('pointerdown', () => {
+  startGameFromGesture(false);
+}, true);
+// Prime input at startup as well as on tab return; previously this was only attempted
+// after visibilitychange, matching the reported "switch tabs and movement starts" bug.
+window.addEventListener('load', primeGameInputFocus, { once: true });
+requestAnimationFrame(primeGameInputFocus);
 window.addEventListener('focus', () => {
   lastMouseX = null;
   lastMouseY = null;
-  keyboardDown.clear();
+  // Do not clear keyboardDown here: focus can fire during startup between keydown
+  // and input sampling. blur/visibilitychange already clear keys safely.
 });
 document.addEventListener('visibilitychange', () => {
   lastMouseX = null;
@@ -127,7 +179,12 @@ document.addEventListener('keydown', (event) => {
   const isTyping = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable);
   if (!isTyping) {
-    keyboardDown.add(event.key.toLowerCase());
+    const loweredKey = event.key.toLowerCase();
+    if (!gameplayStarted && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(loweredKey)) {
+      // If the frame already owns keyboard focus, the first movement key also starts the game.
+      startGameFromGesture(false);
+    }
+    keyboardDown.add(loweredKey);
     if (event.code === 'Space') {
       keyboardDown.add(' ');
       jumpLatchUntil = Math.max(jumpLatchUntil, performance.now() + 140);
@@ -193,7 +250,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft INPUT/RENDER FIX B7 — profiler starting…';
+profilerPanel.textContent = 'Moddcraft FULL MOTION FIX C9 — profiler starting…';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -238,7 +295,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `INPUT/RENDER FIX B7 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `FULL MOTION FIX C9 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `LONG TASKS ${longTasksSinceSample} (max ${maxLongTaskMsSinceSample.toFixed(1)} ms) | JS HEAP ${heapText}`;
     rafFramesSinceSample = 0;
@@ -323,7 +380,13 @@ const game = await playInWorker({
 
 const localPlayerId = game.player;
 controlsReady = true;
+primeGameInputFocus();
+let focusedAfterFirstFrame = false;
 game.onFrame(({ state, self }) => {
+  if (!focusedAfterFirstFrame) {
+    focusedAfterFirstFrame = true;
+    primeGameInputFocus();
+  }
   const merged = mergeSelf(state, self, 'players', localPlayerId) as unknown as RenderState | null;
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];
