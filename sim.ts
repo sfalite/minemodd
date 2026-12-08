@@ -73,6 +73,7 @@ type Player = {
   fallTop: number;
   actionCooldown: number;
   hurtCooldown: number;
+  stepCooldown: number;
   notice: string;
   noticeUntil: number;
   body: number;
@@ -475,53 +476,76 @@ function collisionFacePoints(x: number, y: number, z: number, face: number): Vox
   return [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]];
 }
 
-function createTerrainChunkCollider(world: RapierWorld, blocks: Uint8Array, chunkX: number, chunkZ: number): number {
+function createTerrainCollider(world: RapierWorld, blocks: Uint8Array): number {
   const vertices: number[] = [];
   const indices: number[] = [];
-  const startX = chunkX * CHUNK_SIZE;
-  const startZ = chunkZ * CHUNK_SIZE;
+  // Share vertex indices across the entire terrain mesh. Duplicating the same
+  // position for every block face makes Rapier treat adjoining surfaces as
+  // unrelated edges; the capsule can snag at those edges and get corrected by
+  // multiplayer prediction. A single welded mesh removes both chunk seams and
+  // duplicate internal edges.
+  const vertexIndices = new Int32Array((WORLD_W + 1) * (WORLD_H + 1) * (WORLD_D + 1));
+  vertexIndices.fill(-1);
+  const vertexIndex = (point: VoxelPoint): number => {
+    const key = (point[1] * (WORLD_D + 1) + point[2]) * (WORLD_W + 1) + point[0];
+    const existing = vertexIndices[key];
+    if (existing >= 0) return existing;
+    const index = vertices.length / 3;
+    vertices.push(point[0], point[1], point[2]);
+    vertexIndices[key] = index;
+    return index;
+  };
   const neighborOffsets: VoxelPoint[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
-  // A single static trimesh per 8x8 chunk is much cheaper than one collider per voxel.
+  // One static trimesh for the world: no separate collider borders under a
+  // player who walks across the old 8x8 collision-chunk boundaries.
   for (let y = 0; y < WORLD_H; y++) {
-    for (let z = startZ; z < startZ + CHUNK_SIZE; z++) {
-      for (let x = startX; x < startX + CHUNK_SIZE; x++) {
+    for (let z = 0; z < WORLD_D; z++) {
+      for (let x = 0; x < WORLD_W; x++) {
         if (blockAt(blocks, x, y, z) === AIR) continue;
         for (let face = 0; face < 6; face++) {
           const offset = neighborOffsets[face];
           if (blockAt(blocks, x + offset[0], y + offset[1], z + offset[2]) !== AIR) continue;
           const points = collisionFacePoints(x, y, z, face);
-          const base = vertices.length / 3;
-          for (const point of points) vertices.push(point[0], point[1], point[2]);
-          indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+          const a = vertexIndex(points[0]);
+          const b = vertexIndex(points[1]);
+          const c = vertexIndex(points[2]);
+          const d = vertexIndex(points[3]);
+          indices.push(a, b, c, a, c, d);
         }
       }
     }
   }
   if (vertices.length === 0 || indices.length === 0) return -1;
   const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), new Uint32Array(indices))
-    .setFriction(1.0)
+    .setFriction(0.8)
     .setRestitution(0)
     .setCollisionGroups(TERRAIN_GROUPS);
   return world.createCollider(desc).handle;
 }
 
 function refreshTerrainColliders(state: ModdcraftState, world: RapierWorld): void {
-  for (let cz = 0; cz < CHUNKS_PER_AXIS; cz++) {
-    for (let cx = 0; cx < CHUNKS_PER_AXIS; cx++) {
-      const i = cz * CHUNKS_PER_AXIS + cx;
-      if (state.physicsChunkVersions[i] === state.chunkVersions[i]) continue;
-      const oldHandle = state.physicsChunkHandles[i];
-      if (oldHandle >= 0) {
-        const oldCollider = world.getCollider(oldHandle);
-        if (oldCollider) world.removeCollider(oldCollider, true);
-      }
-      state.physicsChunkHandles[i] = createTerrainChunkCollider(world, state.blocks, cx, cz);
-      state.physicsChunkVersions[i] = state.chunkVersions[i];
-    }
+  // The render mesh remains chunked, but collision uses one welded world mesh.
+  // Sum the dirty render-chunk counters to detect any block edit.
+  let terrainVersion = 0;
+  for (const version of state.chunkVersions) terrainVersion += version;
+  let hasOldChunkColliders = false;
+  for (let i = 1; i < state.physicsChunkHandles.length; i++) {
+    if (state.physicsChunkHandles[i] >= 0) { hasOldChunkColliders = true; break; }
   }
-}
+  if (!hasOldChunkColliders && state.physicsChunkVersions[0] === terrainVersion) return;
 
+  // Remove all prior colliders, including chunk colliders left by a hot reload.
+  for (const handle of state.physicsChunkHandles) {
+    if (handle < 0) continue;
+    const oldCollider = world.getCollider(handle);
+    if (oldCollider) world.removeCollider(oldCollider, true);
+  }
+  state.physicsChunkHandles.fill(-1);
+  state.physicsChunkVersions.fill(-1);
+  state.physicsChunkHandles[0] = createTerrainCollider(world, state.blocks);
+  state.physicsChunkVersions[0] = terrainVersion;
+}
 function createPlayerBody(world: RapierWorld, p: Player): number {
   const body = world.createRigidBody(
     RAPIER.RigidBodyDesc.dynamic()
@@ -613,6 +637,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     fallTop: y,
     actionCooldown: 0,
     hurtCooldown: 0,
+    stepCooldown: 0,
     notice: 'Mine blocks and build your own place',
     noticeUntil: 180,
     body: -1,
@@ -622,7 +647,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.5',
+  version: '0.1-alpha.6',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
@@ -724,6 +749,7 @@ export default defineSim({
       p.pitch = Math.max(-1.45, Math.min(1.45, p.pitch));
       if (p.actionCooldown > 0) p.actionCooldown--;
       if (p.hurtCooldown > 0) p.hurtCooldown--;
+      if (p.stepCooldown > 0) p.stepCooldown--;
 
       // One hunger point every 60 seconds at 60 simulation ticks per second.
       p.hungerTimer++;
@@ -767,10 +793,10 @@ export default defineSim({
       const desiredVx = (Math.sin(p.yaw) * forward + Math.cos(p.yaw) * strafe) * WALK_SPEED;
       const desiredVz = (-Math.cos(p.yaw) * forward + Math.sin(p.yaw) * strafe) * WALK_SPEED;
 
-      // Detect a one-block obstacle, but never teleport the rigid body upward.
-      // A short physics-driven hop lets Rapier move the player over the block.
+      // A single short hop lets the capsule climb a one-block terrain step. The cooldown
+      // prevents repeatedly re-triggering the hop when a wall or corner is still blocked.
       let shouldAutoStep = false;
-      if (p.grounded && moveLength > 0.05) {
+      if (p.stepCooldown === 0 && p.grounded && moveLength > 0.05) {
         const nextX = p.x + desiredVx / TICK_RATE;
         const nextZ = p.z + desiredVz / TICK_RATE;
         const blockedX = !canOccupy(state.blocks, nextX, p.y, p.z);
@@ -792,9 +818,10 @@ export default defineSim({
       } else if (p.jumpBuffer > 0) {
         p.jumpBuffer--;
       } else if (shouldAutoStep && p.grounded) {
-        verticalVelocity = JUMP_SPEED * 0.95;
+        verticalVelocity = Math.min(JUMP_SPEED, 8.0);
         p.grounded = false;
         p.coyoteTicks = 0;
+        p.stepCooldown = 45;
         p.fallTop = p.y;
       }
       body.setLinvel({ x: desiredVx, y: verticalVelocity, z: desiredVz }, true);
