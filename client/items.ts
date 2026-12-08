@@ -31,6 +31,9 @@ export const ITEMS: Record<number, ItemInfo> = {
   26: { id: 26, name: 'Feather', short: 'FE', color: '#f1f1eb', placeable: false },
   27: { id: 27, name: 'Seeds', short: 'SE', color: '#9fa44b', placeable: false },
   28: { id: 28, name: 'Raw Mutton', short: 'MT', color: '#d78386', placeable: false },
+  29: { id: 29, name: 'Short Grass', short: 'SG', color: '#409e2e', placeable: false },
+  30: { id: 30, name: 'Tall Grass', short: 'TG', color: '#328a25', placeable: false },
+  32: { id: 32, name: 'Water', short: 'WA', color: '#2e83b8', placeable: false },
 };
 
 export function itemInfo(id: number): ItemInfo {

@@ -216,6 +216,12 @@ document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement !== canvas) scheduleFocusRecovery();
 });
 document.addEventListener('mousemove', (event) => {
+  // Inventory/server panels must own the mouse: dragging between slots must never rotate the world.
+  if (document.querySelector('.panel:not(.hidden)')) {
+    lastMouseX = null;
+    lastMouseY = null;
+    return;
+  }
   if (document.pointerLockElement === canvas) {
     yaw = wrapYaw(yaw + event.movementX * 0.0025);
     pitch = clampPitch(pitch - event.movementY * 0.0025);
@@ -252,8 +258,11 @@ document.addEventListener('keydown', (event) => {
     serverMenu.close();
     return;
   }
-  if (event.key === 'e' || event.key === 'E') {
-    if (!event.repeat && !isTyping) ui.toggleCraft();
+  if ((event.key === 'e' || event.key === 'E') && !isTyping) {
+    if (!event.repeat) {
+      event.preventDefault();
+      ui.toggleCraft();
+    }
   }
   if (event.key === ' ' || event.key.startsWith('Arrow')) event.preventDefault();
 }, true);
@@ -296,7 +305,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft INVENTORY + WILDLIFE C23 — crafting, animals, XP and improved biomes';
+profilerPanel.textContent = 'Moddcraft WORLD + WATER C24 — free inventory mouse, oceans, lakes, grass and animal fixes';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -342,7 +351,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `WORLD C23 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `WORLD + WATER C24 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +

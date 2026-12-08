@@ -1,6 +1,6 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
-import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, type TerrainModifications } from '../worldgen.js';
+import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, type TerrainModifications } from '../worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK = TERRAIN_CHUNK_SIZE;
@@ -20,7 +20,7 @@ type DropView = { id: number; item: number; x: number; y: number; z: number; age
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; speed: number };
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; chunkVersions: Record<string, number>; time: number };
 type LookAngles = { yaw: number; pitch: number };
-type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
+type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
 type ChunkDataCache = { blocks: Uint8Array; version: number };
 type Point = [number, number, number];
 type Color = [number, number, number];
@@ -63,6 +63,9 @@ const BLOCK_COLORS: Record<number, Color> = {
   26: [0.92, 0.92, 0.87], // feather
   27: [0.55, 0.58, 0.21], // seeds
   28: [0.73, 0.35, 0.38], // mutton
+  29: [0.25, 0.62, 0.18], // short grass tuft
+  30: [0.19, 0.54, 0.14], // tall grass tuft
+  32: [0.18, 0.49, 0.72], // water
 };
 
 const FACE_NORMALS: Point[] = [
@@ -111,6 +114,32 @@ function appendBox(positions: number[], colors: number[], normals: number[], x0:
   }
 }
 
+function appendPlantBlade(positions: number[], colors: number[], normals: number[], points: Point[], normal: Point, color: Color): void {
+  const tri = [0, 1, 2, 0, 2, 3];
+  const back = [0, 2, 1, 0, 3, 2];
+  for (const order of [tri, back]) {
+    const n: Point = order === tri ? normal : [-normal[0], -normal[1], -normal[2]];
+    for (const index of order) {
+      const p = points[index];
+      positions.push(p[0], p[1], p[2]);
+      colors.push(color[0], color[1], color[2]);
+      normals.push(n[0], n[1], n[2]);
+    }
+  }
+}
+
+function appendGrassPlant(positions: number[], colors: number[], normals: number[], x: number, y: number, z: number, height: number, color: Color): void {
+  const y0 = y + 0.02, y1 = y + height;
+  appendPlantBlade(positions, colors, normals, [
+    [x + 0.16, y0, z + 0.18], [x + 0.84, y0, z + 0.82],
+    [x + 0.84, y1, z + 0.82], [x + 0.16, y1, z + 0.18],
+  ], [0.68, 0, -0.73], shade(color, 1.0));
+  appendPlantBlade(positions, colors, normals, [
+    [x + 0.82, y0, z + 0.16], [x + 0.18, y0, z + 0.84],
+    [x + 0.18, y1, z + 0.84], [x + 0.82, y1, z + 0.16],
+  ], [-0.73, 0, -0.68], shade(color, 0.82));
+}
+
 function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
@@ -122,11 +151,19 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
     for (let z = startZ; z < startZ + CHUNK; z++) {
       for (let x = startX; x < startX + CHUNK; x++) {
         const type = getBlockAt(x, y, z);
-        if (type === 0) continue;
+        if (type === 0 || type === WATER_BLOCK) continue;
         if (type === 19 || type === 20) {
           // Flowers are small non-blocking voxel props instead of full collision cubes.
           const flower = type === 19 ? [0.95, 0.78, 0.12] as Color : [0.82, 0.10, 0.15] as Color;
           appendBox(positions, colors, normals, x + 0.34, y + 0.02, z + 0.34, x + 0.66, y + 0.72, z + 0.66, flower);
+          continue;
+        }
+        if (type === SHORT_GRASS_BLOCK) {
+          appendGrassPlant(positions, colors, normals, x, y, z, 0.62, [0.25, 0.62, 0.18]);
+          continue;
+        }
+        if (type === TALL_GRASS_BLOCK) {
+          appendGrassPlant(positions, colors, normals, x, y, z, 1.45, [0.19, 0.54, 0.14]);
           continue;
         }
         const base = BLOCK_COLORS[type] || [0.5, 0.5, 0.5];
@@ -137,12 +174,57 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
         ];
 
         for (let face = 0; face < 6; face++) {
-          if (neighbors[face] !== 0) continue;
+          // Water and plants are non-solid: terrain faces bordering them remain visible.
+          if (neighbors[face] !== 0 && neighbors[face] !== WATER_BLOCK && neighbors[face] !== SHORT_GRASS_BLOCK && neighbors[face] !== TALL_GRASS_BLOCK && neighbors[face] !== 19 && neighbors[face] !== 20) continue;
           let color: Color = shade(base, FACE_LIGHT[face]);
           // Grass sides remain earthy, while the top remains green.
           if (type === 1 && face !== 2 && face !== 3) color = shade([0.42, 0.31, 0.18], FACE_LIGHT[face]);
           if (type === 4 && (face === 2 || face === 3)) color = shade([0.66, 0.47, 0.25], FACE_LIGHT[face]);
           const points = facePoints(x, y, z, face);
+          const normal = FACE_NORMALS[face];
+          for (const pointIndex of TRIANGLE_ORDER) {
+            const point = points[pointIndex];
+            positions.push(point[0], point[1], point[2]);
+            colors.push(color[0], color[1], color[2]);
+            normals.push(normal[0], normal[1], normal[2]);
+          }
+        }
+      }
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const normals: number[] = [];
+  const startX = chunkX * CHUNK;
+  const startZ = chunkZ * CHUNK;
+  const baseColor: Color = [0.18, 0.49, 0.72];
+  const topColor: Color = [0.27, 0.66, 0.86];
+  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20;
+
+  for (let y = 0; y < WORLD_H; y++) {
+    for (let z = startZ; z < startZ + CHUNK; z++) {
+      for (let x = startX; x < startX + CHUNK; x++) {
+        if (getBlockAt(x, y, z) !== WATER_BLOCK) continue;
+        const neighbors = [
+          getBlockAt(x + 1, y, z), getBlockAt(x - 1, y, z),
+          getBlockAt(x, y + 1, z), getBlockAt(x, y - 1, z),
+          getBlockAt(x, y, z + 1), getBlockAt(x, y, z - 1),
+        ];
+        for (let face = 0; face < 6; face++) {
+          if (neighbors[face] === WATER_BLOCK) continue;
+          if (neighbors[face] !== 0 && !isPlant(neighbors[face])) continue;
+          const points = facePoints(x, y, z, face);
+          const color = shade(face === 2 ? topColor : baseColor, FACE_LIGHT[face]);
           const normal = FACE_NORMALS[face];
           for (const pointIndex of TRIANGLE_ORDER) {
             const point = points[pointIndex];
@@ -293,6 +375,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   scene.add(cloudRoot);
 
   const blockMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const waterMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide });
   const chunks = new Map<string, ChunkCache>();
   const chunkData = new Map<string, ChunkDataCache>();
   const avatars = new Map<string, Avatar>();
@@ -345,10 +428,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   function disposeChunkMesh(entry: ChunkCache): void {
-    if (!entry.mesh) return;
-    scene.remove(entry.mesh);
-    entry.mesh.geometry.dispose();
-    entry.mesh = null;
+    if (entry.mesh) {
+      scene.remove(entry.mesh);
+      entry.mesh.geometry.dispose();
+      entry.mesh = null;
+    }
+    if (entry.waterMesh) {
+      scene.remove(entry.waterMesh);
+      entry.waterMesh.geometry.dispose();
+      entry.waterMesh = null;
+    }
   }
 
   function syncChunks(state: RenderState, focusX: number, focusZ: number) {
@@ -364,11 +453,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         desired.add(key);
         let entry = chunks.get(key);
         if (!entry) {
-          entry = { mesh: null, version: -1 };
+          entry = { mesh: null, waterMesh: null, version: -1 };
           chunks.set(key, entry);
         }
         const version = Math.round(state.chunkVersions?.[key] || 0);
-        if (entry.version !== version && entry.mesh) disposeChunkMesh(entry);
+        if (entry.version !== version && (entry.mesh || entry.waterMesh)) disposeChunkMesh(entry);
       }
     }
 
@@ -398,12 +487,25 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     pending.sort((a, b) => a.distance - b.distance || a.key.localeCompare(b.key));
     for (const item of pending.slice(0, MAX_CHUNK_BUILDS_PER_FRAME)) {
-      const geometry = makeChunkGeometry((x, y, z) => getWorldBlock(state, x, y, z), item.cx, item.cz);
+      const getBlockAt = (x: number, y: number, z: number) => getWorldBlock(state, x, y, z);
+      const geometry = makeChunkGeometry(getBlockAt, item.cx, item.cz);
       const mesh = new THREE.Mesh(geometry, blockMaterial);
       mesh.frustumCulled = true;
       item.entry.mesh = mesh;
-      item.entry.version = item.version;
       if (geometry.getAttribute('position').count > 0) scene.add(mesh);
+
+      const waterGeometry = makeWaterGeometry(getBlockAt, item.cx, item.cz);
+      if (waterGeometry.getAttribute('position').count > 0) {
+        const waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
+        waterMesh.frustumCulled = true;
+        waterMesh.renderOrder = 1;
+        item.entry.waterMesh = waterMesh;
+        scene.add(waterMesh);
+      } else {
+        waterGeometry.dispose();
+        item.entry.waterMesh = null;
+      }
+      item.entry.version = item.version;
     }
   }
 
@@ -553,7 +655,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const moving = animal.speed > 0.05;
       // Local-only leg animation avoids putting a per-tick animation counter on the network.
       const stride = moving ? Math.sin(animationTime + animal.id) * 0.36 : 0;
-      for (let i = 0; i < entry.legs.length; i++) entry.legs[i].rotation.x = stride * (i % 2 === 0 ? 1 : -1);
+      for (let i = 0; i < entry.legs.length; i++) entry.legs[i].rotation.x = stride * ((i === 0 || i === 3) ? 1 : -1);
     }
     for (const [id, entry] of animalMeshes) {
       if (visible.has(id)) continue;
@@ -705,7 +807,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   function destroy() {
     for (const chunk of chunks.values()) {
-      if (chunk.mesh) chunk.mesh.geometry.dispose();
+      if (chunk.mesh) {
+        scene.remove(chunk.mesh);
+        chunk.mesh.geometry.dispose();
+      }
+      if (chunk.waterMesh) {
+        scene.remove(chunk.waterMesh);
+        chunk.waterMesh.geometry.dispose();
+      }
     }
     chunks.clear();
     chunkData.clear();
@@ -727,6 +836,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudGeometry.dispose();
     cloudMaterial.dispose();
     blockMaterial.dispose();
+    waterMaterial.dispose();
     renderer.dispose();
   }
 

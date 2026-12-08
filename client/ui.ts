@@ -140,6 +140,10 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     craftPanel.classList.toggle('hidden', !open);
     craftToggle.classList.toggle('active', open);
     craftToggle.setAttribute('aria-expanded', String(open));
+    if (open && document.pointerLockElement) {
+      // Inventory is an interactive UI: release the captured mouse immediately so slots can be clicked.
+      try { document.exitPointerLock(); } catch { /* Some embedded browsers may already have released it. */ }
+    }
     if (!open) { selectedAddress = null; refreshSelection(); }
   };
   const toggleCraft = () => setCraftOpen(!open);
