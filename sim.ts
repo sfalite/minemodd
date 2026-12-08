@@ -548,14 +548,17 @@ function refreshTerrainColliders(state: ModdcraftState, world: RapierWorld): voi
   state.physicsChunkVersions[0] = terrainVersion;
 }
 function createPlayerBody(world: RapierWorld, p: Player): number {
+  // Player coordinates are resolved against voxels below, not by the dynamic
+  // rigid-body solver. A dynamic capsule pushed against thousands of coplanar
+  // triangles can receive solver impulses that fight setLinvel and cause visible
+  // snaps/teleports. A position-based kinematic body keeps Rapier for queries and
+  // other physics objects without allowing the terrain solver to rewrite player pose.
   const body = world.createRigidBody(
-    RAPIER.RigidBodyDesc.dynamic()
+    RAPIER.RigidBodyDesc.kinematicPositionBased()
       .setTranslation(p.x, p.y + PLAYER_HALF_HEIGHT, p.z)
       .setLinearDamping(0)
       .setAngularDamping(1.0)
       .enabledRotations(false, false, false)
-      // The capsule moves only about 0.1 m per 60 Hz tick. CCD is unnecessary
-      // at this speed and adds expensive continuous sweeps against the world mesh.
       .setCcdEnabled(false)
       .setCanSleep(false),
   );
@@ -619,13 +622,87 @@ function miningTicks(block: number, held: number): number {
 }
 
 function groundedOnVoxel(blocks: Uint8Array, x: number, y: number, z: number, verticalVelocity: number): boolean {
-  // Only suppress grounded contact while the player is clearly moving upward.
-  // An absolute-velocity threshold incorrectly marks a player as airborne during
-  // ordinary downward landing/contact correction, making jump input flicker.
+  // Never call a player "grounded" while rising. Check only the thin voxel layer
+  // below the feet, rather than testing the whole player AABB (which also reports
+  // side walls as support and can make jump eligibility flicker at block edges).
   if (verticalVelocity > 0.15) return false;
-  // Probe just below the feet. This detects support independently of tiny solver
-  // velocity changes and allows a buffered jump as soon as the capsule lands.
-  return !canOccupy(blocks, x, y - 0.045, z);
+  const probeY = Math.floor(y - 0.035);
+  const minX = Math.floor(x - PLAYER_RADIUS + 0.001);
+  const maxX = Math.floor(x + PLAYER_RADIUS - 0.001);
+  const minZ = Math.floor(z - PLAYER_RADIUS + 0.001);
+  const maxZ = Math.floor(z + PLAYER_RADIUS - 0.001);
+  for (let bz = minZ; bz <= maxZ; bz++) {
+    for (let bx = minX; bx <= maxX; bx++) {
+      if (solidAt(blocks, bx, probeY, bz)) return true;
+    }
+  }
+  return false;
+}
+
+const PLAYER_GRAVITY = 28;
+const PLAYER_TERMINAL_SPEED = 32;
+const VOXEL_MOVE_SUBSTEP = 0.04;
+
+function overlapsAnotherPlayer(state: ModdcraftState, id: string, x: number, y: number, z: number): boolean {
+  for (const otherId of Object.keys(state.players).sort()) {
+    if (otherId === id) continue;
+    const other = state.players[otherId];
+    const verticalOverlap = y < other.y + PLAYER_HEIGHT - 0.02 && y + PLAYER_HEIGHT > other.y + 0.02;
+    if (!verticalOverlap) continue;
+    // Preserve the previous player-vs-player blocking without letting Rapier's
+    // dynamic contact solver alter the movement of either avatar.
+    if (Math.abs(x - other.x) < PLAYER_RADIUS * 2 && Math.abs(z - other.z) < PLAYER_RADIUS * 2) return true;
+  }
+  return false;
+}
+
+type VoxelMoveResult = {
+  x: number; y: number; z: number;
+  blockedX: boolean; blockedY: boolean; blockedZ: boolean;
+};
+
+function movePlayerOnVoxels(
+  blocks: Uint8Array,
+  x: number, y: number, z: number,
+  dx: number, dy: number, dz: number,
+  canOccupyPosition?: (x: number, y: number, z: number) => boolean,
+): VoxelMoveResult {
+  // Axis-separated substeps keep the player from tunnelling through voxel faces.
+  // Smaller than half the capsule radius also avoids a large one-tick correction.
+  const distance = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz));
+  const steps = Math.max(1, Math.ceil(distance / VOXEL_MOVE_SUBSTEP));
+  const sx = dx / steps;
+  const sy = dy / steps;
+  const sz = dz / steps;
+  let blockedX = false;
+  let blockedY = false;
+  let blockedZ = false;
+  const canMoveTo = canOccupyPosition || ((testX: number, testY: number, testZ: number) => canOccupy(blocks, testX, testY, testZ));
+
+  for (let i = 0; i < steps; i++) {
+    if (sx !== 0) {
+      const nextX = x + sx;
+      if (canMoveTo(nextX, y, z)) x = nextX;
+      else blockedX = true;
+    }
+    if (sz !== 0) {
+      const nextZ = z + sz;
+      if (canMoveTo(x, y, nextZ)) z = nextZ;
+      else blockedZ = true;
+    }
+    if (sy !== 0) {
+      const nextY = y + sy;
+      if (canMoveTo(x, nextY, z)) {
+        y = nextY;
+      } else {
+        blockedY = true;
+        // On a downward collision, snap to the integer top of the support block.
+        // Upward collisions (ceilings) stop the jump without changing the base height.
+        if (sy < 0) y = Math.floor(y + 0.001);
+      }
+    }
+  }
+  return { x, y, z, blockedX, blockedY, blockedZ };
 }
 
 function createPlayer(name: string, x: number, y: number, z: number): Player {
@@ -657,7 +734,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.7',
+  version: '0.1-alpha.8',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
@@ -746,14 +823,9 @@ export default defineSim({
       const p = state.players[id];
       const body = ctx.physics.getRigidBody(p.body);
       if (!body) continue;
-      const translation = body.translation();
-      const bodyVelocity = body.linvel();
-      p.x = translation.x;
-      p.y = translation.y - PLAYER_HALF_HEIGHT;
-      p.z = translation.z;
-      p.vx = bodyVelocity.x;
-      p.vy = bodyVelocity.y;
-      p.vz = bodyVelocity.z;
+      // p.x/y/z and velocities are the authoritative voxel-simulation state.
+      // Never pull these values back from the physics solver: that is the source
+      // of abrupt corrections seen with a dynamic capsule on the terrain trimesh.
       wasGrounded[id] = p.grounded;
       p.yaw = p.yaw > Math.PI ? p.yaw - Math.PI * 2 : p.yaw < -Math.PI ? p.yaw + Math.PI * 2 : p.yaw;
       p.pitch = Math.max(-1.45, Math.min(1.45, p.pitch));
@@ -790,8 +862,8 @@ export default defineSim({
         p.craft = 0;
       }
 
-      // Determine floor contact from the voxel data and the Rapier capsule velocity.
-      p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, bodyVelocity.y);
+      // Ground support comes only from the thin voxel layer beneath the feet.
+      p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, p.vy);
       if (p.grounded) p.coyoteTicks = 6;
       else if (p.coyoteTicks > 0) p.coyoteTicks--;
 
@@ -802,14 +874,12 @@ export default defineSim({
       const desiredVx = (Math.sin(p.yaw) * forward + Math.cos(p.yaw) * strafe) * WALK_SPEED;
       const desiredVz = (-Math.cos(p.yaw) * forward + Math.sin(p.yaw) * strafe) * WALK_SPEED;
 
-      // One-block terrain steps require a deliberate jump, as in Minecraft. An
-      // automatic hop here repeatedly fought the jump buffer and caused walking
-      // to stutter whenever a voxel face was detected ahead of the capsule.
+      // Jump is edge-triggered and buffered for a short window, so a quick SPACE
+      // press is not lost between ticks. No automatic hopping on block faces.
       if (p.jumpRequested) p.jumpBuffer = 8;
       p.jumpRequested = false;
-      let verticalVelocity = bodyVelocity.y;
       if (p.jumpBuffer > 0 && (p.grounded || p.coyoteTicks > 0)) {
-        verticalVelocity = JUMP_SPEED;
+        p.vy = JUMP_SPEED;
         p.grounded = false;
         p.coyoteTicks = 0;
         p.jumpBuffer = 0;
@@ -817,7 +887,32 @@ export default defineSim({
       } else if (p.jumpBuffer > 0) {
         p.jumpBuffer--;
       }
-      body.setLinvel({ x: desiredVx, y: verticalVelocity, z: desiredVz }, true);
+      if (p.grounded && p.vy < 0) p.vy = 0;
+
+      // Integrate player movement ourselves against the voxel grid. The Rapier
+      // world remains active for dropped items, while the kinematic player capsule
+      // can no longer be kicked by the terrain contact solver.
+      const dt = 1 / TICK_RATE;
+      p.vx = desiredVx;
+      p.vz = desiredVz;
+      if (!p.grounded || p.vy > 0) p.vy = Math.max(-PLAYER_TERMINAL_SPEED, p.vy - PLAYER_GRAVITY * dt);
+      const moved = movePlayerOnVoxels(
+        state.blocks, p.x, p.y, p.z,
+        p.vx * dt, p.vy * dt, p.vz * dt,
+        (x, y, z) => canOccupy(state.blocks, x, y, z) && !overlapsAnotherPlayer(state, id, x, y, z),
+      );
+      p.x = moved.x; p.y = moved.y; p.z = moved.z;
+      if (moved.blockedX) p.vx = 0;
+      if (moved.blockedZ) p.vz = 0;
+      if (moved.blockedY) p.vy = 0;
+      p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, p.vy);
+      if (p.grounded && p.vy <= 0) {
+        // Eliminate sub-pixel foot gaps while preserving the exact voxel surface.
+        const surfaceY = Math.round(p.y);
+        if (Math.abs(surfaceY - p.y) < 0.045) p.y = surfaceY;
+        p.vy = 0;
+      }
+      body.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z });
 
       // Mining requires holding the target. Progress carries only while the same block stays targeted.
       if (p.mine) {
@@ -885,13 +980,8 @@ export default defineSim({
       const p = state.players[id];
       const body = ctx.physics.getRigidBody(p.body);
       if (!body) continue;
-      const translation = body.translation();
-      const velocity = body.linvel();
-      p.x = translation.x;
-      p.y = translation.y - PLAYER_HALF_HEIGHT;
-      p.z = translation.z;
-      p.vx = velocity.x; p.vy = velocity.y; p.vz = velocity.z;
-      p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, velocity.y);
+      // Keep the voxel simulation authoritative after Rapier advances the
+      // kinematic target. Reading the body's solver pose here reintroduces snaps.
       if (!p.grounded) p.fallTop = Math.max(p.fallTop, p.y);
       else if (!wasGrounded[id]) {
         const fall = p.fallTop - p.y;
@@ -909,7 +999,6 @@ export default defineSim({
         p.vx = 0; p.vy = 0; p.vz = 0;
         p.health = 20; p.grounded = true; p.fallTop = p.y;
         body.setTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z }, true);
-        body.setLinvel({ x: 0, y: 0, z: 0 }, true);
         setNotice(p, 'Respawned — your inventory is safe', state.time);
       }
     }
