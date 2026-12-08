@@ -1,4 +1,4 @@
-# Moddcraft Alpha 0.1.30 — Security validation isolation
+# Moddcraft Alpha 0.1.31 — Security validation isolation
 
 C24 focuses on the inventory mouse and world exploration. Opening the E inventory releases pointer lock and UI mouse movement cannot rotate the camera while a panel is open. World generation adds deterministic ocean shelves, island landmasses, lakes, sharper mountains, short/tall grass and translucent water chunk meshes. Water is non-solid and gives basic buoyancy/swimming movement. Animal yaw is corrected to match their movement direction and their leg gait is paired diagonally.
 
@@ -16,11 +16,11 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.30** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain and rollback-safe simulation data. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
+**V0.1 ALPHA.32** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain and rollback-safe simulation data. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
 
 ## Rendering engines
 
-- **Three.js 0.187.0** renders the first-person voxel world, terrain chunks, lighting, fog and other player avatars.
+- **Three.js 0.186.0** renders the first-person voxel world, terrain chunks, lighting, fog and other player avatars.
 - **PixiJS 3D (`pixi.js` 8.23.0 + `@pixi/3d` 0.1.0)** renders the rotating 3D preview of the selected hotbar item in a small transparent canvas over the game.
 - The renderers use separate canvases to avoid WebGL state collisions. PixiJS preview failure is handled as optional; it should not stop the Three.js world from starting.
 - `npm/package.json` records the third-party packages that the modd.io build must bundle. All imports are local package imports; the game does not load scripts or assets from a CDN.
@@ -189,3 +189,12 @@ Static checks were completed for TypeScript syntax, JSON manifests, ID consisten
 ## Alpha 0.1.30 — security validation isolation
 
 The authoritative simulation no longer imports FastNoise Lite through worldgen.ts. Terrain generation uses stateless deterministic hash/value noise; FastNoise Lite remains client-only for decorative cloud variation, while three-mesh-bvh and Yuka are also client-only. This isolates client rendering helpers from the deterministic sim dependency graph. Static validation passed, but the official modd.io CLI and Security Check could not be run in this environment.
+
+
+## V0.1 ALPHA.32 — audio, effects, pathfinding and stack transfers
+
+- Added Howler.js 2.2.4 with locally bundled WAV cues for core gameplay actions and looping rain/storm ambience. Sound is unlocked from a user gesture and muted while the tab is hidden.
+- Added postprocessing 6.39.5 with a restrained vignette effect. Three.js is pinned to 0.186.0 to remain inside the postprocessing peer dependency range.
+- Added Recast Navigation JS 0.44.0 (core, generators and WASM). The client builds a bounded walkable-surface patch around the player and uses successful paths only as gentle animal turn hints; movement and collision remain authoritative in the deterministic server simulation.
+- Inventory-to-crafting movement carries an entire stack up to the destination limit, with any remainder staying in the source slot.
+- All dependencies are pinned in `npm/package.json` and `npm/package-lock.json`. Official modd.io test/build and live browser validation still need to run after import.

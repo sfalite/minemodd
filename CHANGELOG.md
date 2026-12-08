@@ -241,3 +241,13 @@ Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generat
 - Added rising-edge input sequence IDs to guarantee one block placement per right-click input action.
 - Strengthened chunk cache invalidation and requeued unsupported sand after edits leave non-solid cells underneath.
 - Added granite, obsidian, diamond ore, copper ore, diamond and raw copper with textures, generation, drops, mining requirements and item metadata.
+
+
+## V0.1 ALPHA.32 — audio, postprocessing, navigation and full-stack inventory
+
+- Added Howler.js 2.2.4 with local, bundled WAV sounds for mining, breaking, placing, jumping, damage, pickup, crafting, attacks, water, bubbles, rain and storms. Audio unlocks only after a real user gesture and ambient loops pause while the tab is hidden.
+- Added `postprocessing@6.39.5` with a subtle low-cost vignette pass after Three.js rendering; resize and destroy handlers manage the composer target. Three.js is pinned to 0.186.0 to satisfy postprocessing's peer range.
+- Integrated Recast Navigation JS (`@recast-navigation/core`, `@recast-navigation/generators`, and WASM 0.44.0) client-side. A small local navmesh is generated around the player and consulted for optional animal turn hints. Server-authoritative animal coordinates and deterministic sim are unchanged.
+- Inventory-to-crafting transfers now move the full stack up to the destination stack limit rather than one item at a time; existing drag/drop and output actions remain connected to the authoritative sim.
+- Added local Howler typing shim; all sound assets are bundled under `assets/sfx/` and no external URLs are used.
+- Local syntax, dependency manifest/lock consistency and ZIP integrity are checked. Official modd.io CLI build, deterministic multi-engine test and live audio/effects test have not been run because dependencies cannot be installed in this environment.

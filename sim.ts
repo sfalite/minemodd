@@ -1101,10 +1101,17 @@ function applyInventoryAction(p: Player, from: number, to: number, time: number)
   }
   if (fromInventory && !toInventory) {
     const item = fromSlots[fromIndex];
-    if (toSlots[toIndex] !== AIR && toSlots[toIndex] !== item) return;
-    if (toCounts[toIndex] >= 1) return;
-    toSlots[toIndex] = item; toCounts[toIndex] = 1;
-    fromCounts[fromIndex]--; if (fromCounts[fromIndex] <= 0) { fromCounts[fromIndex] = 0; fromSlots[fromIndex] = AIR; }
+    const count = fromCounts[fromIndex];
+    const destinationItem = toSlots[toIndex] || AIR;
+    const destinationCount = toCounts[toIndex] || 0;
+    if (destinationItem !== AIR && destinationItem !== item) return;
+    const room = destinationItem === AIR ? MAX_STACK : Math.max(0, MAX_STACK - destinationCount);
+    if (room <= 0) return;
+    const moved = Math.min(count, room);
+    toSlots[toIndex] = item;
+    toCounts[toIndex] = destinationCount + moved;
+    fromCounts[fromIndex] -= moved;
+    if (fromCounts[fromIndex] <= 0) { fromCounts[fromIndex] = 0; fromSlots[fromIndex] = AIR; }
     return;
   }
   if (fromInventory && toInventory && fromSlots[fromIndex] === toSlots[toIndex]) {
@@ -1589,7 +1596,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.30',
+  version: '0.1-alpha.32',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
