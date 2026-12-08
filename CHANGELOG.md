@@ -1,3 +1,10 @@
+## V0.1 ALPHA.12 — reliable initial keyboard focus
+
+- Starts the game from the initial pointer-down gesture, preventing the temporary start button from taking keyboard focus after it is removed.
+- The first start gesture focuses the game but does not request pointer lock at the same time; pointer lock remains available from a later click on the world.
+- Restores canvas focus on frame focus/pageshow and after pointer lock is released with Escape, without needing to switch browser tabs.
+- Preserves C11 render smoothing and C10 movement/simulation behavior.
+
 # Moddcraft V0.1 ALPHA — update notes
 
 ## V0.1 ALPHA.11 — smooth rendering at display refresh rate
