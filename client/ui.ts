@@ -1,12 +1,14 @@
 import { itemInfo } from './items.js';
 
 type PlayerView = {
-  x: number; y: number; z: number; health: number; hunger: number;
-  slots: number[]; counts: number[]; selected: number;
+  x: number; y: number; z: number; health: number; hunger: number; xp: number;
+  slots: number[]; counts: number[]; selected: number; craftSlots: number[]; craftCounts: number[];
   notice: string; noticeUntil: number; mineProgress: number;
 };
 
-const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
+const DAY_TICKS = 24_000;
+const LOG = 4, PLANKS = 9, CRAFTING_TABLE = 10, STICKS = 13;
+type InventoryAction = (from: number, to: number) => void;
 
 function countItem(p: PlayerView, id: number): number {
   let count = 0;
@@ -14,7 +16,18 @@ function countItem(p: PlayerView, id: number): number {
   return count;
 }
 
-export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: number) => void) {
+function craftPreview(grid: number[]): { item: number; amount: number } | null {
+  const occupied = grid.map((id, index) => id > 0 ? index : -1).filter((index) => index >= 0);
+  if (occupied.length === 1 && grid[occupied[0]] === LOG) return { item: PLANKS, amount: 4 };
+  if (occupied.length === 4 && grid.every((id) => id === PLANKS)) return { item: CRAFTING_TABLE, amount: 1 };
+  if (occupied.length === 2 && occupied.every((index) => grid[index] === PLANKS)) {
+    const a = occupied[0], b = occupied[1];
+    if ((a === 0 && b === 1) || (a === 2 && b === 3) || (a === 0 && b === 2) || (a === 1 && b === 3)) return { item: STICKS, amount: 4 };
+  }
+  return null;
+}
+
+export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: number) => void, onInventoryAction: InventoryAction) {
   const hotbar = document.getElementById('hotbar') as HTMLDivElement;
   const healthIcons = document.getElementById('health-icons') as HTMLDivElement;
   const hungerIcons = document.getElementById('hunger-icons') as HTMLDivElement;
@@ -26,46 +39,108 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   const miningProgressFill = document.getElementById('mining-progress-fill') as HTMLDivElement;
   const craftPanel = document.getElementById('craft-panel') as HTMLDivElement;
   const craftToggle = document.getElementById('craft-toggle') as HTMLButtonElement;
+  const mainInventory = document.getElementById('main-inventory') as HTMLDivElement;
+  const inventoryHotbar = document.getElementById('inventory-hotbar') as HTMLDivElement;
+  const craftGrid = document.getElementById('craft-grid') as HTMLDivElement;
+  const craftOutput = document.getElementById('craft-output') as HTMLButtonElement;
+  const xpLevel = document.getElementById('xp-level') as HTMLSpanElement;
+  const xpFill = document.getElementById('xp-fill') as HTMLDivElement;
   const slots: HTMLButtonElement[] = [];
+  const panelSlots = new Map<number, HTMLButtonElement>();
+  const gridSlots: HTMLButtonElement[] = [];
   const hearts: HTMLSpanElement[] = [];
   const hungerPoints: HTMLSpanElement[] = [];
   let open = false;
+  let selectedAddress: number | null = null;
+  let latestPlayerView: PlayerView | null = null;
 
   for (let i = 0; i < 10; i++) {
     const heart = document.createElement('span');
-    heart.className = 'survival-icon heart empty';
-    heart.textContent = '♥';
-    heart.setAttribute('aria-hidden', 'true');
-    healthIcons.appendChild(heart);
-    hearts.push(heart);
-
+    heart.className = 'survival-icon heart empty'; heart.textContent = '♥'; heart.setAttribute('aria-hidden', 'true');
+    healthIcons.appendChild(heart); hearts.push(heart);
     const food = document.createElement('span');
-    food.className = 'survival-icon food empty';
-    food.textContent = '🍗';
-    food.setAttribute('aria-hidden', 'true');
-    hungerIcons.appendChild(food);
-    hungerPoints.push(food);
+    food.className = 'survival-icon food empty'; food.textContent = '🍗'; food.setAttribute('aria-hidden', 'true');
+    hungerIcons.appendChild(food); hungerPoints.push(food);
+  }
+
+  function setButtonItem(button: HTMLButtonElement, id: number, count: number, keyText = ''): void {
+    const info = itemInfo(id);
+    const icon = button.querySelector('.item-icon') as HTMLSpanElement;
+    const stack = button.querySelector('.item-count') as HTMLSpanElement;
+    const key = button.querySelector('.slot-key') as HTMLSpanElement | null;
+    icon.textContent = info.short;
+    icon.style.background = id ? info.color : 'transparent';
+    icon.style.color = id === 8 ? '#23313a' : '#ffffff';
+    stack.textContent = count > 0 ? String(count) : '';
+    if (key) key.textContent = keyText;
+    button.title = id ? `${info.name} × ${count}` : 'Empty slot';
+    button.setAttribute('aria-label', button.title);
   }
 
   for (let i = 0; i < 9; i++) {
     const button = document.createElement('button');
-    button.className = 'slot';
-    button.type = 'button';
-    button.dataset.slot = String(i);
+    button.className = 'slot'; button.type = 'button'; button.dataset.slot = String(i);
     button.innerHTML = `<span class="slot-key">${i + 1}</span><span class="item-icon"></span><span class="item-count"></span>`;
-    button.addEventListener('click', (event) => {
-      event.preventDefault();
-      onSelect(i);
-    });
-    hotbar.appendChild(button);
-    slots.push(button);
+    button.addEventListener('click', (event) => { event.preventDefault(); if (!open) onSelect(i); });
+    hotbar.appendChild(button); slots.push(button);
   }
+
+  function makeInventorySlot(index: number, keyText = ''): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.className = 'inventory-slot'; button.type = 'button'; button.dataset.invSlot = String(index);
+    button.dataset.slotAddress = String(index);
+    button.innerHTML = `${keyText ? `<span class="slot-key">${keyText}</span>` : ''}<span class="item-icon"></span><span class="item-count"></span>`;
+    button.addEventListener('click', (event) => { event.preventDefault(); handleAddressClick(index); });
+    panelSlots.set(index, button);
+    return button;
+  }
+  for (let i = 9; i < 36; i++) mainInventory.appendChild(makeInventorySlot(i));
+  for (let i = 0; i < 9; i++) inventoryHotbar.appendChild(makeInventorySlot(i, String(i + 1)));
+  for (let i = 0; i < 4; i++) {
+    const button = document.createElement('button');
+    button.className = 'inventory-slot craft-slot'; button.type = 'button';
+    button.dataset.slotAddress = String(36 + i);
+    button.innerHTML = '<span class="item-icon"></span><span class="item-count"></span>';
+    button.addEventListener('click', (event) => { event.preventDefault(); handleAddressClick(36 + i); });
+    craftGrid.appendChild(button); gridSlots.push(button);
+  }
+
+  function refreshSelection(): void {
+    document.querySelectorAll<HTMLButtonElement>('[data-slot-address]').forEach((button) => {
+      button.classList.toggle('inventory-selected', Number(button.dataset.slotAddress) === selectedAddress);
+    });
+  }
+  function handleAddressClick(address: number): void {
+    if (!open) return;
+    if (selectedAddress === null) { selectedAddress = address; refreshSelection(); return; }
+    if (selectedAddress === address) { selectedAddress = null; refreshSelection(); return; }
+    // Support both directions: click an item then its destination, or choose an empty
+    // destination first and then click the occupied source (useful for the crafting grid).
+    const slotInfo = (slot: number): { id: number; count: number } => {
+      if (!latestPlayerView) return { id: 0, count: 0 };
+      if (slot < 36) return { id: latestPlayerView.slots[slot] || 0, count: latestPlayerView.counts[slot] || 0 };
+      const index = slot - 36;
+      return { id: latestPlayerView.craftSlots?.[index] || 0, count: latestPlayerView.craftCounts?.[index] || 0 };
+    };
+    const first = slotInfo(selectedAddress);
+    const second = slotInfo(address);
+    if ((first.id === 0 || first.count <= 0) && second.id > 0 && second.count > 0) onInventoryAction(address, selectedAddress);
+    else onInventoryAction(selectedAddress, address);
+    selectedAddress = null; refreshSelection();
+  }
+  craftOutput.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (!open) return;
+    selectedAddress = null; refreshSelection();
+    onInventoryAction(40, 0);
+  });
 
   const setCraftOpen = (value: boolean) => {
     open = value;
     craftPanel.classList.toggle('hidden', !open);
     craftToggle.classList.toggle('active', open);
     craftToggle.setAttribute('aria-expanded', String(open));
+    if (!open) { selectedAddress = null; refreshSelection(); }
   };
   const toggleCraft = () => setCraftOpen(!open);
   craftToggle.addEventListener('click', toggleCraft);
@@ -74,26 +149,25 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   const recipes = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-craft]'));
   for (const button of recipes) {
     button.addEventListener('click', (event) => {
-      event.preventDefault();
-      onCraft(Number(button.dataset.craft));
+      event.preventDefault(); onCraft(Number(button.dataset.craft));
     });
   }
 
   function update(p: PlayerView, fps: number, time: number) {
+    latestPlayerView = p;
     for (let i = 0; i < 9; i++) {
       const id = p.slots[i] || 0;
-      const info = itemInfo(id);
-      const button = slots[i];
-      button.classList.toggle('selected', i === p.selected);
-      const icon = button.querySelector('.item-icon') as HTMLSpanElement;
-      const count = button.querySelector('.item-count') as HTMLSpanElement;
-      icon.textContent = info.short;
-      icon.style.background = info.color;
-      icon.style.color = id === 8 ? '#23313a' : '#ffffff';
-      count.textContent = p.counts[i] > 0 ? String(p.counts[i]) : '';
-      button.title = id ? `${info.name} × ${p.counts[i]}` : `Empty slot ${i + 1}`;
-      button.setAttribute('aria-label', button.title);
+      setButtonItem(slots[i], id, p.counts[i] || 0, String(i + 1));
+      slots[i].classList.toggle('selected', i === p.selected);
     }
+    for (const [address, button] of panelSlots) {
+      setButtonItem(button, p.slots[address] || 0, p.counts[address] || 0, address < 9 ? String(address + 1) : '');
+    }
+    for (let i = 0; i < 4; i++) setButtonItem(gridSlots[i], p.craftSlots?.[i] || 0, p.craftCounts?.[i] || 0);
+    const output = craftPreview(p.craftSlots || []);
+    setButtonItem(craftOutput, output?.item || 0, output?.amount || 0);
+    craftOutput.classList.toggle('craft-ready', !!output);
+    refreshSelection();
 
     for (let i = 0; i < hearts.length; i++) {
       const points = Math.max(0, Math.min(2, p.health - i * 2));
@@ -103,15 +177,19 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       const points = Math.max(0, Math.min(2, p.hunger - i * 2));
       hungerPoints[i].className = `survival-icon food ${points >= 2 ? 'full' : points === 1 ? 'half' : 'empty'}`;
     }
-    healthValue.textContent = `${p.health}/20`;
-    hungerValue.textContent = `${p.hunger}/20`;
+    healthValue.textContent = `${p.health}/20`; hungerValue.textContent = `${p.hunger}/20`;
 
+    const xp = Math.max(0, Math.floor(p.xp || 0));
+    xpLevel.textContent = `LV ${Math.floor(xp / 100)}`;
+    xpFill.style.width = `${xp % 100}%`;
     const phase = (time % DAY_TICKS) / DAY_TICKS;
     const daylight = Math.max(0, Math.sin((phase + 0.25) * Math.PI * 2));
     const dayNumber = Math.floor(time / DAY_TICKS) + 1;
     const timeName = daylight > 0.08 ? 'DAY' : 'NIGHT';
     status.textContent = `XYZ ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}  ·  ${timeName} ${dayNumber}  ·  ${Math.round(fps)} FPS`;
-    message.textContent = time < p.noticeUntil ? p.notice : 'Hold left click to mine  ·  Right click to place/eat  ·  Space to jump';
+    const notice = time < p.noticeUntil ? p.notice : '';
+    message.textContent = notice;
+    message.classList.toggle('hidden', !notice);
     const progress = Math.max(0, Math.min(1, p.mineProgress || 0));
     miningProgress.classList.toggle('hidden', progress <= 0);
     miningProgress.setAttribute('aria-valuenow', String(Math.round(progress * 100)));

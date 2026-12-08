@@ -1,4 +1,4 @@
-/** Shared presentation metadata for the block and item IDs used by sim.ts. */
+/** Shared presentation metadata for block and item IDs used by sim.ts. */
 export type ItemInfo = { id: number; name: string; short: string; color: string; placeable: boolean };
 
 export const ITEMS: Record<number, ItemInfo> = {
@@ -20,6 +20,17 @@ export const ITEMS: Record<number, ItemInfo> = {
   15: { id: 15, name: 'Stone Pickaxe', short: 'SP', color: '#a5a9ac', placeable: false },
   16: { id: 16, name: 'Apple', short: 'AP', color: '#d94b42', placeable: false },
   17: { id: 17, name: 'Bedrock', short: 'BD', color: '#292d32', placeable: false },
+  18: { id: 18, name: 'Cactus', short: 'CA', color: '#2e8a48', placeable: true },
+  19: { id: 19, name: 'Yellow Flower', short: 'YF', color: '#f2ce42', placeable: true },
+  20: { id: 20, name: 'Red Flower', short: 'RF', color: '#d83d48', placeable: true },
+  21: { id: 21, name: 'Wool', short: 'WO', color: '#e9e5da', placeable: true },
+  22: { id: 22, name: 'Raw Pork', short: 'PK', color: '#e58d9a', placeable: false },
+  23: { id: 23, name: 'Raw Beef', short: 'BF', color: '#b84f4d', placeable: false },
+  24: { id: 24, name: 'Leather', short: 'LE', color: '#845732', placeable: false },
+  25: { id: 25, name: 'Raw Chicken', short: 'CK', color: '#e9cbb5', placeable: false },
+  26: { id: 26, name: 'Feather', short: 'FE', color: '#f1f1eb', placeable: false },
+  27: { id: 27, name: 'Seeds', short: 'SE', color: '#9fa44b', placeable: false },
+  28: { id: 28, name: 'Raw Mutton', short: 'MT', color: '#d78386', placeable: false },
 };
 
 export function itemInfo(id: number): ItemInfo {

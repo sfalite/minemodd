@@ -27,7 +27,7 @@ button { font: inherit; color: inherit; }
 #crosshair { position: absolute; top: 50%; left: 50%; width: 17px; height: 17px; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 2px #000); opacity: .95; }
 #crosshair span, #crosshair i { position: absolute; left: 7px; top: 1px; display: block; width: 3px; height: 15px; background: #fff; border-radius: 1px; }
 #crosshair i { left: 1px; top: 7px; width: 15px; height: 3px; }
-#message { position: absolute; bottom: 126px; left: 50%; transform: translateX(-50%); max-width: min(92vw, 720px); border-radius: 6px; padding: 7px 12px; color: #fff; text-align: center; font-size: 12px; line-height: 1.35; text-shadow: 0 1px 3px #000; background: rgba(10, 15, 20, .48); }
+#message { position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%); max-width: min(92vw, 720px); border-radius: 6px; padding: 7px 12px; color: #fff; text-align: center; font-size: 12px; line-height: 1.35; text-shadow: 0 1px 3px #000; background: rgba(10, 15, 20, .48); }
 #survival-bars { position: absolute; bottom: 73px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 1px; padding: 3px 7px; border: 1px solid #ffffff24; border-radius: 6px; background: rgba(9, 13, 18, .70); box-shadow: 0 2px 7px #0004; }
 .survival-row { min-height: 18px; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .meter-label { width: 13px; text-align: center; color: #ff5868; font-size: 15px; line-height: 1; text-shadow: 0 1px 2px #000; }
@@ -177,3 +177,89 @@ button { font: inherit; color: inherit; }
 #mining-progress-fill { height: 100%; width: 0; background: linear-gradient(90deg, #83bb52, #d5e88b); transition: width 45ms linear; }
 .mining-progress span { position: absolute; inset: 0; color: #fff; font-size: 8px; font-weight: 900; line-height: 11px; letter-spacing: .16em; text-align: center; text-shadow: 0 1px 2px #000; }
 @media (pointer: coarse), (max-width: 700px) { .mining-progress { top: calc(50% + 25px); width: 128px; height: 12px; } .mining-progress span { line-height: 10px; font-size: 7px; } }
+
+/* Alpha 0.1.21: classic survival inventory inspired by the supplied reference image. */
+#survival-bars { bottom: 98px; }
+#xp-hud { position: absolute; left: 50%; bottom: 75px; transform: translateX(-50%); display: flex; align-items: center; gap: 7px; width: min(410px, 72vw); pointer-events: none; }
+#xp-level { flex: none; min-width: 30px; color: #d8f7a3; font: 900 10px/1 monospace; text-align: right; text-shadow: 0 1px 3px #000; }
+#xp-track { height: 9px; flex: 1; overflow: hidden; border: 1px solid #e3f5bbd9; border-radius: 2px; background: #07100bc9; box-shadow: 0 1px 4px #0008; }
+#xp-fill { width: 0; height: 100%; background: linear-gradient(180deg, #b3ed45, #58a928); box-shadow: 0 0 4px #a4e52a88; transition: width 100ms linear; }
+#message:empty { display: none; }
+.inventory-panel { width: min(630px, calc(100vw - 18px)); max-height: min(88vh, 760px); overflow: auto; padding: 13px 15px 12px; border-radius: 2px; border: 3px solid #f4f4f4; outline: 2px solid #282828; background: #c6c6c6; color: #222; box-shadow: 5px 6px 0 #161616a8, 0 24px 70px #000b; backdrop-filter: none; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; image-rendering: pixelated; }
+.inventory-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; color: #252525; }
+.inventory-heading small { display: block; color: #4b4b4b; font-size: 8px; font-weight: 900; letter-spacing: .13em; }
+.inventory-heading h2 { margin: 2px 0 0; font-size: 23px; font-weight: 600; letter-spacing: .01em; }
+.inventory-panel #craft-close { background: #d7d7d7; color: #222; border: 2px solid #868686; border-radius: 0; box-shadow: inset 2px 2px #eee, inset -2px -2px #aaa; }
+.inventory-top { display: grid; grid-template-columns: minmax(160px, 0.9fr) minmax(250px, 1.35fr); gap: 14px; align-items: start; margin-bottom: 10px; }
+.player-equipment { display: grid; grid-template-columns: 43px minmax(80px, 1fr) 43px; gap: 5px; min-height: 174px; align-items: stretch; }
+.armor-slots { display: flex; flex-direction: column; gap: 5px; }
+.armor-slot { min-height: 36px; display: grid; place-items: center; color: #565656; font: 21px/1 monospace; border: 2px solid #727272; background: #999; box-shadow: inset 2px 2px #b8b8b8, inset -2px -2px #818181; }
+.offhand-slot { align-self: end; min-height: 43px; background: #929292; }
+.character-card { position: relative; display: flex; align-items: center; justify-content: center; min-height: 174px; overflow: hidden; background: #050505; border: 2px solid #eeeeee; box-shadow: inset 2px 2px #777; }
+.pixel-avatar { position: relative; width: 74px; height: 150px; image-rendering: pixelated; }
+.pixel-avatar div { position: absolute; box-shadow: inset 2px 2px #ffffff12, inset -2px -2px #0002; }
+.avatar-head { top: 26px; left: 22px; width: 32px; height: 35px; background: #d7b48c; }
+.avatar-hair { top: 20px; left: 18px; width: 39px; height: 20px; z-index: 2; background: #4d3322; border-bottom: 5px solid #4d3322; }
+.avatar-eyes { top: 40px; left: 24px; width: 28px; height: 5px; z-index: 3; background: linear-gradient(90deg, #e7e7df 0 22%, #292727 22% 38%, transparent 38% 63%, #292727 63% 78%, #e7e7df 78%); box-shadow: none !important; }
+.avatar-body { top: 61px; left: 17px; width: 42px; height: 46px; z-index: 1; background: #31b9b5; border: 4px solid #287b82; }
+.avatar-arm { top: 63px; width: 13px; height: 42px; z-index: 2; background: #d4ad86; }
+.avatar-arm.left { left: 3px; transform: rotate(2deg); }
+.avatar-arm.right { right: 3px; transform: rotate(-2deg); }
+.avatar-leg { top: 105px; width: 17px; height: 40px; z-index: 2; background: #20aaa6; border-bottom: 7px solid #d9d5c8; }
+.avatar-leg.left { left: 18px; }
+.avatar-leg.right { right: 18px; }
+.crafting-side h3 { margin: 0 0 6px; color: #242424; font-size: 18px; font-weight: 600; }
+.craft-layout { display: grid; grid-template-columns: auto 24px 48px; align-items: center; justify-content: start; gap: 8px; min-height: 105px; }
+.craft-grid { display: grid; grid-template-columns: repeat(2, 43px); grid-template-rows: repeat(2, 43px); gap: 4px; }
+.craft-arrow { color: #969696; font: 900 30px/1 Arial, sans-serif; text-shadow: 1px 1px #eee; text-align: center; }
+.inventory-slot { position: relative; display: block; width: 42px; height: 42px; flex: none; padding: 0; border: 2px solid #777; border-radius: 0; background: #8b8b8b; box-shadow: inset 2px 2px #b8b8b8, inset -2px -2px #777; cursor: pointer; color: #fff; image-rendering: pixelated; }
+.inventory-slot:hover { border-color: #f4f4f4; filter: brightness(1.10); }
+.inventory-slot.inventory-selected { outline: 2px solid #f8f1a9; outline-offset: -3px; background: #a1a174; }
+.inventory-slot .slot-key { top: 1px; left: 3px; color: #f6f6f6b8; font-size: 8px; }
+.inventory-slot .item-icon { width: 25px; height: 25px; border: 1px solid #ffffff65; border-radius: 0; font-size: 8px; box-shadow: 1px 2px #0004; }
+.inventory-slot .item-count { right: 2px; bottom: 0; color: white; font-size: 10px; }
+.craft-output { width: 48px; height: 48px; }
+.craft-output.craft-ready { border-color: #eee; filter: brightness(1.1); }
+.quick-recipe-title { padding-top: 5px; margin-bottom: 3px; color: #393939; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .08em; }
+.quick-recipes { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.inventory-panel .recipe { min-width: 0; min-height: 29px; gap: 5px; margin: 0; padding: 3px; border: 1px solid #999; border-radius: 0; background: #b5b5b5; color: #292929; box-shadow: inset 1px 1px #dedede, inset -1px -1px #989898; }
+.inventory-panel .recipe.ready { border-color: #5e7f42; background: #c8deb1; }
+.inventory-panel .recipe-icon { width: 22px; height: 22px; border-radius: 0; border: 1px solid #666; font-size: 7px; }
+.inventory-panel .recipe strong { overflow: hidden; font-size: 9px; line-height: 1.1; text-overflow: ellipsis; white-space: nowrap; }
+.inventory-panel .recipe small { margin-top: 1px; color: #484848; font-size: 8px; line-height: 1.15; }
+.inventory-panel .panel-footer { color: #4a4a4a; font-size: 9px; }
+.inventory-section-label { margin: 8px 0 4px; color: #414141; font-size: 12px; font-weight: 700; }
+.inventory-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; justify-items: stretch; }
+.inventory-grid .inventory-slot { width: 100%; min-width: 0; height: 39px; }
+.inventory-hotbar { padding-top: 1px; }
+.inventory-hotbar .inventory-slot { height: 42px; }
+@media (pointer: coarse), (max-width: 700px) {
+  #survival-bars { bottom: 79px; }
+  #xp-hud { bottom: 59px; width: min(380px, 86vw); gap: 5px; }
+  #xp-level { min-width: 25px; font-size: 8px; }
+  #xp-track { height: 7px; }
+  .inventory-panel { width: calc(100vw - 10px); max-height: 88vh; padding: 8px; }
+  .inventory-heading h2 { font-size: 18px; }
+  .inventory-heading { margin-bottom: 5px; }
+  .inventory-top { grid-template-columns: minmax(95px, 0.8fr) minmax(0, 1.4fr); gap: 7px; margin-bottom: 6px; }
+  .player-equipment { grid-template-columns: 27px minmax(56px, 1fr) 27px; gap: 3px; min-height: 135px; }
+  .armor-slot { min-height: 28px; font-size: 15px; }
+  .character-card { min-height: 135px; }
+  .pixel-avatar { transform: scale(.79); }
+  .crafting-side h3 { font-size: 14px; }
+  .craft-layout { grid-template-columns: auto 16px 38px; gap: 3px; min-height: 86px; }
+  .craft-grid { grid-template-columns: repeat(2, 34px); grid-template-rows: repeat(2, 34px); gap: 3px; }
+  .craft-output { width: 38px; height: 38px; }
+  .inventory-slot { height: 34px; }
+  .inventory-grid { gap: 2px; }
+  .inventory-grid .inventory-slot { height: 31px; }
+  .inventory-hotbar .inventory-slot { height: 34px; }
+  .inventory-slot .item-icon { width: 20px; height: 20px; font-size: 7px; }
+  .inventory-slot .item-count { font-size: 8px; }
+  .inventory-panel .recipe-icon { display: none; }
+  .inventory-panel .recipe { padding: 3px 4px; }
+  .inventory-panel .recipe strong { font-size: 8px; }
+  .inventory-panel .recipe small { display: none; }
+  .quick-recipes { gap: 2px; }
+  .inventory-section-label { margin: 5px 0 3px; font-size: 10px; }
+}

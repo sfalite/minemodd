@@ -7,11 +7,13 @@ import { itemInfo } from './items.js';
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
-  slots: number[]; counts: number[]; selected: number; hunger: number; notice: string; noticeUntil: number;
+  slots: number[]; counts: number[]; selected: number; hunger: number; xp: number;
+  craftSlots: number[]; craftCounts: number[]; notice: string; noticeUntil: number;
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
-type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; time: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; speed: number };
+type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; time: number };
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const statusElement = document.getElementById('status') as HTMLDivElement;
 const fallback = document.getElementById('fallback') as HTMLDivElement;
@@ -54,6 +56,9 @@ let yaw = 0;
 let pitch = -0.36;
 let selectedSlot = 0;
 let craftAction = 0;
+let inventoryActionSequence = 0;
+let inventoryActionFrom = 0;
+let inventoryActionTo = 0;
 let touchMine = false;
 let touchPlace = false;
 let touchJump = false;
@@ -181,6 +186,11 @@ scheduleFocusRecovery();
 const ui = createUI(
   (slot) => { selectedSlot = slot; },
   (recipe) => { craftAction = recipe; ui.setCraftOpen(false); },
+  (from, to) => {
+    inventoryActionFrom = from;
+    inventoryActionTo = to;
+    inventoryActionSequence = (inventoryActionSequence + 1) & 0xff;
+  },
 );
 const serverMenu = createServerMenu(() => ui.setCraftOpen(false));
 
@@ -286,7 +296,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft WORLD CHUNKS C20 — infinite terrain + streamed rendering';
+profilerPanel.textContent = 'Moddcraft INVENTORY + WILDLIFE C21 — crafting, animals, XP and improved biomes';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -332,7 +342,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `WORLD C20 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `WORLD C21 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -375,6 +385,9 @@ const game = await playInWorker({
         selected: 0,
         craft: 0,
         heartbeat: inputHeartbeat,
+        inventoryAction: inventoryActionSequence,
+        inventoryFrom: inventoryActionFrom,
+        inventoryTo: inventoryActionTo,
         buttons: { jump: false, mine: false, place: false },
       };
     }
@@ -390,6 +403,9 @@ const game = await playInWorker({
         selected: selectedSlot,
         craft: 0,
         heartbeat: inputHeartbeat,
+        inventoryAction: inventoryActionSequence,
+        inventoryFrom: inventoryActionFrom,
+        inventoryTo: inventoryActionTo,
         buttons: { jump: false, mine: false, place: false },
       };
     }
@@ -424,19 +440,23 @@ const game = await playInWorker({
     }
     const craft = craftAction;
     craftAction = 0;
-    const mineAction = rawMouseDown[0] || input.mouse.buttons[0] || touchMine;
-    const placeAction = rawMouseDown[2] || input.mouse.buttons[2] || touchPlace;
+    const overlayOpen = ui.isCraftOpen() || serverMenu.isOpen();
+    const mineAction = !overlayOpen && (rawMouseDown[0] || input.mouse.buttons[0] || touchMine);
+    const placeAction = !overlayOpen && (rawMouseDown[2] || input.mouse.buttons[2] || touchPlace);
     renderer.setHandAction(mineAction || placeAction);
-    lastInputMoveX = Math.max(-127, Math.min(127, Math.round(mx * 127)));
-    lastInputMoveY = Math.max(-127, Math.min(127, Math.round(my * 127)));
+    lastInputMoveX = Math.max(-127, Math.min(127, Math.round((overlayOpen ? 0 : mx) * 127)));
+    lastInputMoveY = Math.max(-127, Math.min(127, Math.round((overlayOpen ? 0 : my) * 127)));
     return {
       move: [lastInputMoveX, lastInputMoveY],
       look: [Math.round(yaw * 1000), Math.round(pitch * 1000)],
       selected: selectedSlot,
       craft,
       heartbeat: inputHeartbeat,
+      inventoryAction: inventoryActionSequence,
+      inventoryFrom: inventoryActionFrom,
+      inventoryTo: inventoryActionTo,
       buttons: {
-        jump: jumpButton,
+        jump: !overlayOpen && jumpButton,
         mine: mineAction,
         place: placeAction,
       },

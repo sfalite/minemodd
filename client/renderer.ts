@@ -17,7 +17,8 @@ type PlayerView = {
   notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
-type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; chunkVersions: Record<string, number>; time: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; speed: number };
+type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; chunkVersions: Record<string, number>; time: number };
 type LookAngles = { yaw: number; pitch: number };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
 type ChunkDataCache = { blocks: Uint8Array; version: number };
@@ -31,6 +32,7 @@ type Avatar = {
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
+type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Mesh[] };
 
 const BLOCK_COLORS: Record<number, Color> = {
   1: [0.38, 0.67, 0.26], // grass
@@ -50,6 +52,17 @@ const BLOCK_COLORS: Record<number, Color> = {
   15: [0.58, 0.62, 0.66], // stone pickaxe
   16: [0.82, 0.12, 0.10], // apple
   17: [0.13, 0.14, 0.15], // bedrock
+  18: [0.14, 0.48, 0.22], // cactus
+  19: [0.95, 0.78, 0.12], // yellow flower
+  20: [0.82, 0.10, 0.15], // red flower
+  21: [0.88, 0.85, 0.78], // wool
+  22: [0.83, 0.36, 0.42], // raw pork
+  23: [0.62, 0.16, 0.16], // raw beef
+  24: [0.42, 0.24, 0.12], // leather
+  25: [0.86, 0.72, 0.61], // raw chicken
+  26: [0.92, 0.92, 0.87], // feather
+  27: [0.55, 0.58, 0.21], // seeds
+  28: [0.73, 0.35, 0.38], // mutton
 };
 
 const FACE_NORMALS: Point[] = [
@@ -78,6 +91,26 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
   return [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]];
 }
 
+function appendBox(positions: number[], colors: number[], normals: number[], x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: Color): void {
+  const faces: Point[][] = [
+    [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],
+    [[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[x0,y0,z0]],
+    [[x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0]],
+    [[x0,y0,z1],[x0,y0,z0],[x1,y0,z0],[x1,y0,z1]],
+    [[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[x0,y0,z1]],
+    [[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[x1,y0,z0]],
+  ];
+  for (let face = 0; face < 6; face++) {
+    const shaded = shade(color, FACE_LIGHT[face]);
+    for (const vertexIndex of TRIANGLE_ORDER) {
+      const point = faces[face][vertexIndex];
+      positions.push(point[0], point[1], point[2]);
+      colors.push(shaded[0], shaded[1], shaded[2]);
+      normals.push(FACE_NORMALS[face][0], FACE_NORMALS[face][1], FACE_NORMALS[face][2]);
+    }
+  }
+}
+
 function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
@@ -90,6 +123,12 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
       for (let x = startX; x < startX + CHUNK; x++) {
         const type = getBlockAt(x, y, z);
         if (type === 0) continue;
+        if (type === 19 || type === 20) {
+          // Flowers are small non-blocking voxel props instead of full collision cubes.
+          const flower = type === 19 ? [0.95, 0.78, 0.12] as Color : [0.82, 0.10, 0.15] as Color;
+          appendBox(positions, colors, normals, x + 0.34, y + 0.02, z + 0.34, x + 0.66, y + 0.72, z + 0.66, flower);
+          continue;
+        }
         const base = BLOCK_COLORS[type] || [0.5, 0.5, 0.5];
         const neighbors = [
           getBlockAt(x + 1, y, z), getBlockAt(x - 1, y, z),
@@ -258,6 +297,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const chunkData = new Map<string, ChunkDataCache>();
   const avatars = new Map<string, Avatar>();
   const dropMeshes = new Map<number, DropMeshEntry>();
+  const animalMeshes = new Map<number, AnimalMeshEntry>();
   let canvasWidth = 0;
   let canvasHeight = 0;
   let handAction = false;
@@ -428,6 +468,102 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
+  function createAnimalMesh(kind: AnimalView['kind']): AnimalMeshEntry {
+    const root = new THREE.Group();
+    const geometries: THREE.BufferGeometry[] = [];
+    const materials: THREE.Material[] = [];
+    const legs: THREE.Mesh[] = [];
+    const addPart = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, leg = false) => {
+      const geometry = new THREE.BoxGeometry(w, h, d);
+      const material = new THREE.MeshLambertMaterial({ color });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = false;
+      mesh.frustumCulled = true;
+      root.add(mesh);
+      geometries.push(geometry); materials.push(material);
+      if (leg) legs.push(mesh);
+      return mesh;
+    };
+    const legsFor = (color: number, legH: number, side: number, frontZ: number, backZ: number) => {
+      addPart(side, legH, side, color, -side * 1.05, legH * 0.5, frontZ, true);
+      addPart(side, legH, side, color, side * 1.05, legH * 0.5, frontZ, true);
+      addPart(side, legH, side, color, -side * 1.05, legH * 0.5, backZ, true);
+      addPart(side, legH, side, color, side * 1.05, legH * 0.5, backZ, true);
+    };
+    if (kind === 'pig') {
+      addPart(0.70, 0.52, 0.90, 0xe39a9b, 0, 0.68, 0.02);
+      addPart(0.38, 0.37, 0.37, 0xe9a7a7, 0, 0.87, -0.55);
+      addPart(0.25, 0.18, 0.10, 0xc9797d, 0, 0.78, -0.78);
+      addPart(0.12, 0.13, 0.11, 0x292020, -0.07, 0.79, -0.835);
+      addPart(0.12, 0.13, 0.11, 0x292020, 0.07, 0.79, -0.835);
+      addPart(0.12, 0.18, 0.13, 0xd98b8e, -0.13, 1.08, -0.52);
+      addPart(0.12, 0.18, 0.13, 0xd98b8e, 0.13, 1.08, -0.52);
+      legsFor(0xb87578, 0.34, 0.15, -0.28, 0.31);
+    } else if (kind === 'cow') {
+      addPart(0.84, 0.72, 1.02, 0xe8e5d9, 0, 0.76, 0.03);
+      addPart(0.05, 0.38, 0.34, 0x5b4638, -0.426, 0.76, 0.16);
+      addPart(0.05, 0.30, 0.28, 0x5b4638, 0.426, 0.77, -0.18);
+      addPart(0.40, 0.42, 0.40, 0xd2c4ae, 0, 0.97, -0.62);
+      addPart(0.30, 0.20, 0.15, 0x9b7a64, 0, 0.83, -0.86);
+      addPart(0.08, 0.13, 0.08, 0xb6a077, -0.17, 1.24, -0.55);
+      addPart(0.08, 0.13, 0.08, 0xb6a077, 0.17, 1.24, -0.55);
+      addPart(0.075, 0.07, 0.04, 0x292929, -0.115, 1.01, -0.825);
+      addPart(0.075, 0.07, 0.04, 0x292929, 0.115, 1.01, -0.825);
+      legsFor(0x4a4037, 0.48, 0.17, -0.34, 0.35);
+    } else if (kind === 'sheep') {
+      addPart(0.78, 0.70, 0.92, 0xe9e5da, 0, 0.72, 0.02);
+      addPart(0.37, 0.36, 0.37, 0xd2bfa4, 0, 0.91, -0.57);
+      addPart(0.25, 0.08, 0.06, 0x282828, 0, 0.91, -0.765);
+      addPart(0.07, 0.07, 0.04, 0x252525, -0.11, 0.98, -0.75);
+      addPart(0.07, 0.07, 0.04, 0x252525, 0.11, 0.98, -0.75);
+      legsFor(0x77736b, 0.35, 0.14, -0.30, 0.31);
+    } else {
+      addPart(0.46, 0.44, 0.49, 0xf0eee5, 0, 0.52, 0.02);
+      addPart(0.25, 0.25, 0.25, 0xf3f0e8, 0, 0.83, -0.23);
+      addPart(0.16, 0.10, 0.13, 0xe5a634, 0, 0.78, -0.39);
+      addPart(0.10, 0.12, 0.10, 0xc94144, 0, 1.00, -0.22);
+      addPart(0.05, 0.06, 0.035, 0x202020, -0.07, 0.86, -0.354);
+      addPart(0.05, 0.06, 0.035, 0x202020, 0.07, 0.86, -0.354);
+      legsFor(0xd89a2e, 0.25, 0.07, -0.02, 0.12);
+    }
+    return { root, kind, materials, geometries, legs };
+  }
+
+  function syncAnimals(animals: AnimalView[], cameraX: number, cameraZ: number) {
+    const visible = new Set<number>();
+    const animationTime = performance.now() * 0.009;
+    for (const animal of animals || []) {
+      visible.add(animal.id);
+      let entry = animalMeshes.get(animal.id);
+      if (!entry || entry.kind !== animal.kind) {
+        if (entry) {
+          scene.remove(entry.root);
+          for (const geometry of entry.geometries) geometry.dispose();
+          for (const material of entry.materials) material.dispose();
+        }
+        entry = createAnimalMesh(animal.kind);
+        animalMeshes.set(animal.id, entry);
+        scene.add(entry.root);
+      }
+      const distanceSquared = (animal.x - cameraX) ** 2 + (animal.z - cameraZ) ** 2;
+      entry.root.visible = distanceSquared <= 90 ** 2;
+      entry.root.position.set(animal.x, animal.y, animal.z);
+      entry.root.rotation.y = animal.yaw;
+      const moving = animal.speed > 0.05;
+      // Local-only leg animation avoids putting a per-tick animation counter on the network.
+      const stride = moving ? Math.sin(animationTime + animal.id) * 0.36 : 0;
+      for (let i = 0; i < entry.legs.length; i++) entry.legs[i].rotation.x = stride * (i % 2 === 0 ? 1 : -1);
+    }
+    for (const [id, entry] of animalMeshes) {
+      if (visible.has(id)) continue;
+      scene.remove(entry.root);
+      for (const geometry of entry.geometries) geometry.dispose();
+      for (const material of entry.materials) material.dispose();
+      animalMeshes.delete(id);
+    }
+  }
+
   function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number) {
     for (const [id, avatar] of avatars) {
       if (id in players && id !== localPlayerId) continue;
@@ -562,6 +698,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
 
     syncAvatars(state.players, localPlayerId, dt);
+    syncAnimals(state.animals || [], camera.position.x, camera.position.z);
     syncDrops(state.drops || [], now, dt);
     renderer.render(scene, camera);
   }
@@ -582,6 +719,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       entry.mesh.geometry.dispose();
       if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
       else entry.mesh.material.dispose();
+    }
+    for (const entry of animalMeshes.values()) {
+      for (const geometry of entry.geometries) geometry.dispose();
+      for (const material of entry.materials) material.dispose();
     }
     cloudGeometry.dispose();
     cloudMaterial.dispose();
