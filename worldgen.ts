@@ -1,4 +1,5 @@
 /** Shared deterministic voxel terrain generation used by the sim and client renderer. */
+import FastNoiseLite from 'fastnoise-lite';
 export const TERRAIN_CHUNK_SIZE = 8;
 export const TERRAIN_WORLD_HEIGHT = 32;
 export const AIR_BLOCK = 0;
@@ -21,6 +22,34 @@ export const SEA_LEVEL = 8;
 export const LAKE_LEVEL = 8;
 
 export type TerrainModifications = Record<string, Record<string, number>>;
+
+// FastNoise Lite profiles are immutable after setup and keyed only by world seed + scale + salt.
+// This cache is a pure-function optimization: it never stores mutable terrain edits or world state.
+const FAST_NOISE_CACHE_LIMIT = 96;
+const fastNoiseProfiles = new Map<string, FastNoiseLite>();
+
+function fastNoise2D(seed: number, x: number, z: number, scale: number, salt: number): number {
+  const normalizedScale = Math.max(1, Math.trunc(scale));
+  const key = `${seed | 0}:${normalizedScale}:${salt | 0}`;
+  let noise = fastNoiseProfiles.get(key);
+  if (noise) {
+    fastNoiseProfiles.delete(key);
+    fastNoiseProfiles.set(key, noise);
+  } else {
+    noise = new FastNoiseLite();
+    noise.SetSeed(((seed | 0) ^ Math.imul(salt | 0, 0x9e3779b1)) | 0);
+    noise.SetNoiseType(FastNoiseLite.NoiseType.OpenSimplex2);
+    noise.SetFrequency(1 / normalizedScale);
+    fastNoiseProfiles.set(key, noise);
+    while (fastNoiseProfiles.size > FAST_NOISE_CACHE_LIMIT) {
+      const oldestKey = fastNoiseProfiles.keys().next().value;
+      if (oldestKey === undefined) break;
+      fastNoiseProfiles.delete(oldestKey);
+    }
+  }
+  // Quantize the sample to keep biome and water thresholds stable across JS engines.
+  return Math.round(noise.GetNoise(x, z) * 32768) / 32768;
+}
 
 export function terrainChunkKey(cx: number, cz: number): string {
   return `${Math.trunc(cx)},${Math.trunc(cz)}`;
@@ -80,15 +109,19 @@ function valueNoise3D(seed: number, x: number, y: number, z: number, sx: number,
 export type TerrainBiome = 'desert' | 'plains' | 'forest' | 'snow';
 
 function continentField(seed: number, x: number, z: number): number {
-  return valueNoise2D(seed, x, z, 248, 51) * 0.68 + valueNoise2D(seed, x, z, 116, 52) * 0.32;
+  return fastNoise2D(seed, x, z, 248, 51) * 0.68 + fastNoise2D(seed, x, z, 116, 52) * 0.32;
 }
 
 function lakeField(seed: number, x: number, z: number): number {
-  return valueNoise2D(seed, x, z, 54, 61) * 0.64 + valueNoise2D(seed, x, z, 23, 62) * 0.36;
+  return fastNoise2D(seed, x, z, 54, 61) * 0.58 + valueNoise2D(seed, x, z, 23, 62) * 0.42;
 }
 
 function islandField(seed: number, x: number, z: number): number {
-  return valueNoise2D(seed, x, z, 38, 97) * 0.68 + valueNoise2D(seed, x, z, 16, 98) * 0.32;
+  return fastNoise2D(seed, x, z, 38, 97) * 0.68 + fastNoise2D(seed, x, z, 16, 98) * 0.32;
+}
+
+function mountainFieldAt(seed: number, x: number, z: number): number {
+  return fastNoise2D(seed, x, z, 160, 70) * 0.72 + fastNoise2D(seed, x, z, 64, 71) * 0.28;
 }
 
 export function isOceanLocation(seed: number, x: number, z: number): boolean {
@@ -104,14 +137,14 @@ function riverField(seed: number, x: number, z: number): number {
 
 export function isRiverLocation(seed: number, x: number, z: number): boolean {
   if (Math.sqrt(x * x + z * z) < 28 || continentField(seed, x, z) < -0.58) return false;
-  const mountainField = valueNoise2D(seed, x, z, 160, 70) * 0.72 + valueNoise2D(seed, x, z, 64, 71) * 0.28;
+  const mountainField = mountainFieldAt(seed, x, z);
   return mountainField < 0.24 && riverField(seed, x, z) < 0.045;
 }
 
 export function isLakeLocation(seed: number, x: number, z: number): boolean {
   if (Math.sqrt(x * x + z * z) < 26 || isOceanLocation(seed, x, z)) return false;
   // Keep lake basins in lowlands and hills instead of carving through the high mountain ridges.
-  const mountainField = valueNoise2D(seed, x, z, 160, 70) * 0.72 + valueNoise2D(seed, x, z, 64, 71) * 0.28;
+  const mountainField = mountainFieldAt(seed, x, z);
   if (mountainField > 0.32) return false;
   return lakeField(seed, x, z) > 0.43;
 }
@@ -123,12 +156,12 @@ export function terrainWaterLevel(seed: number, x: number, z: number, height = t
 }
 
 export function terrainHeight(seed: number, x: number, z: number): number {
-  const broad = valueNoise2D(seed, x, z, 76, 11) * 5.7;
-  const hills = valueNoise2D(seed, x, z, 31, 12) * 3.8;
-  const detail = valueNoise2D(seed, x, z, 10, 13) * 1.25;
-  const ridgeNoise = valueNoise2D(seed, x, z, 112, 14);
+  const broad = valueNoise2D(seed, x, z, 76, 11) * 4.9 + fastNoise2D(seed, x, z, 88, 111) * 1.45;
+  const hills = valueNoise2D(seed, x, z, 31, 12) * 3.2 + fastNoise2D(seed, x, z, 34, 112) * 1.15;
+  const detail = valueNoise2D(seed, x, z, 10, 13) * 1.05 + fastNoise2D(seed, x, z, 12, 113) * 0.42;
+  const ridgeNoise = fastNoise2D(seed, x, z, 112, 14);
   // A separate, multi-scale ridge field avoids seed-specific broad noise bias and creates distinct mountain chains.
-  const mountainField = valueNoise2D(seed, x, z, 160, 70) * 0.72 + valueNoise2D(seed, x, z, 64, 71) * 0.28;
+  const mountainField = mountainFieldAt(seed, x, z);
   const mountains = Math.pow(Math.max(0, mountainField - 0.18), 1.25) * 32;
   const ridgeDetail = valueNoise2D(seed, x, z, 19, 15) * 1.1;
   const valleyCarve = Math.max(0, 0.2 - valueNoise2D(seed, x, z, 88, 16)) * 3.2;
@@ -195,8 +228,8 @@ export function terrainHeight(seed: number, x: number, z: number): number {
 }
 
 export function terrainBiome(seed: number, x: number, z: number, height: number): TerrainBiome {
-  const temperature = valueNoise2D(seed, x, z, 144, 21) - Math.max(0, height - 13) * 0.035;
-  const moisture = valueNoise2D(seed, x, z, 61, 22);
+  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + fastNoise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, height - 13) * 0.035;
+  const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + fastNoise2D(seed, x, z, 61, 122) * 0.22;
   if (temperature < -0.28 || height >= 18) return 'snow';
   if (temperature > 0.25 && moisture < 0.04) return 'desert';
   if (moisture > 0.24 && temperature > -0.15) return 'forest';

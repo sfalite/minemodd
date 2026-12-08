@@ -160,3 +160,12 @@ The C25 source has not been built or tested in a live modd.io room in this envir
 
 ### Alpha 0.1.27
 This version adds an air-bubble HUD, animated tiled water, mining-crack visuals, deterministic rain/storm/lighting effects, larger weather-colored clouds, more offshore islands, and stronger melee knockback. The developer profiler is no longer visible in the lower-left corner. A published modd.io build still needs to verify SDK compatibility and visual behavior.
+
+
+## Alpha 0.1.28 — additional generation, raycast acceleration and wildlife steering
+
+- Added `fastnoise-lite@1.1.1` to the shared deterministic `worldgen.ts`; OpenSimplex2 profiles contribute to continent, mountain, lake/island and terrain-height fields. Samples are quantized and noise-generator caching is bounded.
+- Added `three-mesh-bvh@0.9.18` for chunk geometry bounds trees and accelerated `THREE.Mesh.raycast`. The server's authoritative voxel-DDA block selection remains unchanged to avoid client/server targeting mismatch.
+- Added `yuka@0.7.8` for client-only `Vehicle` + `ArriveBehavior` visual steering on animals. Authoritative animal movement and state still come from `sim.ts`; Yuka objects never enter modd.io replicated state, preserving deterministic server simulation.
+- Dependencies and integrity-pinned npm lock entries updated.
+- This package is not yet verified by the official modd.io build or live multiplayer session in this environment.

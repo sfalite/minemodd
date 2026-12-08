@@ -217,3 +217,11 @@ Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generat
 - Added deterministic offshore islands in ocean basins while preserving chunk-coordinate generation.
 - Removed the bottom-left runtime-profiler overlay from the player-facing page.
 - Kept the existing fixed water surface height, water-flow queue, air drain/refill, sand falling, block-change chunk versioning, sun/moon cycle, and shadow mapping.
+
+
+## Alpha 0.1.28 — FastNoise Lite, BVH and Yuka
+
+- Integrated FastNoise Lite OpenSimplex2 into the world-generation fields with quantized samples and a bounded immutable profile cache.
+- Integrated `three-mesh-bvh` accelerated raycasting and built BVH indexes for sufficiently large terrain chunk meshes; disposed the tree with the chunk geometry. The authoritative server voxel DDA stays intact.
+- Integrated Yuka `Vehicle` + `ArriveBehavior` into client-only animal visualization to smooth animal motion between the authoritative modd.io states without changing server simulation or replicated data.
+- Added pinned dependencies and official registry integrity hashes to `npm/package-lock.json`.
