@@ -1,11 +1,12 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
+import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, type TerrainModifications } from '../worldgen.js';
 
-const WORLD_W = 64;
-const WORLD_D = 64;
-const WORLD_H = 32;
-const CHUNK = 8;
-const CHUNKS = WORLD_W / CHUNK;
+const WORLD_H = TERRAIN_WORLD_HEIGHT;
+const CHUNK = TERRAIN_CHUNK_SIZE;
+const RENDER_CHUNK_RADIUS = 8;
+const KEEP_CHUNK_RADIUS = 9;
+const MAX_CHUNK_BUILDS_PER_FRAME = 3;
 const FOG_NEAR = 30;
 const FOG_FAR = 62;
 const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
@@ -16,9 +17,10 @@ type PlayerView = {
   notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
-type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; drops: DropView[]; chunkVersions: number[]; time: number };
+type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; chunkVersions: Record<string, number>; time: number };
 type LookAngles = { yaw: number; pitch: number };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
+type ChunkDataCache = { blocks: Uint8Array; version: number };
 type Point = [number, number, number];
 type Color = [number, number, number];
 
@@ -56,9 +58,10 @@ const FACE_NORMALS: Point[] = [
 const FACE_LIGHT = [0.77, 0.74, 1.0, 0.49, 0.83, 0.69];
 const TRIANGLE_ORDER = [0, 1, 2, 0, 2, 3];
 
-function getBlock(blocks: Uint8Array, x: number, y: number, z: number): number {
-  if (x < 0 || x >= WORLD_W || z < 0 || z >= WORLD_D || y < 0 || y >= WORLD_H) return 0;
-  return blocks[(y * WORLD_D + z) * WORLD_W + x] || 0;
+function getLocalIndex(x: number, y: number, z: number): number {
+  const cx = Math.floor(x / CHUNK);
+  const cz = Math.floor(z / CHUNK);
+  return (y * CHUNK + (z - cz * CHUNK)) * CHUNK + (x - cx * CHUNK);
 }
 
 function shade(color: Color, factor: number): Color {
@@ -75,7 +78,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
   return [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]];
 }
 
-function makeChunkGeometry(blocks: Uint8Array, chunkX: number, chunkZ: number): THREE.BufferGeometry {
+function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
   const normals: number[] = [];
@@ -85,13 +88,13 @@ function makeChunkGeometry(blocks: Uint8Array, chunkX: number, chunkZ: number): 
   for (let y = 0; y < WORLD_H; y++) {
     for (let z = startZ; z < startZ + CHUNK; z++) {
       for (let x = startX; x < startX + CHUNK; x++) {
-        const type = getBlock(blocks, x, y, z);
+        const type = getBlockAt(x, y, z);
         if (type === 0) continue;
         const base = BLOCK_COLORS[type] || [0.5, 0.5, 0.5];
         const neighbors = [
-          getBlock(blocks, x + 1, y, z), getBlock(blocks, x - 1, y, z),
-          getBlock(blocks, x, y + 1, z), getBlock(blocks, x, y - 1, z),
-          getBlock(blocks, x, y, z + 1), getBlock(blocks, x, y, z - 1),
+          getBlockAt(x + 1, y, z), getBlockAt(x - 1, y, z),
+          getBlockAt(x, y + 1, z), getBlockAt(x, y - 1, z),
+          getBlockAt(x, y, z + 1), getBlockAt(x, y, z - 1),
         ];
 
         for (let face = 0; face < 6; face++) {
@@ -211,28 +214,39 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.target.position.set(32, 0, 32);
   scene.add(sun, sun.target);
 
-  // Puffy block clouds use shared geometry/material: visible sky detail with a low draw-call cost.
+  // Opaque voxel clouds use shared geometry/material with several silhouettes and sizes.
+  // The group follows the camera horizontally, so the sky remains populated in an infinite world.
   const cloudRoot = new THREE.Group();
   const cloudGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const cloudMaterial = new THREE.MeshLambertMaterial({ color: 0xf5fbff, transparent: true, opacity: 0.78 });
-  const cloudSeeds = [
-    [-8, 27, 4], [8, 30, 13], [25, 28, -4], [45, 31, 10], [69, 28, 20],
-    [3, 29, 42], [21, 32, 59], [39, 28, 45], [62, 30, 60], [-10, 31, 66],
-    [14, 27, -12], [52, 32, -9],
+  const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: false, opacity: 1, depthWrite: true });
+  const cloudSeeds: [number, number, number, number, number][] = [
+    [-76, 28, -61, 1.00, 0], [-50, 32, -26, 1.35, 1], [-24, 29, 45, 0.78, 2],
+    [3, 34, -68, 1.5, 3], [31, 30, 18, 0.88, 4], [64, 35, 58, 1.25, 5],
+    [79, 27, -4, 0.72, 6], [-67, 36, 35, 1.65, 7], [-35, 30, 70, 0.92, 3],
+    [-7, 32, -18, 1.12, 2], [22, 28, -43, 0.84, 5], [50, 33, -70, 1.42, 1],
+    [73, 31, 39, 1.08, 4], [-80, 29, 2, 0.76, 6], [-43, 34, -77, 1.55, 0],
+    [-11, 37, 65, 1.3, 7], [43, 29, 75, 0.82, 2], [6, 30, 5, 0.70, 4],
+  ];
+  const cloudShapes: [number, number, number, number, number, number][][] = [
+    [[0, 0, 0, 5.4, 1.0, 2.8], [-2.2, 0.18, 0.1, 3.3, 1.45, 2.5], [1.8, 0.35, 0, 3.7, 1.65, 2.4], [4.3, 0.05, 0.1, 2.8, 0.9, 2.0], [-0.5, 0.75, 0.1, 2.8, 1.3, 2.1]],
+    [[0, 0, 0, 3.3, 1.2, 3.7], [-2.0, 0.25, 0, 2.7, 1.6, 2.9], [1.6, 0.55, 0.4, 2.7, 1.8, 2.8], [0.4, 0.85, 0.0, 1.8, 1.3, 1.8]],
+    [[0, 0, 0, 7.2, 0.9, 1.9], [-3.0, 0.25, 0, 2.7, 1.1, 2.2], [2.0, 0.5, 0, 3.0, 1.4, 2.1]],
+    [[0, 0, 0, 4.0, 1.4, 4.0], [-2.3, 0.35, 0.3, 3.1, 1.5, 3.1], [2.1, 0.55, -0.2, 2.9, 1.8, 3.2], [0.1, 1.2, 0.0, 2.4, 1.5, 2.5], [-0.8, 1.65, 0.0, 1.4, 1.0, 1.7]],
+    [[0, 0, 0, 4.8, 0.9, 2.0], [0, 0.32, -0.7, 2.6, 1.3, 2.6], [2.7, 0.02, 0.2, 2.1, 1.0, 1.8], [-2.6, 0.12, -0.2, 1.9, 0.9, 1.7]],
+    [[0, 0, 0, 3.0, 1.0, 5.8], [-0.4, 0.3, -2.2, 2.7, 1.4, 2.6], [0.8, 0.55, 2.0, 2.5, 1.4, 2.7], [0.1, 0.7, 0.0, 2.8, 1.2, 2.9]],
+    [[0, 0, 0, 2.8, 0.85, 2.7], [-1.2, 0.16, 1.1, 1.9, 1.2, 1.8], [1.5, 0.27, -0.8, 1.8, 1.35, 1.7]],
+    [[0, 0, 0, 6.5, 0.8, 2.8], [-3.3, 0.22, 0.2, 2.5, 1.4, 2.5], [2.6, 0.45, 0.1, 3.4, 1.55, 2.6], [0.2, 0.7, 0, 2.6, 1.25, 2.1], [4.8, 0.08, 0.2, 1.7, 0.7, 1.7]],
   ];
   for (let i = 0; i < cloudSeeds.length; i++) {
     const seed = cloudSeeds[i];
     const cloud = new THREE.Group();
     cloud.position.set(seed[0], seed[1], seed[2]);
-    const shapes: [number, number, number, number, number, number][] = [
-      [0, 0, 0, 4.0, 0.7, 2.2], [-1.2, 0.35, 0.05, 2.2, 0.65, 2.0],
-      [1.1, 0.28, 0.05, 2.4, 0.75, 2.1], [0.2, 0.55, 0, 2.0, 0.8, 1.8],
-      [-2.0, -0.04, 0.08, 1.5, 0.55, 1.65], [2.0, -0.03, 0.05, 1.35, 0.55, 1.5],
-    ];
+    const shapes = cloudShapes[seed[4] % cloudShapes.length];
+    const scale = seed[3];
     for (const shape of shapes) {
       const mesh = new THREE.Mesh(cloudGeometry, cloudMaterial);
-      mesh.position.set(shape[0], shape[1], shape[2]);
-      mesh.scale.set(shape[3], shape[4], shape[5]);
+      mesh.position.set(shape[0] * scale, shape[1] * scale, shape[2] * scale);
+      mesh.scale.set(shape[3] * scale, shape[4] * scale, shape[5] * scale);
       cloud.add(mesh);
     }
     cloudRoot.add(cloud);
@@ -240,7 +254,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   scene.add(cloudRoot);
 
   const blockMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const chunks: ChunkCache[] = Array.from({ length: CHUNKS * CHUNKS }, () => ({ mesh: null, version: -1 }));
+  const chunks = new Map<string, ChunkCache>();
+  const chunkData = new Map<string, ChunkDataCache>();
   const avatars = new Map<string, Avatar>();
   const dropMeshes = new Map<number, DropMeshEntry>();
   let canvasWidth = 0;
@@ -268,22 +283,87 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     camera.updateProjectionMatrix();
   }
 
-  function syncChunks(blocks: Uint8Array, versions: number[]) {
-    for (let cz = 0; cz < CHUNKS; cz++) {
-      for (let cx = 0; cx < CHUNKS; cx++) {
-        const i = cz * CHUNKS + cx;
-        const version = Math.round(versions[i] || 0);
-        if (chunks[i].mesh && chunks[i].version === version) continue;
-        if (chunks[i].mesh) {
-          scene.remove(chunks[i].mesh);
-          chunks[i].mesh.geometry.dispose();
+  function getChunkData(state: RenderState, chunkX: number, chunkZ: number): Uint8Array {
+    const key = terrainChunkKey(chunkX, chunkZ);
+    const version = Math.round(state.chunkVersions?.[key] || 0);
+    let entry = chunkData.get(key);
+    if (!entry || entry.version !== version) {
+      const blocks = generateTerrainChunk(state.worldSeed, chunkX, chunkZ);
+      applyTerrainModifications(blocks, chunkX, chunkZ, state.modifiedChunks);
+      entry = { blocks, version };
+      chunkData.set(key, entry);
+    }
+    return entry.blocks;
+  }
+
+  function getWorldBlock(state: RenderState, x: number, y: number, z: number): number {
+    if (y < 0 || y >= WORLD_H) return 0;
+    const cx = Math.floor(x / CHUNK);
+    const cz = Math.floor(z / CHUNK);
+    const blocks = getChunkData(state, cx, cz);
+    return blocks[getLocalIndex(x, y, z)] || 0;
+  }
+
+  function disposeChunkMesh(entry: ChunkCache): void {
+    if (!entry.mesh) return;
+    scene.remove(entry.mesh);
+    entry.mesh.geometry.dispose();
+    entry.mesh = null;
+  }
+
+  function syncChunks(state: RenderState, focusX: number, focusZ: number) {
+    const centerX = Math.floor(focusX / CHUNK);
+    const centerZ = Math.floor(focusZ / CHUNK);
+    const desired = new Set<string>();
+
+    for (let dz = -RENDER_CHUNK_RADIUS; dz <= RENDER_CHUNK_RADIUS; dz++) {
+      for (let dx = -RENDER_CHUNK_RADIUS; dx <= RENDER_CHUNK_RADIUS; dx++) {
+        if (dx * dx + dz * dz > RENDER_CHUNK_RADIUS * RENDER_CHUNK_RADIUS) continue;
+        const cx = centerX + dx, cz = centerZ + dz;
+        const key = terrainChunkKey(cx, cz);
+        desired.add(key);
+        let entry = chunks.get(key);
+        if (!entry) {
+          entry = { mesh: null, version: -1 };
+          chunks.set(key, entry);
         }
-        const geometry = makeChunkGeometry(blocks, cx, cz);
-        const mesh = new THREE.Mesh(geometry, blockMaterial);
-        mesh.frustumCulled = true;
-        chunks[i] = { mesh, version };
-        if (geometry.getAttribute('position').count > 0) scene.add(mesh);
+        const version = Math.round(state.chunkVersions?.[key] || 0);
+        if (entry.version !== version && entry.mesh) disposeChunkMesh(entry);
       }
+    }
+
+    // Unload distant meshes and generated voxel buffers to keep the client memory bounded.
+    for (const [key, entry] of chunks) {
+      const [cx, cz] = key.split(',').map(Number);
+      const distance = Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ));
+      if (distance > KEEP_CHUNK_RADIUS) {
+        disposeChunkMesh(entry);
+        chunks.delete(key);
+      }
+    }
+    for (const key of chunkData.keys()) {
+      const [cx, cz] = key.split(',').map(Number);
+      const distance = Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ));
+      if (distance > KEEP_CHUNK_RADIUS + 2) chunkData.delete(key);
+    }
+
+    // Build only a few meshes per display frame. This avoids freezing the tab when a new
+    // biome region streams in and prioritizes the chunks nearest the camera.
+    const pending: { key: string; cx: number; cz: number; distance: number; version: number; entry: ChunkCache }[] = [];
+    for (const key of desired) {
+      const entry = chunks.get(key);
+      if (!entry || entry.mesh) continue;
+      const [cx, cz] = key.split(',').map(Number);
+      pending.push({ key, cx, cz, distance: (cx - centerX) ** 2 + (cz - centerZ) ** 2, version: Math.round(state.chunkVersions?.[key] || 0), entry });
+    }
+    pending.sort((a, b) => a.distance - b.distance || a.key.localeCompare(b.key));
+    for (const item of pending.slice(0, MAX_CHUNK_BUILDS_PER_FRAME)) {
+      const geometry = makeChunkGeometry((x, y, z) => getWorldBlock(state, x, y, z), item.cx, item.cz);
+      const mesh = new THREE.Mesh(geometry, blockMaterial);
+      mesh.frustumCulled = true;
+      item.entry.mesh = mesh;
+      item.entry.version = item.version;
+      if (geometry.getAttribute('position').count > 0) scene.add(mesh);
     }
   }
 
@@ -392,10 +472,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   function draw(state: RenderState, localPlayerId: string, localLook?: LookAngles) {
     resize();
-    if (!state?.players || !state.blocks) return;
-    syncChunks(state.blocks, state.chunkVersions || []);
+    if (!state?.players || !Number.isFinite(state.worldSeed)) return;
     const self = state.players[localPlayerId];
     if (!self) return;
+    syncChunks(state, self.x, self.z);
 
     const now = performance.now();
     const dt = Math.max(0.001, Math.min(0.05, (now - lastDrawTime) / 1000));
@@ -473,11 +553,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
     hemisphere.intensity = 0.28 + 1.05 * daylight;
     sun.intensity = 0.08 + 1.8 * daylight;
-    sun.position.set(32 + Math.cos(sunAngle) * 38, 6 + sunHeight * 32, 32 - Math.cos(sunAngle) * 20);
-    cloudMaterial.opacity = 0.44 + 0.34 * daylight;
+    sun.position.set(camera.position.x + Math.cos(sunAngle) * 38, 6 + sunHeight * 32, camera.position.z - Math.cos(sunAngle) * 20);
+    sun.target.position.set(camera.position.x, 0, camera.position.z);
+    cloudRoot.position.set(camera.position.x, 0, camera.position.z);
     for (const cloud of cloudRoot.children) {
       cloud.position.x += dt * 0.38;
-      if (cloud.position.x > WORLD_W + 10) cloud.position.x = -15;
+      if (cloud.position.x > 90) cloud.position.x = -90;
     }
 
     syncAvatars(state.players, localPlayerId, dt);
@@ -486,9 +567,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   function destroy() {
-    for (const chunk of chunks) {
+    for (const chunk of chunks.values()) {
       if (chunk.mesh) chunk.mesh.geometry.dispose();
     }
+    chunks.clear();
+    chunkData.clear();
     for (const avatar of avatars.values()) {
       for (const material of avatar.materials) material.dispose();
       for (const geometry of avatar.geometries) geometry.dispose();
