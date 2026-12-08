@@ -12,79 +12,6 @@ type PlayerView = {
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
 type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; drops: DropView[]; chunkVersions: number[]; time: number };
-type TimedRenderState = { state: RenderState; receivedAt: number };
-
-let previousRenderState: TimedRenderState | null = null;
-let latestRenderState: TimedRenderState | null = null;
-
-function clamp01(value: number): number {
-  return Math.max(0, Math.min(1, value));
-}
-
-function angleDelta(from: number, to: number): number {
-  return ((to - from + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-}
-
-function cloneRenderState(state: RenderState): RenderState {
-  const players: Record<string, PlayerView> = {};
-  for (const [id, player] of Object.entries(state.players)) {
-    players[id] = {
-      ...player,
-      move: [player.move[0], player.move[1]],
-      slots: [...player.slots],
-      counts: [...player.counts],
-    };
-  }
-  return {
-    ...state,
-    players,
-    drops: state.drops.map((drop) => ({ ...drop })),
-    chunkVersions: [...state.chunkVersions],
-  };
-}
-
-function interpolateRenderState(previous: RenderState, current: RenderState, alpha: number): RenderState {
-  const t = clamp01(alpha);
-  const players: Record<string, PlayerView> = {};
-  for (const [id, nowPlayer] of Object.entries(current.players)) {
-    const oldPlayer = previous.players[id];
-    if (!oldPlayer) {
-      players[id] = { ...nowPlayer, move: [...nowPlayer.move] as [number, number] };
-      continue;
-    }
-    const dx = nowPlayer.x - oldPlayer.x;
-    const dy = nowPlayer.y - oldPlayer.y;
-    const dz = nowPlayer.z - oldPlayer.z;
-    // Never tween a genuine respawn/teleport across the map; treat it as a new pose.
-    if (Math.hypot(dx, dy, dz) > 1.8) {
-      players[id] = { ...nowPlayer, move: [...nowPlayer.move] as [number, number] };
-      continue;
-    }
-    players[id] = {
-      ...nowPlayer,
-      x: oldPlayer.x + dx * t,
-      y: oldPlayer.y + dy * t,
-      z: oldPlayer.z + dz * t,
-      yaw: oldPlayer.yaw + angleDelta(oldPlayer.yaw, nowPlayer.yaw) * t,
-      pitch: oldPlayer.pitch + (nowPlayer.pitch - oldPlayer.pitch) * t,
-      move: [...nowPlayer.move] as [number, number],
-    };
-  }
-
-  const previousDrops = new Map(previous.drops.map((drop) => [drop.id, drop]));
-  const drops = current.drops.map((drop) => {
-    const oldDrop = previousDrops.get(drop.id);
-    if (!oldDrop || Math.hypot(drop.x - oldDrop.x, drop.y - oldDrop.y, drop.z - oldDrop.z) > 2.5) return { ...drop };
-    return {
-      ...drop,
-      x: oldDrop.x + (drop.x - oldDrop.x) * t,
-      y: oldDrop.y + (drop.y - oldDrop.y) * t,
-      z: oldDrop.z + (drop.z - oldDrop.z) * t,
-    };
-  });
-  return { ...current, players, drops };
-}
-
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const statusElement = document.getElementById('status') as HTMLDivElement;
 const fallback = document.getElementById('fallback') as HTMLDivElement;
@@ -131,71 +58,31 @@ let lastTouchY: number | null = null;
 let lastMouseX: number | null = null;
 let lastMouseY: number | null = null;
 
-// Never force focus during page loading: modd.io embeds the game in a sandboxed iframe,
-// where programmatic focus without a genuine click is rejected by the browser. The start
-// button or a pointer-down inside the world provides a real user activation.
-let startOverlay = document.getElementById('start-overlay') as HTMLButtonElement | null;
-let startTitle: HTMLSpanElement | null = null;
-let startHelp: HTMLSpanElement | null = null;
-if (!startOverlay) {
-  startOverlay = document.createElement('button');
-  startOverlay.id = 'start-overlay';
-  startOverlay.type = 'button';
-  startOverlay.setAttribute('aria-label', 'Start Moddcraft and enable controls');
-  startOverlay.style.cssText = 'position:fixed;z-index:20;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:7px;padding:17px 24px;min-width:230px;border:1px solid #c7f59d;border-radius:12px;color:#f7ffef;background:rgba(15,27,19,.94);box-shadow:0 10px 40px #0009;cursor:pointer;font:900 15px system-ui,sans-serif;letter-spacing:.09em;pointer-events:auto;';
-  startTitle = document.createElement('span');
-  startTitle.textContent = 'CLICK TO PLAY';
-  startHelp = document.createElement('span');
-  startHelp.textContent = 'WASD · SPACE · MOUSE';
-  startHelp.style.cssText = 'color:#c9d9c2;font-size:10px;font-weight:650;letter-spacing:.04em;';
-  startOverlay.append(startTitle, startHelp);
-  document.body.appendChild(startOverlay);
-} else {
-  startTitle = startOverlay.querySelector('span');
-  startHelp = startOverlay.querySelectorAll('span')[1] || null;
-}
-let gameActivated = false;
-let needsResumeActivation = false;
-function showResumePrompt(): void {
-  if (!needsResumeActivation || !gameActivated || document.visibilityState !== 'visible') return;
-  gameActivated = false;
-  needsResumeActivation = false;
-  if (startTitle) startTitle.textContent = 'CLICK TO RESUME';
-  if (startHelp) startHelp.textContent = 'WASD · SPACE · MOUSE';
-  startOverlay?.classList.remove('hidden');
-}
-function activateGame(): void {
+// The game runs in a sandboxed iframe. Do not gate gameplay on a separate activation
+// flag: the old gate discarded valid input until the browser refocused the iframe, which
+// made movement appear fixed only after switching tabs. Clicks focus the canvas, and
+// returning to a tab clears stale held keys without pausing or locking the player.
+function focusGameCanvas(): void {
   if (document.visibilityState !== 'visible') return;
-  gameActivated = true;
-  needsResumeActivation = false;
-  if (startTitle) startTitle.textContent = 'CLICK TO PLAY';
-  startOverlay?.classList.add('hidden');
-  // Called only by an actual pointer or keyboard gesture, not during page load.
-  try { canvas.focus({ preventScroll: true }); } catch { /* Native pointer interaction still focuses the game frame. */ }
+  try { canvas.focus({ preventScroll: true }); } catch { /* The browser may refuse programmatic focus. */ }
 }
-startOverlay?.addEventListener('click', () => {
-  activateGame();
-  if (!input.touch && document.pointerLockElement !== canvas) {
-    try { void canvas.requestPointerLock?.(); } catch { /* Mouse drag remains available. */ }
-  }
-});
-canvas.addEventListener('pointerdown', activateGame);
+canvas.addEventListener('pointerdown', focusGameCanvas, true);
 window.addEventListener('focus', () => {
   lastMouseX = null;
   lastMouseY = null;
-  showResumePrompt();
+  keyboardDown.clear();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
-    lastMouseX = null;
-    lastMouseY = null;
-    showResumePrompt();
-  } else {
-    if (gameActivated) needsResumeActivation = true;
+  lastMouseX = null;
+  lastMouseY = null;
+  if (document.visibilityState !== 'visible') {
     keyboardDown.clear();
     rawMouseDown[0] = false;
     rawMouseDown[1] = false;
     rawMouseDown[2] = false;
+  } else {
+    // Some embedded browsers restore iframe focus one task after the tab is visible.
+    requestAnimationFrame(focusGameCanvas);
   }
 });
 
@@ -240,7 +127,6 @@ document.addEventListener('keydown', (event) => {
   const isTyping = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable);
   if (!isTyping) {
-    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(event.key.toLowerCase())) activateGame();
     keyboardDown.add(event.key.toLowerCase());
     if (event.code === 'Space') {
       keyboardDown.add(' ');
@@ -267,7 +153,6 @@ document.addEventListener('keyup', (event) => {
   if (event.code === 'Space') keyboardDown.delete(' ');
 }, true);
 window.addEventListener('blur', () => {
-  if (gameActivated) needsResumeActivation = true;
   keyboardDown.clear();
   rawMouseDown[0] = false;
   rawMouseDown[1] = false;
@@ -308,7 +193,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft runtime profiler starting…';
+profilerPanel.textContent = 'Moddcraft INPUT/RENDER FIX B7 — profiler starting…';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -353,7 +238,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `INPUT/RENDER FIX B7 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `LONG TASKS ${longTasksSinceSample} (max ${maxLongTaskMsSinceSample.toFixed(1)} ms) | JS HEAP ${heapText}`;
     rafFramesSinceSample = 0;
@@ -376,9 +261,9 @@ let controlsReady = false;
 const game = await playInWorker({
   input: () => {
     inputCallsSinceSample++;
-    // In the modd.io sandbox the iframe may not have keyboard focus on first load.
-    // Keep gameplay input neutral until an actual click/key gesture activates it.
-    if (!controlsReady || !gameActivated) {
+    // Wait only for playInWorker to initialize; do not discard input using a stale
+    // activation flag that can leave the player frozen after startup or tab switching.
+    if (!controlsReady) {
       return {
         move: [0, 0],
         look: [0, 0],
@@ -453,16 +338,12 @@ game.onFrame(({ state, self }) => {
   }
   lastObservedSimTick = lastStateTick;
 
-  // Keep the latest two immutable snapshots. Rendering is now driven by RAF below,
-  // instead of only drawing when the SDK emits a state frame (which can run slower
-  // than the browser's 75 FPS and makes movement visibly step between positions).
-  const snapshot = cloneRenderState(merged);
-  if (latestRenderState && receivedAt - latestRenderState.receivedAt < 120) {
-    previousRenderState = latestRenderState;
-  } else {
-    previousRenderState = null;
-  }
-  latestRenderState = { state: snapshot, receivedAt };
+  // Modd.io onFrame already delivers screen-frame-interpolated state. Draw this state
+  // once; a second RAF + snapshot interpolation added unnecessary delay and pose jumps.
+  const drawStartedAt = performance.now();
+  renderer.draw(merged, localPlayerId, { yaw, pitch });
+  lastDrawMs = performance.now() - drawStartedAt;
+  maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
 
   const selectedId = local.slots[local.selected] || 0;
   if (selectedId !== lastPreviewSelected) {
@@ -479,71 +360,6 @@ game.onFrame(({ state, self }) => {
     lastUiUpdate = now;
   }
 });
-
-let renderErrorLogged = false;
-function renderSmoothFrame(now: number): void {
-  try {
-    const latest = latestRenderState;
-    if (latest) {
-    let frameState = latest.state;
-    const previous = previousRenderState;
-    let discontinuity = false;
-    if (previous) {
-      const interval = latest.receivedAt - previous.receivedAt;
-      if (interval > 0 && interval < 120) {
-        // A one-state interpolation buffer creates smooth in-between poses even
-        // when state callbacks arrive at 30/40 Hz while the browser renders at 75 Hz.
-        const renderTime = now - interval;
-        const alpha = clamp01((renderTime - previous.receivedAt) / interval);
-        frameState = interpolateRenderState(previous.state, latest.state, alpha);
-      }
-      const before = previous.state.players[localPlayerId];
-      const current = latest.state.players[localPlayerId];
-      if (before && current && Math.hypot(current.x - before.x, current.y - before.y, current.z - before.z) > 1.8) {
-        discontinuity = true;
-      }
-    }
-
-    // Extrapolate only the local predicted player by the fraction of a frame since
-    // the latest snapshot. This removes a tiny hold without smoothing away input.
-    const localCurrent = latest.state.players[localPlayerId];
-    const localFrame = frameState.players[localPlayerId];
-    if (localCurrent && localFrame) {
-      const extrapolation = discontinuity ? 0 : Math.max(0, Math.min(0.018, (now - latest.receivedAt) / 1000));
-      frameState = {
-        ...frameState,
-        players: {
-          ...frameState.players,
-          [localPlayerId]: {
-            ...localFrame,
-            x: localCurrent.x + (localCurrent.vx || 0) * extrapolation,
-            y: localCurrent.y + localCurrent.vy * extrapolation - 0.5 * 28 * extrapolation * extrapolation,
-            z: localCurrent.z + (localCurrent.vz || 0) * extrapolation,
-            yaw,
-            pitch,
-          },
-        },
-      };
-    }
-
-      const drawStartedAt = performance.now();
-      renderer.draw(frameState, localPlayerId, { yaw, pitch });
-      lastDrawMs = performance.now() - drawStartedAt;
-      maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
-    }
-  } catch (error) {
-    if (!renderErrorLogged) {
-      renderErrorLogged = true;
-      console.error('Moddcraft render loop error:', error);
-    }
-  } finally {
-    // Keep scheduling the next visual frame even if one draw fails.
-    requestAnimationFrame(renderSmoothFrame);
-  }
-}
-requestAnimationFrame(renderSmoothFrame);
-
-// Focus is only requested from the visible start button or a real pointer interaction.
 
 // Hide the loading note once the local game has begun rendering.
 statusElement.textContent = 'Generating your world…';
