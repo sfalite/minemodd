@@ -2,6 +2,9 @@
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
+import { EffectComposer, EffectPass, RenderPass, VignetteEffect } from 'postprocessing';
+import { setAmbientSound } from './audio.js';
+import { disposeLocalNavigation, navigationHeading, rebuildLocalNavMesh } from './navigation.js';
 import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
 import { cloudVisualNoise } from './visual-noise.js';
 import { itemInfo } from './items.js';
@@ -61,7 +64,7 @@ type Avatar = {
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
-type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Object3D[]; baseColors: number[] };
+type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Object3D[]; baseColors: number[]; navHeading: { x: number; z: number } | null; lastNavAt: number };
 type AnimalSteeringAgent = { vehicle: Vehicle; target: YukaVector3; arrive: ArriveBehavior };
 
 const BLOCK_COLORS: Record<number, Color> = {
@@ -470,6 +473,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // A stable first-person Euler order avoids the old lookAt/up-vector instability.
   camera.rotation.order = 'YXZ';
 
+  // A light vignette adds depth without expensive bloom/SSAO passes; it stays on the client only.
+  const composer = new EffectComposer(renderer);
+  composer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new EffectPass(camera, new VignetteEffect({ offset: 0.48, darkness: 0.13 })));
+
   // A compact, articulated voxel hand anchored in the lower-right of the view.
   // The cuff separates the sleeve from the skin and small fingers make the silhouette readable.
   const handRoot = new THREE.Group();
@@ -727,6 +736,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     canvasWidth = width;
     canvasHeight = height;
     renderer.setSize(width, height, false);
+    composer.setSize(width, height);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   }
@@ -751,6 +761,67 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const cz = Math.floor(z / CHUNK);
     const blocks = getChunkData(state, cx, cz);
     return blocks[getLocalIndex(x, y, z)] || 0;
+  }
+
+  let navLastSignature = '';
+  let navBuildStartedAt = -10000;
+  let navBuildPending = false;
+  function isNavWalkableSolid(block: number): boolean {
+    return block !== 0 && block !== WATER_BLOCK && block !== SHORT_GRASS_BLOCK && block !== TALL_GRASS_BLOCK &&
+      block !== 18 && block !== 19 && block !== 20 && block !== 29 && block !== 30 && block !== 45;
+  }
+
+  // Build a bounded client-only Recast mesh around the player. It is only a steering hint;
+  // the deterministic server remains the authority for animal positions and collisions.
+  function updateLocalNavigation(state: RenderState, focusX: number, focusZ: number, now: number): void {
+    const centerX = Math.floor(focusX / CHUNK), centerZ = Math.floor(focusZ / CHUNK);
+    let signature = `${state.worldSeed}:${centerX}:${centerZ}`;
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+      const key = `${centerX + dx},${centerZ + dz}`;
+      signature += `|${state.chunkVersions?.[key] || 0}`;
+    }
+    if (signature === navLastSignature || navBuildPending || now - navBuildStartedAt < 1800) return;
+
+    const positions: number[] = [];
+    const indices: number[] = [];
+    // Cache each chunk array once for this nav build. Calling getWorldBlock for every vertical
+    // sample would recompute edit signatures thousands of times and cause frame spikes.
+    const navChunkArrays = new Map<string, Uint8Array>();
+    const navBlockAt = (x: number, y: number, z: number): number => {
+      if (y < 0 || y >= WORLD_H) return 0;
+      const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+      const key = terrainChunkKey(cx, cz);
+      let blocks = navChunkArrays.get(key);
+      if (!blocks) { blocks = getChunkData(state, cx, cz); navChunkArrays.set(key, blocks); }
+      return blocks[getLocalIndex(x, y, z)] || 0;
+    };
+    const radius = 12;
+    const minX = Math.floor(focusX) - radius, maxX = Math.floor(focusX) + radius;
+    const minZ = Math.floor(focusZ) - radius, maxZ = Math.floor(focusZ) + radius;
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        let topY = -1;
+        for (let y = WORLD_H - 3; y >= 1; y--) {
+          const block = navBlockAt(x, y, z);
+          if (!isNavWalkableSolid(block)) continue;
+          const above = navBlockAt(x, y + 1, z);
+          const above2 = navBlockAt(x, y + 2, z);
+          if (!isNavWalkableSolid(above) && !isNavWalkableSolid(above2) && above !== WATER_BLOCK && above2 !== WATER_BLOCK) {
+            topY = y + 1;
+            break;
+          }
+        }
+        if (topY < 0) continue;
+        const base = positions.length / 3;
+        positions.push(x, topY, z, x + 1, topY, z, x + 1, topY, z + 1, x, topY, z + 1);
+        // Counter-clockwise top-face triangles for a positive Y normal.
+        indices.push(base, base + 3, base + 1, base + 1, base + 3, base + 2);
+      }
+    }
+    navLastSignature = signature;
+    navBuildStartedAt = now;
+    navBuildPending = true;
+    void rebuildLocalNavMesh(positions, indices, signature).catch(() => false).finally(() => { navBuildPending = false; });
   }
 
   function disposeChunkMesh(entry: ChunkCache): void {
@@ -987,12 +1058,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.05, 0.06, 0.035, 0x202020, 0.07, 0.86, -0.354);
       legsFor(0xd89a2e, 0.25, 0.07, -0.02, 0.12);
     }
-    return { root, kind, materials, geometries, legs, baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()) };
+    return { root, kind, materials, geometries, legs, baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()), navHeading: null, lastNavAt: -10000 };
   }
 
   function syncAnimals(animals: AnimalView[], cameraX: number, cameraZ: number, dt: number) {
     const visible = new Set<number>();
-    const animationTime = performance.now() * 0.009;
+    const now = performance.now();
+    const animationTime = now * 0.009;
     for (const animal of animals || []) {
       visible.add(animal.id);
       let entry = animalMeshes.get(animal.id);
@@ -1030,15 +1102,27 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       // Let Yuka maintain a steering/turning signal, but never integrate its position
       // independently from the authoritative interpolated animal pose. This prevents
       // client-only steering from pushing a mob through voxel walls after knockback.
-      agent.target.set(animal.x + animal.dirX * Math.max(0.1, animal.speed) * 0.28, animal.y, animal.z + animal.dirZ * Math.max(0.1, animal.speed) * 0.28);
+      const directTarget = { x: animal.x + animal.dirX * 5, y: animal.y, z: animal.z + animal.dirZ * 5 };
+      if (distanceToCameraSquared <= 18 * 18 && now - entry.lastNavAt > 420 && animal.speed > 0.05) {
+        const candidate = navigationHeading({ x: animal.x, y: animal.y + 0.08, z: animal.z }, directTarget);
+        if (candidate) {
+          const agreement = candidate.x * animal.dirX + candidate.z * animal.dirZ;
+          // Keep Recast as an advisory turning hint, not an alternative source of movement/physics.
+          entry.navHeading = agreement > 0.25 ? candidate : null;
+        } else entry.navHeading = null;
+        entry.lastNavAt = now;
+      }
+      const headingX = entry.navHeading ? animal.dirX * 0.72 + entry.navHeading.x * 0.28 : animal.dirX;
+      const headingZ = entry.navHeading ? animal.dirZ * 0.72 + entry.navHeading.z * 0.28 : animal.dirZ;
+      agent.target.set(animal.x + headingX * Math.max(0.1, animal.speed) * 0.28, animal.y, animal.z + headingZ * Math.max(0.1, animal.speed) * 0.28);
       vehicle.position.set(animal.x, animal.y, animal.z);
-      vehicle.velocity.set(animal.dirX * Math.max(0, animal.speed), 0, animal.dirZ * Math.max(0, animal.speed));
+      vehicle.velocity.set(headingX * Math.max(0, animal.speed), 0, headingZ * Math.max(0, animal.speed));
       vehicle.maxSpeed = Math.max(0.1, animal.speed + 0.35);
       vehicle.maxForce = 14;
       vehicle.update(Math.min(0.05, Math.max(0.001, dt)));
       entry.root.position.set(animal.x, animal.y, animal.z);
-      if (animal.speed > 0.05 && Math.abs(animal.dirX) + Math.abs(animal.dirZ) > 0.01) {
-        entry.root.rotation.y = Math.atan2(-animal.dirX, -animal.dirZ);
+      if (animal.speed > 0.05 && Math.abs(headingX) + Math.abs(headingZ) > 0.01) {
+        entry.root.rotation.y = Math.atan2(-headingX, -headingZ);
       } else if (Math.abs(vehicle.velocity.x) + Math.abs(vehicle.velocity.z) > 0.08) {
         entry.root.rotation.y = Math.atan2(-vehicle.velocity.x, -vehicle.velocity.z);
       }
@@ -1148,6 +1232,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     syncChunks(state, self.x, self.z);
 
     const now = performance.now();
+    updateLocalNavigation(state, self.x, self.z, now);
     if ((lastLocalHealth >= 0 && self.health < lastLocalHealth) || (self.hurtTicks || 0) > lastLocalHurtTicks) cameraShakeUntil = now + 260;
     lastLocalHealth = self.health;
     lastLocalHurtTicks = self.hurtTicks || 0;
@@ -1242,6 +1327,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const weatherPhase = state.time % 4800;
     const raining = weatherRoll > 0.54 && weatherPhase >= 500 && weatherPhase <= 4300;
     const storm = raining && weatherRoll > 0.82;
+    setAmbientSound('rain', raining);
+    setAmbientSound('storm', storm);
     const lightning = storm && ((state.time + ((state.worldSeed >>> 0) % 1123)) % 1120) < 2;
     skyColor.copy(nightSky).lerp(daySky, daylight);
     if (raining) skyColor.lerp(stormSky, storm ? 0.48 : 0.26);
@@ -1319,7 +1406,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     syncAvatars(state.players, localPlayerId, dt);
     syncAnimals(state.animals || [], camera.position.x, camera.position.z, dt);
     syncDrops(state.drops || [], now, dt);
-    renderer.render(scene, camera);
+    composer.render(dt);
   }
 
   function destroy() {
@@ -1372,6 +1459,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     blockAtlasTexture.dispose();
     for (const texture of dropTextures.values()) texture.dispose();
     dropTextures.clear();
+    disposeLocalNavigation();
+    composer.dispose();
     renderer.dispose();
   }
 
