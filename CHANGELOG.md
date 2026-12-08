@@ -64,3 +64,12 @@ The GitHub repository is intentionally unchanged. Import the full project ZIP ma
 - Kept collision geometry at one static trimesh per terrain chunk, rebuilding only dirty chunks after block edits instead of creating one collider per block.
 - Kept physical dropped blocks, mining-progress HUD, drifting voxel clouds, and changing daylight/sky illumination.
 - Updated the simulation's internal rules version to 0.1-alpha.4.
+
+
+## V0.1 ALPHA.10 — room-clock and terrain-update fix
+
+- Matched sim.ts, moddio.json, Rapier timestep, movement integration, and in-game clocks to the 20 ticks/s measured in the live runtime. Adjusted hunger, starvation, regeneration, coyote time, jump buffer, cooldowns, notices, drop pickup delay, and day/night duration to retain real-time timings.
+- Replaced one global 64×64 terrain collider with per-chunk colliders. Editing a block now rebuilds only dirty chunks (and edge neighbours) instead of regenerating the complete world collider in one simulation tick.
+- Removed the redundant Rapier capsule collider from the player: the voxel controller remains authoritative for player-vs-block and player-vs-player checks, so the Rapier solver cannot modify the player pose. The kinematic body remains as the prediction/fingerprint anchor.
+- Removed repeated programmatic focus attempts at load; keyboard/mouse interaction is activated by a real click, and the first movement key received by the iframe dismisses the start overlay immediately.
+- Preserved the existing FPS profiler and renderer-side correction smoothing.

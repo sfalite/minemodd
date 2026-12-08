@@ -10,11 +10,11 @@ const WORLD_W = 64;
 const WORLD_D = 64;
 const WORLD_H = 32;
 const CHUNK_SIZE = 8;
-const TICK_RATE = 60;
+const TICK_RATE = 20;
+const DAY_TICKS = TICK_RATE * 60 * 20; // 20-minute day at the actual room tick rate
 const WALK_SPEED = 6.2;
 const JUMP_SPEED = 9.2;
-const TERRAIN_GROUPS = 0x00010006; // terrain collides with players and drops
-const PLAYER_GROUPS = 0x00020003; // players collide with terrain and other players
+const TERRAIN_GROUPS = 0x00010004; // terrain collides with dropped items; player motion uses voxel queries
 const DROP_GROUPS = 0x00040005; // drops collide with terrain and other drops
 const CHUNKS_PER_AXIS = WORLD_W / CHUNK_SIZE;
 const PLAYER_HEIGHT = 1.8;
@@ -168,7 +168,7 @@ function canOccupy(blocks: Uint8Array, x: number, y: number, z: number): boolean
 
 function setNotice(p: Player, message: string, time: number): void {
   p.notice = message;
-  p.noticeUntil = time + 180;
+  p.noticeUntil = time + TICK_RATE * 3;
 }
 
 function itemCount(p: Player, item: number): number {
@@ -500,16 +500,22 @@ function collisionFacePoints(x: number, y: number, z: number, face: number): Vox
   return [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]];
 }
 
-function createTerrainCollider(world: RapierWorld, blocks: Uint8Array): number {
+function createTerrainChunkCollider(world: RapierWorld, blocks: Uint8Array, chunkX: number, chunkZ: number): number {
+  const startX = chunkX * CHUNK_SIZE;
+  const endX = Math.min(startX + CHUNK_SIZE, WORLD_W);
+  const startZ = chunkZ * CHUNK_SIZE;
+  const endZ = Math.min(startZ + CHUNK_SIZE, WORLD_D);
   const vertices: number[] = [];
   const indices: number[] = [];
-  // Share vertex indices across the terrain mesh. The Rapier FIX_INTERNAL_EDGES
-  // flag below also merges collision treatment across adjoining flat triangles;
-  // vertex sharing alone does not prevent bad contact normals at triangle edges.
-  const vertexIndices = new Int32Array((WORLD_W + 1) * (WORLD_H + 1) * (WORLD_D + 1));
+  // A compact vertex index only for this chunk. Neighbouring chunks are separate
+  // colliders because player motion is resolved by the voxel controller, not Rapier.
+  const side = CHUNK_SIZE + 1;
+  const vertexIndices = new Int32Array(side * (WORLD_H + 1) * side);
   vertexIndices.fill(-1);
   const vertexIndex = (point: VoxelPoint): number => {
-    const key = (point[1] * (WORLD_D + 1) + point[2]) * (WORLD_W + 1) + point[0];
+    const localX = point[0] - startX;
+    const localZ = point[2] - startZ;
+    const key = (point[1] * side + localZ) * side + localX;
     const existing = vertexIndices[key];
     if (existing >= 0) return existing;
     const index = vertices.length / 3;
@@ -519,11 +525,11 @@ function createTerrainCollider(world: RapierWorld, blocks: Uint8Array): number {
   };
   const neighborOffsets: VoxelPoint[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
-  // One static trimesh for the world: no separate collider borders under a
-  // player who walks across the old 8x8 collision-chunk boundaries.
+  // Build only this 8x8 vertical slice. Editing one block now rebuilds at most
+  // its chunk and edge neighbours instead of the entire 64x64 world mesh.
   for (let y = 0; y < WORLD_H; y++) {
-    for (let z = 0; z < WORLD_D; z++) {
-      for (let x = 0; x < WORLD_W; x++) {
+    for (let z = startZ; z < endZ; z++) {
+      for (let x = startX; x < endX; x++) {
         if (blockAt(blocks, x, y, z) === AIR) continue;
         for (let face = 0; face < 6; face++) {
           const offset = neighborOffsets[face];
@@ -551,33 +557,28 @@ function createTerrainCollider(world: RapierWorld, blocks: Uint8Array): number {
 }
 
 function refreshTerrainColliders(state: ModdcraftState, world: RapierWorld): void {
-  // The render mesh remains chunked, but collision uses one welded world mesh.
-  // Sum the dirty render-chunk counters to detect any block edit.
-  let terrainVersion = 0;
-  for (const version of state.chunkVersions) terrainVersion += version;
-  let hasOldChunkColliders = false;
-  for (let i = 1; i < state.physicsChunkHandles.length; i++) {
-    if (state.physicsChunkHandles[i] >= 0) { hasOldChunkColliders = true; break; }
+  // Collision geometry follows the dirty versions of the render chunks. Player
+  // movement never touches these colliders, so chunk seams cannot kick/teleport
+  // the player; the colliders are for physical dropped items only.
+  for (let chunkZ = 0; chunkZ < CHUNKS_PER_AXIS; chunkZ++) {
+    for (let chunkX = 0; chunkX < CHUNKS_PER_AXIS; chunkX++) {
+      const i = chunkZ * CHUNKS_PER_AXIS + chunkX;
+      if (state.physicsChunkVersions[i] === state.chunkVersions[i]) continue;
+      const oldHandle = state.physicsChunkHandles[i];
+      if (oldHandle >= 0) {
+        const oldCollider = world.getCollider(oldHandle);
+        if (oldCollider) world.removeCollider(oldCollider, true);
+      }
+      state.physicsChunkHandles[i] = createTerrainChunkCollider(world, state.blocks, chunkX, chunkZ);
+      state.physicsChunkVersions[i] = state.chunkVersions[i];
+    }
   }
-  if (!hasOldChunkColliders && state.physicsChunkVersions[0] === terrainVersion) return;
-
-  // Remove all prior colliders, including chunk colliders left by a hot reload.
-  for (const handle of state.physicsChunkHandles) {
-    if (handle < 0) continue;
-    const oldCollider = world.getCollider(handle);
-    if (oldCollider) world.removeCollider(oldCollider, true);
-  }
-  state.physicsChunkHandles.fill(-1);
-  state.physicsChunkVersions.fill(-1);
-  state.physicsChunkHandles[0] = createTerrainCollider(world, state.blocks);
-  state.physicsChunkVersions[0] = terrainVersion;
 }
 function createPlayerBody(world: RapierWorld, p: Player): number {
-  // Player coordinates are resolved against voxels below, not by the dynamic
-  // rigid-body solver. A dynamic capsule pushed against thousands of coplanar
-  // triangles can receive solver impulses that fight setLinvel and cause visible
-  // snaps/teleports. A position-based kinematic body keeps Rapier for queries and
-  // other physics objects without allowing the terrain solver to rewrite player pose.
+  // The voxel controller below is the one authoritative player collision system.
+  // A Rapier capsule here only added redundant contact generation against every
+  // terrain triangle and could inject corrections during prediction/rollback.
+  // Keep a collider-free kinematic body solely as the physics fingerprint anchor.
   const body = world.createRigidBody(
     RAPIER.RigidBodyDesc.kinematicPositionBased()
       .setTranslation(p.x, p.y + PLAYER_HALF_HEIGHT, p.z)
@@ -586,16 +587,6 @@ function createPlayerBody(world: RapierWorld, p: Player): number {
       .enabledRotations(false, false, false)
       .setCcdEnabled(false)
       .setCanSleep(false),
-  );
-  world.createCollider(
-    RAPIER.ColliderDesc.capsule(PLAYER_HEIGHT / 2 - PLAYER_RADIUS, PLAYER_RADIUS)
-      // Horizontal motion is velocity-controlled; high friction makes the capsule
-      // stick to the vertical faces of voxel steps and oscillate against the solver.
-      .setFriction(0.0)
-      .setRestitution(0)
-      .setDensity(1)
-      .setCollisionGroups(PLAYER_GROUPS),
-    body,
   );
   return body.handle;
 }
@@ -779,7 +770,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     actionCooldown: 0,
     hurtCooldown: 0,
     notice: 'Mine blocks and build your own place',
-    noticeUntil: 180,
+    noticeUntil: TICK_RATE * 3,
     body: -1,
     mineX: -1, mineY: -1, mineZ: -1, mineBlock: AIR, mineProgress: 0,
   };
@@ -787,7 +778,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.9',
+  version: '0.1-alpha.10',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
@@ -887,13 +878,13 @@ export default defineSim({
 
       // One hunger point every 60 seconds at 60 simulation ticks per second.
       p.hungerTimer++;
-      if (p.hungerTimer >= 3600) {
+      if (p.hungerTimer >= TICK_RATE * 60) {
         p.hungerTimer = 0;
         if (p.hunger > 0) p.hunger--;
       }
       if (p.hunger === 0) {
         p.starvationTimer++;
-        if (p.starvationTimer >= 300) {
+        if (p.starvationTimer >= TICK_RATE * 5) {
           p.starvationTimer = 0;
           p.health = Math.max(1, p.health - 1);
         }
@@ -902,7 +893,7 @@ export default defineSim({
       }
       if (p.hunger >= 18 && p.health < 20) {
         p.regenTimer++;
-        if (p.regenTimer >= 600) {
+        if (p.regenTimer >= TICK_RATE * 10) {
           p.regenTimer = 0;
           p.health = Math.min(20, p.health + 1);
           p.hunger = Math.max(0, p.hunger - 1);
@@ -917,7 +908,7 @@ export default defineSim({
 
       // Ground support comes only from the thin voxel layer beneath the feet.
       p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, p.vy);
-      if (p.grounded) p.coyoteTicks = 6;
+      if (p.grounded) p.coyoteTicks = Math.max(1, Math.round(TICK_RATE * 0.1));
       else if (p.coyoteTicks > 0) p.coyoteTicks--;
 
       let strafe = p.move[0];
@@ -929,7 +920,7 @@ export default defineSim({
 
       // Jump is edge-triggered and buffered for a short window, so a quick SPACE
       // press is not lost between ticks. No automatic hopping on block faces.
-      if (p.jumpRequested) p.jumpBuffer = 8;
+      if (p.jumpRequested) p.jumpBuffer = Math.max(1, Math.round(TICK_RATE * 0.15));
       p.jumpRequested = false;
       if (p.jumpBuffer > 0 && (p.grounded || p.coyoteTicks > 0)) {
         p.vy = JUMP_SPEED;
@@ -982,7 +973,7 @@ export default defineSim({
           const hasPickaxe = held === WOODEN_PICKAXE || held === STONE_PICKAXE;
           if ((hit.type === STONE || hit.type === COAL_ORE) && !hasPickaxe) {
             p.mineProgress = 0;
-            if (state.time % 60 === 0) setNotice(p, 'You need a pickaxe for stone and coal ore', state.time);
+            if (state.time % TICK_RATE === 0) setNotice(p, 'You need a pickaxe for stone and coal ore', state.time);
           } else {
             const requiredTicks = miningTicks(hit.type, held);
             p.mineProgress = Math.min(1, p.mineProgress + 1 / requiredTicks);
@@ -1021,7 +1012,7 @@ export default defineSim({
             }
           }
         }
-        p.actionCooldown = 5;
+        p.actionCooldown = Math.max(1, Math.round(TICK_RATE * (5 / 60)));
       }
     }
 
@@ -1041,7 +1032,7 @@ export default defineSim({
         const fall = p.fallTop - p.y;
         if (fall > 4 && p.hurtCooldown === 0) {
           p.health = Math.max(0, p.health - Math.ceil((fall - 3) * 2));
-          p.hurtCooldown = 30;
+          p.hurtCooldown = Math.max(1, Math.round(TICK_RATE * 0.5));
           setNotice(p, 'Ouch! Watch your step', state.time);
         }
         p.fallTop = p.y;
@@ -1066,7 +1057,7 @@ export default defineSim({
       drop.x = translation.x; drop.y = translation.y; drop.z = translation.z;
       drop.age++;
       let collected = false;
-      if (drop.age >= 18) {
+      if (drop.age >= Math.max(1, Math.round(TICK_RATE * 0.3))) {
         for (const id of Object.keys(state.players).sort()) {
           const p = state.players[id];
           const dx = p.x - drop.x;
