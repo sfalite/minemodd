@@ -1,0 +1,1252 @@
+/** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
+import * as THREE from 'three';
+import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
+import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
+import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
+import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, type TerrainModifications } from '../worldgen.js';
+
+// three-mesh-bvh accelerates Three.js raycasts over voxel chunk meshes. The server's
+// authoritative block targeting remains a voxel DDA, so client raycasts cannot desync edits.
+type BVHBufferGeometry = THREE.BufferGeometry & {
+  computeBoundsTree?: () => unknown;
+  disposeBoundsTree?: () => void;
+};
+const bvhGeometryPrototype = THREE.BufferGeometry.prototype as BVHBufferGeometry;
+bvhGeometryPrototype.computeBoundsTree = computeBoundsTree as unknown as () => unknown;
+bvhGeometryPrototype.disposeBoundsTree = disposeBoundsTree as unknown as () => void;
+THREE.Mesh.prototype.raycast = acceleratedRaycast as typeof THREE.Mesh.prototype.raycast;
+
+function buildChunkRaycastIndex(geometry: THREE.BufferGeometry): void {
+  const positions = geometry.getAttribute('position');
+  if (positions && positions.count >= 96) (geometry as BVHBufferGeometry).computeBoundsTree?.();
+}
+
+function disposeGeometry(geometry: THREE.BufferGeometry): void {
+  (geometry as BVHBufferGeometry).disposeBoundsTree?.();
+  geometry.dispose();
+}
+
+const WORLD_H = TERRAIN_WORLD_HEIGHT;
+const CHUNK = TERRAIN_CHUNK_SIZE;
+const RENDER_CHUNK_RADIUS = 8;
+const KEEP_CHUNK_RADIUS = 9;
+const MAX_CHUNK_BUILDS_PER_FRAME = 3;
+const FOG_NEAR = 30;
+const FOG_FAR = 62;
+const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
+const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay unchanged
+
+type PlayerView = {
+  x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
+  notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number;
+  air?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
+};
+type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; chunkVersions: Record<string, number>; time: number };
+type LookAngles = { yaw: number; pitch: number };
+type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number };
+type ChunkDataCache = { blocks: Uint8Array; version: number };
+type Point = [number, number, number];
+type Color = [number, number, number];
+
+type Avatar = {
+  root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
+  leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number; baseColors: number[];
+  lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean; lastNotice: string;
+};
+type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
+type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
+type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Object3D[]; baseColors: number[] };
+type AnimalSteeringAgent = { vehicle: Vehicle; target: YukaVector3; arrive: ArriveBehavior };
+
+const BLOCK_COLORS: Record<number, Color> = {
+  1: [0.38, 0.67, 0.26], // grass
+  2: [0.43, 0.28, 0.16], // dirt
+  3: [0.48, 0.51, 0.53], // stone
+  4: [0.43, 0.27, 0.12], // log
+  5: [0.16, 0.43, 0.23], // leaves
+  6: [0.81, 0.72, 0.48], // sand
+  7: [0.28, 0.30, 0.31], // coal ore
+  8: [0.88, 0.93, 0.95], // snow
+  9: [0.70, 0.49, 0.24], // planks
+  10: [0.54, 0.32, 0.15], // crafting table
+  11: [0.43, 0.46, 0.48], // stone bricks
+  12: [0.10, 0.10, 0.11], // coal drop
+  13: [0.67, 0.47, 0.25], // sticks
+  14: [0.78, 0.56, 0.30], // wooden pickaxe
+  15: [0.58, 0.62, 0.66], // stone pickaxe
+  16: [0.82, 0.12, 0.10], // apple
+  17: [0.13, 0.14, 0.15], // bedrock
+  18: [0.14, 0.48, 0.22], // cactus
+  19: [0.95, 0.78, 0.12], // yellow flower
+  20: [0.82, 0.10, 0.15], // red flower
+  21: [0.88, 0.85, 0.78], // wool
+  22: [0.83, 0.36, 0.42], // raw pork
+  23: [0.62, 0.16, 0.16], // raw beef
+  24: [0.42, 0.24, 0.12], // leather
+  25: [0.86, 0.72, 0.61], // raw chicken
+  26: [0.92, 0.92, 0.87], // feather
+  27: [0.55, 0.58, 0.21], // seeds
+  28: [0.73, 0.35, 0.38], // mutton
+  29: [0.25, 0.62, 0.18], // short grass tuft
+  30: [0.19, 0.54, 0.14], // tall grass tuft
+  32: [0.18, 0.49, 0.72], // water
+};
+
+const FACE_NORMALS: Point[] = [
+  [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+];
+const FACE_LIGHT = [0.77, 0.74, 1.0, 0.49, 0.83, 0.69];
+const TRIANGLE_ORDER = [0, 1, 2, 0, 2, 3];
+
+function getLocalIndex(x: number, y: number, z: number): number {
+  const cx = Math.floor(x / CHUNK);
+  const cz = Math.floor(z / CHUNK);
+  return (y * CHUNK + (z - cz * CHUNK)) * CHUNK + (x - cx * CHUNK);
+}
+
+function shade(color: Color, factor: number): Color {
+  return [color[0] * factor, color[1] * factor, color[2] * factor];
+}
+
+function facePoints(x: number, y: number, z: number, face: number): Point[] {
+  const x0 = x, x1 = x + 1, y0 = y, y1 = y + 1, z0 = z, z1 = z + 1;
+  if (face === 0) return [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]];
+  if (face === 1) return [[x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0]];
+  if (face === 2) return [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]];
+  if (face === 3) return [[x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1]];
+  if (face === 4) return [[x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [x0, y0, z1]];
+  return [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]];
+}
+
+const ATLAS_COLUMNS = 8;
+const ATLAS_ROWS = 5;
+const ATLAS_TILE_SIZE = 32;
+const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
+const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
+
+function atlasUv(tileId: number, corner: number): [number, number] {
+  const tile = Math.max(0, Math.min(ATLAS_COLUMNS * ATLAS_ROWS - 1, tileId));
+  const col = tile % ATLAS_COLUMNS;
+  const row = Math.floor(tile / ATLAS_COLUMNS);
+  const inset = 1;
+  const u0 = (col * ATLAS_TILE_SIZE + inset) / ATLAS_WIDTH;
+  const u1 = ((col + 1) * ATLAS_TILE_SIZE - inset) / ATLAS_WIDTH;
+  const vTop = 1 - (row * ATLAS_TILE_SIZE + inset) / ATLAS_HEIGHT;
+  const vBottom = 1 - ((row + 1) * ATLAS_TILE_SIZE - inset) / ATLAS_HEIGHT;
+  const corners: [number, number][] = [[u0, vBottom], [u0, vTop], [u1, vTop], [u1, vBottom]];
+  return corners[corner] || corners[0];
+}
+
+function createWaterTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32; canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D is unavailable for the water texture.');
+  ctx.fillStyle = '#276f9c'; ctx.fillRect(0, 0, 32, 32);
+  for (let y = 1; y < 32; y += 6) {
+    ctx.fillStyle = y % 12 ? '#3e8db5' : '#68b8d6';
+    ctx.fillRect((y * 3) % 13, y, 13 + (y % 3) * 4, 2);
+    ctx.fillStyle = '#1b5d87';
+    ctx.fillRect(((y * 7) % 18), y + 3, 8 + (y % 4) * 2, 1);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createCrackTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32; canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D is unavailable for the block-crack texture.');
+  ctx.clearRect(0, 0, 32, 32);
+  // Pixel-art fractures: a dark edge and a pale inner glint make progress visible on every cube face.
+  const paths = [
+    [[17, 0], [14, 6], [19, 10], [13, 15], [15, 21], [7, 27], [5, 31]],
+    [[14, 6], [7, 7], [4, 12], [0, 14]],
+    [[13, 15], [22, 16], [26, 21], [31, 22]],
+    [[15, 21], [20, 24], [21, 30]],
+    [[7, 7], [10, 3], [8, 0]],
+  ];
+  for (const path of paths) {
+    ctx.beginPath(); ctx.moveTo(path[0][0], path[0][1]);
+    for (const point of path.slice(1)) ctx.lineTo(point[0], point[1]);
+    ctx.strokeStyle = '#17120f'; ctx.lineWidth = 3; ctx.lineJoin = 'miter'; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(path[0][0], path[0][1]);
+    for (const point of path.slice(1)) ctx.lineTo(point[0], point[1]);
+    ctx.strokeStyle = '#e2ddd0'; ctx.lineWidth = 1; ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false; texture.needsUpdate = true;
+  return texture;
+}
+
+function appendBox(positions: number[], colors: number[], normals: number[], uvs: number[], x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: Color, tileId: number): void {
+  const faces: Point[][] = [
+    [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],
+    [[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[x0,y0,z0]],
+    [[x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0]],
+    [[x0,y0,z1],[x0,y0,z0],[x1,y0,z0],[x1,y0,z1]],
+    [[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[x0,y0,z1]],
+    [[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[x1,y0,z0]],
+  ];
+  for (let face = 0; face < 6; face++) {
+    for (const vertexIndex of TRIANGLE_ORDER) {
+      const point = faces[face][vertexIndex];
+      positions.push(point[0], point[1], point[2]);
+      colors.push(FACE_LIGHT[face], FACE_LIGHT[face], FACE_LIGHT[face]);
+      normals.push(FACE_NORMALS[face][0], FACE_NORMALS[face][1], FACE_NORMALS[face][2]);
+      const uv = atlasUv(tileId, vertexIndex); uvs.push(uv[0], uv[1]);
+    }
+  }
+}
+
+function appendPlantBlade(positions: number[], colors: number[], normals: number[], uvs: number[], points: Point[], normal: Point, tileId: number): void {
+  const tri = [0, 1, 2, 0, 2, 3];
+  const back = [0, 2, 1, 0, 3, 2];
+  for (let side = 0; side < 2; side++) {
+    const order = side === 0 ? tri : back;
+    const n: Point = side === 0 ? normal : [-normal[0], -normal[1], -normal[2]];
+    for (const index of order) {
+      const p = points[index];
+      positions.push(p[0], p[1], p[2]);
+      const brightness = normal[1] === 0 ? 0.86 : 1.0;
+      colors.push(brightness, brightness, brightness);
+      normals.push(n[0], n[1], n[2]);
+      const uv = atlasUv(tileId, index); uvs.push(uv[0], uv[1]);
+    }
+  }
+}
+
+function appendGrassPlant(positions: number[], colors: number[], normals: number[], uvs: number[], x: number, y: number, z: number, height: number, tileId: number): void {
+  const y0 = y + 0.02, y1 = y + height;
+  appendPlantBlade(positions, colors, normals, uvs, [
+    [x + 0.16, y0, z + 0.18], [x + 0.84, y0, z + 0.82],
+    [x + 0.84, y1, z + 0.82], [x + 0.16, y1, z + 0.18],
+  ], [0.68, 0, -0.73], tileId);
+  appendPlantBlade(positions, colors, normals, uvs, [
+    [x + 0.82, y0, z + 0.16], [x + 0.18, y0, z + 0.84],
+    [x + 0.18, y1, z + 0.84], [x + 0.82, y1, z + 0.16],
+  ], [-0.73, 0, -0.68], tileId);
+}
+
+function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const startX = chunkX * CHUNK;
+  const startZ = chunkZ * CHUNK;
+
+  for (let y = 0; y < WORLD_H; y++) {
+    for (let z = startZ; z < startZ + CHUNK; z++) {
+      for (let x = startX; x < startX + CHUNK; x++) {
+        const type = getBlockAt(x, y, z);
+        if (type === 0 || type === WATER_BLOCK) continue;
+        if (type === 19 || type === 20) {
+          // Flowers are small non-blocking voxel props instead of full collision cubes.
+          const flower = type === 19 ? [0.95, 0.78, 0.12] as Color : [0.82, 0.10, 0.15] as Color;
+          appendBox(positions, colors, normals, uvs, x + 0.34, y + 0.02, z + 0.34, x + 0.66, y + 0.72, z + 0.66, flower, type);
+          continue;
+        }
+        if (type === SHORT_GRASS_BLOCK) {
+          appendGrassPlant(positions, colors, normals, uvs, x, y, z, 0.62, SHORT_GRASS_BLOCK);
+          continue;
+        }
+        if (type === TALL_GRASS_BLOCK) {
+          appendGrassPlant(positions, colors, normals, uvs, x, y, z, 1.45, TALL_GRASS_BLOCK);
+          continue;
+        }
+        const base = BLOCK_COLORS[type] || [0.5, 0.5, 0.5];
+        const neighbors = [
+          getBlockAt(x + 1, y, z), getBlockAt(x - 1, y, z),
+          getBlockAt(x, y + 1, z), getBlockAt(x, y - 1, z),
+          getBlockAt(x, y, z + 1), getBlockAt(x, y, z - 1),
+        ];
+
+        for (let face = 0; face < 6; face++) {
+          // Water and plants are non-solid: terrain faces bordering them remain visible.
+          if (neighbors[face] !== 0 && neighbors[face] !== WATER_BLOCK && neighbors[face] !== SHORT_GRASS_BLOCK && neighbors[face] !== TALL_GRASS_BLOCK && neighbors[face] !== 19 && neighbors[face] !== 20) continue;
+          let textureId = type;
+          if (type === 1) textureId = face === 2 ? 34 : face === 3 ? 2 : 33;
+          if (type === 4 && (face === 2 || face === 3)) textureId = 35;
+          const points = facePoints(x, y, z, face);
+          const normal = FACE_NORMALS[face];
+          for (const pointIndex of TRIANGLE_ORDER) {
+            const point = points[pointIndex];
+            positions.push(point[0], point[1], point[2]);
+            colors.push(FACE_LIGHT[face], FACE_LIGHT[face], FACE_LIGHT[face]);
+            normals.push(normal[0], normal[1], normal[2]);
+            const uv = atlasUv(textureId, pointIndex); uvs.push(uv[0], uv[1]);
+          }
+        }
+      }
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const startX = chunkX * CHUNK;
+  const startZ = chunkZ * CHUNK;
+  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20;
+
+  for (let y = 0; y < WORLD_H; y++) {
+    for (let z = startZ; z < startZ + CHUNK; z++) {
+      for (let x = startX; x < startX + CHUNK; x++) {
+        if (getBlockAt(x, y, z) !== WATER_BLOCK) continue;
+        const neighbors = [
+          getBlockAt(x + 1, y, z), getBlockAt(x - 1, y, z),
+          getBlockAt(x, y + 1, z), getBlockAt(x, y - 1, z),
+          getBlockAt(x, y, z + 1), getBlockAt(x, y, z - 1),
+        ];
+        for (let face = 0; face < 6; face++) {
+          if (neighbors[face] === WATER_BLOCK) continue;
+          if (neighbors[face] !== 0 && !isPlant(neighbors[face])) continue;
+          const points = facePoints(x, y, z, face);
+          const normal = FACE_NORMALS[face];
+          for (const pointIndex of TRIANGLE_ORDER) {
+            const point = points[pointIndex];
+            positions.push(point[0], point[1], point[2]);
+            const brightness = FACE_LIGHT[face];
+            colors.push(brightness, brightness, brightness);
+            normals.push(normal[0], normal[1], normal[2]);
+            // World-space UVs tile the animated water pattern continuously across chunk seams.
+            const uv: [number, number] = face === 2 || face === 3
+              ? [point[0] * 0.45, point[2] * 0.45]
+              : face === 0 || face === 1
+                ? [point[2] * 0.45, point[1] * 0.45]
+                : [point[0] * 0.45, point[1] * 0.45];
+            uvs.push(uv[0], uv[1]);
+          }
+        }
+      }
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function playerTint(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  const palette = [0x48aeeF, 0xef7348, 0xb37be5, 0xe9b83f, 0x45c58b, 0xe875a0];
+  return palette[Math.abs(hash) % palette.length];
+}
+
+function createAvatar(id: string): Avatar {
+  const root = new THREE.Group();
+  const shirt = new THREE.MeshLambertMaterial({ color: playerTint(id) });
+  const skin = new THREE.MeshLambertMaterial({ color: 0xc99a70 });
+  const pants = new THREE.MeshLambertMaterial({ color: 0x303d55 });
+  const materials: THREE.Material[] = [shirt, skin, pants];
+  const geometries: THREE.BufferGeometry[] = [];
+  const addPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    geometries.push(geometry);
+    return mesh;
+  };
+  addPart(new THREE.BoxGeometry(0.48, 0.78, 0.30), shirt, 0, 1.03, 0);
+  addPart(new THREE.BoxGeometry(0.40, 0.40, 0.40), skin, 0, 1.64, 0);
+  const leftArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, -0.325, 1.04, 0);
+  const rightArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, 0.325, 1.04, 0);
+  const leftLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, -0.135, 0.31, 0);
+  const rightLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, 0.135, 0.31, 0);
+  return {
+    root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0,
+    baseColors: [shirt.color.getHex(), skin.color.getHex(), pants.color.getHex()],
+    lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false, lastNotice: '',
+  };
+}
+
+export function createRenderer(canvas: HTMLCanvasElement) {
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    alpha: false,
+    powerPreference: 'high-performance',
+  });
+  // Keep the internal render target modest on integrated GPUs; CSS resolution stays full-size.
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Real directional shadows are updated in small time/position batches below instead of
+  // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+
+  const scene = new THREE.Scene();
+  const daySky = new THREE.Color(0x72b6ea);
+  const nightSky = new THREE.Color(0x080e22);
+  const stormSky = new THREE.Color(0x56697e);
+  const lightningSky = new THREE.Color(0xc7dfff);
+  scene.background = daySky.clone();
+  scene.fog = new THREE.Fog(daySky, FOG_NEAR, FOG_FAR);
+
+  const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, 100);
+  // Keep camera-attached first-person equipment in the scene graph so it is rendered.
+  scene.add(camera);
+  // A stable first-person Euler order avoids the old lookAt/up-vector instability.
+  camera.rotation.order = 'YXZ';
+
+  // A compact, articulated voxel hand anchored in the lower-right of the view.
+  // The cuff separates the sleeve from the skin and small fingers make the silhouette readable.
+  const handRoot = new THREE.Group();
+  const sleeveMaterial = new THREE.MeshLambertMaterial({ color: 0x3b76a7 });
+  const skinMaterial = new THREE.MeshLambertMaterial({ color: 0xc9946a });
+  const cuffMaterial = new THREE.MeshLambertMaterial({ color: 0x284f70 });
+  const handMaterials: THREE.Material[] = [sleeveMaterial, skinMaterial, cuffMaterial];
+  const handBaseColors = handMaterials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex());
+  const handGeometries: THREE.BufferGeometry[] = [];
+  const addHandPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    handRoot.add(mesh);
+    handGeometries.push(geometry);
+    return mesh;
+  };
+  addHandPart(new THREE.BoxGeometry(0.235, 0.47, 0.23), sleeveMaterial, 0, 0.07, 0);
+  addHandPart(new THREE.BoxGeometry(0.245, 0.075, 0.24), cuffMaterial, 0, -0.18, 0.005);
+  addHandPart(new THREE.BoxGeometry(0.205, 0.18, 0.205), skinMaterial, 0, -0.29, 0.018);
+  // A simple palm and thumb read better at first-person scale than a row of oversized fingers.
+  addHandPart(new THREE.BoxGeometry(0.195, 0.065, 0.07), skinMaterial, 0, -0.387, 0.055);
+  addHandPart(new THREE.BoxGeometry(0.065, 0.115, 0.085), skinMaterial, -0.12, -0.30, 0.005);
+  handRoot.scale.setScalar(0.78);
+  handRoot.position.set(0.48, -0.52, -0.86);
+  handRoot.rotation.set(0.05, 0.02, -0.32);
+  camera.add(handRoot);
+
+  const hemisphere = new THREE.HemisphereLight(0xc8e5ff, 0x53412d, 1.25);
+  scene.add(hemisphere);
+  const sun = new THREE.DirectionalLight(0xfff0d2, 1.6);
+  sun.position.set(32, 34, -10);
+  sun.target.position.set(32, 0, 32);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = -20;
+  sun.shadow.camera.right = 20;
+  sun.shadow.camera.top = 20;
+  sun.shadow.camera.bottom = -20;
+  sun.shadow.camera.near = 0.5;
+  sun.shadow.camera.far = 95;
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.bias = -0.00025;
+  sun.shadow.normalBias = 0.025;
+  scene.add(sun, sun.target);
+  let lastShadowUpdateBucket = -1;
+  let lastShadowAnchorX = Number.NaN;
+  let lastShadowAnchorZ = Number.NaN;
+
+  const sunDiscMaterial = new THREE.MeshBasicMaterial({ color: 0xffe18a, fog: false, depthWrite: false, toneMapped: false });
+  const sunDisc = new THREE.Mesh(new THREE.SphereGeometry(2.35, 16, 12), sunDiscMaterial);
+  sunDisc.frustumCulled = false;
+  sunDisc.castShadow = false;
+  sunDisc.receiveShadow = false;
+  scene.add(sunDisc);
+  const moonRoot = new THREE.Group();
+  const moonMaterial = new THREE.MeshBasicMaterial({ color: 0xe8edf2, fog: false, depthWrite: false, toneMapped: false });
+  const moonCraterMaterial = new THREE.MeshBasicMaterial({ color: 0xb9c1ca, fog: false, depthWrite: false, toneMapped: false });
+  const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1.75, 16, 12), moonMaterial);
+  moonBall.castShadow = false;
+  moonBall.receiveShadow = false;
+  moonRoot.add(moonBall);
+  for (const crater of [[-0.55, 0.48, -1.42, 0.34], [0.50, -0.28, -1.48, 0.25], [0.12, 0.82, -1.48, 0.17]] as const) {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(crater[3], 10, 8), moonCraterMaterial);
+    mesh.position.set(crater[0], crater[1], crater[2]);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    moonRoot.add(mesh);
+  }
+  moonRoot.frustumCulled = false;
+  scene.add(moonRoot);
+
+  // Opaque voxel clouds use shared geometry/material with several silhouettes and sizes.
+  // The group follows the camera horizontally, so the sky remains populated in an infinite world.
+  const cloudRoot = new THREE.Group();
+  const cloudGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: false, opacity: 1, depthWrite: true });
+  const cloudSeeds: [number, number, number, number, number][] = [
+    [-76, 28, -61, 1.00, 0], [-50, 32, -26, 1.35, 1], [-24, 29, 45, 0.78, 2],
+    [3, 34, -68, 1.5, 3], [31, 30, 18, 0.88, 4], [64, 35, 58, 1.25, 5],
+    [79, 27, -4, 0.72, 6], [-67, 36, 35, 1.65, 7], [-35, 30, 70, 0.92, 3],
+    [-7, 32, -18, 1.12, 2], [22, 28, -43, 0.84, 5], [50, 33, -70, 1.42, 1],
+    [73, 31, 39, 1.08, 4], [-80, 29, 2, 0.76, 6], [-43, 34, -77, 1.55, 0],
+    [-11, 37, 65, 1.3, 7], [43, 29, 75, 0.82, 2], [6, 30, 5, 0.70, 4],
+    [-89, 32, -42, 1.1, 5], [87, 35, -49, 1.45, 3], [15, 39, 81, 1.0, 7],
+    [-19, 31, -82, 1.28, 1], [58, 37, -20, 0.95, 0],
+  ];
+  const cloudShapes: [number, number, number, number, number, number][][] = [
+    [[0, 0, 0, 5.4, 1.0, 2.8], [-2.2, 0.18, 0.1, 3.3, 1.45, 2.5], [1.8, 0.35, 0, 3.7, 1.65, 2.4], [4.3, 0.05, 0.1, 2.8, 0.9, 2.0], [-0.5, 0.75, 0.1, 2.8, 1.3, 2.1]],
+    [[0, 0, 0, 3.3, 1.2, 3.7], [-2.0, 0.25, 0, 2.7, 1.6, 2.9], [1.6, 0.55, 0.4, 2.7, 1.8, 2.8], [0.4, 0.85, 0.0, 1.8, 1.3, 1.8]],
+    [[0, 0, 0, 7.2, 0.9, 1.9], [-3.0, 0.25, 0, 2.7, 1.1, 2.2], [2.0, 0.5, 0, 3.0, 1.4, 2.1]],
+    [[0, 0, 0, 4.0, 1.4, 4.0], [-2.3, 0.35, 0.3, 3.1, 1.5, 3.1], [2.1, 0.55, -0.2, 2.9, 1.8, 3.2], [0.1, 1.2, 0.0, 2.4, 1.5, 2.5], [-0.8, 1.65, 0.0, 1.4, 1.0, 1.7]],
+    [[0, 0, 0, 4.8, 0.9, 2.0], [0, 0.32, -0.7, 2.6, 1.3, 2.6], [2.7, 0.02, 0.2, 2.1, 1.0, 1.8], [-2.6, 0.12, -0.2, 1.9, 0.9, 1.7]],
+    [[0, 0, 0, 3.0, 1.0, 5.8], [-0.4, 0.3, -2.2, 2.7, 1.4, 2.6], [0.8, 0.55, 2.0, 2.5, 1.4, 2.7], [0.1, 0.7, 0.0, 2.8, 1.2, 2.9]],
+    [[0, 0, 0, 2.8, 0.85, 2.7], [-1.2, 0.16, 1.1, 1.9, 1.2, 1.8], [1.5, 0.27, -0.8, 1.8, 1.35, 1.7]],
+    [[0, 0, 0, 6.5, 0.8, 2.8], [-3.3, 0.22, 0.2, 2.5, 1.4, 2.5], [2.6, 0.45, 0.1, 3.4, 1.55, 2.6], [0.2, 0.7, 0, 2.6, 1.25, 2.1], [4.8, 0.08, 0.2, 1.7, 0.7, 1.7]],
+  ];
+  for (let i = 0; i < cloudSeeds.length; i++) {
+    const seed = cloudSeeds[i];
+    const cloud = new THREE.Group();
+    cloud.position.set(seed[0], seed[1], seed[2]);
+    const shapes = cloudShapes[seed[4] % cloudShapes.length];
+    const scale = seed[3] * 1.55;
+    for (const shape of shapes) {
+      const mesh = new THREE.Mesh(cloudGeometry, cloudMaterial);
+      mesh.position.set(shape[0] * scale, shape[1] * scale, shape[2] * scale);
+      mesh.scale.set(shape[3] * scale, shape[4] * scale, shape[5] * scale);
+      cloud.add(mesh);
+    }
+    cloudRoot.add(cloud);
+  }
+  scene.add(cloudRoot);
+
+  const blockAtlasTexture = new THREE.CanvasTexture(createBlockAtlasCanvas());
+  blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
+  blockAtlasTexture.magFilter = THREE.NearestFilter;
+  blockAtlasTexture.minFilter = THREE.NearestFilter;
+  blockAtlasTexture.generateMipmaps = false;
+  blockAtlasTexture.needsUpdate = true;
+  const dropTextures = new Map<number, THREE.CanvasTexture>();
+  const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true });
+  const waterTexture = createWaterTexture();
+  const waterMaterial = new THREE.MeshLambertMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
+  const crackTexture = createCrackTexture();
+  const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
+  const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.012, 1.012, 1.012), crackMaterial);
+  crackMesh.visible = false; crackMesh.frustumCulled = false; crackMesh.renderOrder = 2; scene.add(crackMesh);
+  // A shared line system produces rain without allocating an object per raindrop each frame.
+  const RAIN_COUNT = 220;
+  const rainPositions = new Float32Array(RAIN_COUNT * 2 * 3);
+  const rainGeometry = new THREE.BufferGeometry();
+  rainGeometry.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+  const rainMaterial = new THREE.LineBasicMaterial({ color: 0xb8d8ef, transparent: true, opacity: 0.5, depthWrite: false });
+  const rainLines = new THREE.LineSegments(rainGeometry, rainMaterial);
+  rainLines.frustumCulled = false; rainLines.visible = false; rainLines.renderOrder = 5; scene.add(rainLines);
+  const chunks = new Map<string, ChunkCache>();
+  const chunkData = new Map<string, ChunkDataCache>();
+  // The local block outline uses the accelerated BVH raycast against chunk meshes.
+  // Actual block edits are still validated by the authoritative server voxel ray.
+  const blockRaycaster = new THREE.Raycaster();
+  blockRaycaster.near = 0;
+  blockRaycaster.far = 5.5;
+  (blockRaycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
+  const blockRayNdc = new THREE.Vector2(0, 0);
+  let blockRaycastFrame = 0;
+  const targetOutlineGeometry = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.018, 1.018, 1.018));
+  const targetOutlineMaterial = new THREE.LineBasicMaterial({ color: 0xf1fff4, transparent: true, opacity: 0.82, depthWrite: false });
+  const targetOutline = new THREE.LineSegments(targetOutlineGeometry, targetOutlineMaterial);
+  targetOutline.visible = false;
+  targetOutline.frustumCulled = false;
+  targetOutline.renderOrder = 4;
+  scene.add(targetOutline);
+  const avatars = new Map<string, Avatar>();
+  const dropMeshes = new Map<number, DropMeshEntry>();
+  const animalMeshes = new Map<number, AnimalMeshEntry>();
+  const animalSteering = new Map<number, AnimalSteeringAgent>();
+  let canvasWidth = 0;
+  let canvasHeight = 0;
+  let handAction = false;
+  let lastHandSwingAt = -10000;
+  let lastDrawTime = performance.now();
+  let walkPhase = 0;
+  let walkAmount = 0;
+  const skyColor = new THREE.Color();
+  const localLastTarget = new THREE.Vector3();
+  const localLastVisual = new THREE.Vector3();
+  const localVisualOffset = new THREE.Vector3();
+  let hasLocalTarget = false;
+  let lastLocalNotice = '';
+  let lastLocalHealth = -1;
+  let lastLocalHurtTicks = 0;
+  let cameraShakeUntil = 0;
+
+  function resize() {
+    const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
+    const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
+    if (width === canvasWidth && height === canvasHeight) return;
+    canvasWidth = width;
+    canvasHeight = height;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }
+
+  function getChunkData(state: RenderState, chunkX: number, chunkZ: number): Uint8Array {
+    const key = terrainChunkKey(chunkX, chunkZ);
+    const version = Math.round(state.chunkVersions?.[key] || 0);
+    let entry = chunkData.get(key);
+    if (!entry || entry.version !== version) {
+      const blocks = generateTerrainChunk(state.worldSeed, chunkX, chunkZ);
+      applyTerrainModifications(blocks, chunkX, chunkZ, state.modifiedChunks);
+      entry = { blocks, version };
+      chunkData.set(key, entry);
+    }
+    return entry.blocks;
+  }
+
+  function getWorldBlock(state: RenderState, x: number, y: number, z: number): number {
+    if (y < 0 || y >= WORLD_H) return 0;
+    const cx = Math.floor(x / CHUNK);
+    const cz = Math.floor(z / CHUNK);
+    const blocks = getChunkData(state, cx, cz);
+    return blocks[getLocalIndex(x, y, z)] || 0;
+  }
+
+  function disposeChunkMesh(entry: ChunkCache): void {
+    if (entry.mesh) {
+      scene.remove(entry.mesh);
+      disposeGeometry(entry.mesh.geometry);
+      entry.mesh = null;
+    }
+    if (entry.waterMesh) {
+      scene.remove(entry.waterMesh);
+      entry.waterMesh.geometry.dispose();
+      entry.waterMesh = null;
+    }
+  }
+
+  function syncChunks(state: RenderState, focusX: number, focusZ: number) {
+    const centerX = Math.floor(focusX / CHUNK);
+    const centerZ = Math.floor(focusZ / CHUNK);
+    const desired = new Set<string>();
+
+    for (let dz = -RENDER_CHUNK_RADIUS; dz <= RENDER_CHUNK_RADIUS; dz++) {
+      for (let dx = -RENDER_CHUNK_RADIUS; dx <= RENDER_CHUNK_RADIUS; dx++) {
+        if (dx * dx + dz * dz > RENDER_CHUNK_RADIUS * RENDER_CHUNK_RADIUS) continue;
+        const cx = centerX + dx, cz = centerZ + dz;
+        const key = terrainChunkKey(cx, cz);
+        desired.add(key);
+        let entry = chunks.get(key);
+        if (!entry) {
+          entry = { mesh: null, waterMesh: null, version: -1 };
+          chunks.set(key, entry);
+        }
+        const version = Math.round(state.chunkVersions?.[key] || 0);
+        if (entry.version !== version && (entry.mesh || entry.waterMesh)) disposeChunkMesh(entry);
+      }
+    }
+
+    // Unload distant meshes and generated voxel buffers to keep the client memory bounded.
+    for (const [key, entry] of chunks) {
+      const [cx, cz] = key.split(',').map(Number);
+      const distance = Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ));
+      if (distance > KEEP_CHUNK_RADIUS) {
+        disposeChunkMesh(entry);
+        chunks.delete(key);
+      }
+    }
+    for (const key of chunkData.keys()) {
+      const [cx, cz] = key.split(',').map(Number);
+      const distance = Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ));
+      if (distance > KEEP_CHUNK_RADIUS + 2) chunkData.delete(key);
+    }
+
+    // Build only a few meshes per display frame. This avoids freezing the tab when a new
+    // biome region streams in and prioritizes the chunks nearest the camera.
+    const pending: { key: string; cx: number; cz: number; distance: number; version: number; entry: ChunkCache }[] = [];
+    for (const key of desired) {
+      const entry = chunks.get(key);
+      if (!entry || entry.mesh) continue;
+      const [cx, cz] = key.split(',').map(Number);
+      pending.push({ key, cx, cz, distance: (cx - centerX) ** 2 + (cz - centerZ) ** 2, version: Math.round(state.chunkVersions?.[key] || 0), entry });
+    }
+    pending.sort((a, b) => a.distance - b.distance || a.key.localeCompare(b.key));
+    for (const item of pending.slice(0, MAX_CHUNK_BUILDS_PER_FRAME)) {
+      const getBlockAt = (x: number, y: number, z: number) => getWorldBlock(state, x, y, z);
+      const geometry = makeChunkGeometry(getBlockAt, item.cx, item.cz);
+      buildChunkRaycastIndex(geometry);
+      const mesh = new THREE.Mesh(geometry, blockMaterial);
+      mesh.frustumCulled = true;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      item.entry.mesh = mesh;
+      if (geometry.getAttribute('position').count > 0) scene.add(mesh);
+
+      const waterGeometry = makeWaterGeometry(getBlockAt, item.cx, item.cz);
+      if (waterGeometry.getAttribute('position').count > 0) {
+        const waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
+        waterMesh.frustumCulled = true;
+        waterMesh.castShadow = false;
+        waterMesh.receiveShadow = false;
+        waterMesh.renderOrder = 1;
+        item.entry.waterMesh = waterMesh;
+        scene.add(waterMesh);
+      } else {
+        waterGeometry.dispose();
+        item.entry.waterMesh = null;
+      }
+      item.entry.version = item.version;
+    }
+  }
+
+  function textureForDrop(itemId: number): THREE.CanvasTexture {
+    let texture = dropTextures.get(itemId);
+    if (!texture) {
+      texture = new THREE.CanvasTexture(createItemIconCanvas(itemId, 32));
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false;
+      texture.needsUpdate = true;
+      dropTextures.set(itemId, texture);
+    }
+    return texture;
+  }
+
+  function syncDrops(drops: DropView[], now: number, dt: number) {
+    const visible = new Set<number>();
+    for (const drop of drops || []) {
+      visible.add(drop.id);
+      let entry = dropMeshes.get(drop.id);
+      if (!entry || entry.item !== drop.item) {
+        if (entry) {
+          scene.remove(entry.mesh);
+          entry.mesh.geometry.dispose();
+          if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
+          else entry.mesh.material.dispose();
+          dropMeshes.delete(drop.id);
+        }
+        const geometry = new THREE.BoxGeometry(0.27, 0.27, 0.27);
+        const material = new THREE.MeshLambertMaterial({ map: textureForDrop(drop.item), color: 0xffffff, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.castShadow = false;
+        mesh.frustumCulled = true;
+        entry = { mesh, item: drop.item, lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false };
+        dropMeshes.set(drop.id, entry);
+        scene.add(mesh);
+      }
+      const target = new THREE.Vector3(drop.x, drop.y, drop.z);
+      if (!entry.hasTarget) {
+        entry.lastTarget.copy(target);
+        entry.visualOffset.set(0, 0, 0);
+        entry.hasTarget = true;
+      } else {
+        const delta = target.distanceTo(entry.lastTarget);
+        if (delta > 0.005 && delta < 2.5) {
+          // Preserve the current visual pose when a physics snapshot advances.
+          entry.visualOffset.set(
+            entry.mesh.position.x - target.x,
+            entry.mesh.position.y - target.y,
+            entry.mesh.position.z - target.z,
+          );
+        } else if (delta >= 2.5) {
+          // Newly collected/respawned/relocated drops should not glide across the map.
+          entry.visualOffset.set(0, 0, 0);
+        }
+      }
+      entry.visualOffset.multiplyScalar(Math.exp(-dt * VISUAL_CORRECTION_RATE));
+      entry.mesh.position.set(
+        target.x + entry.visualOffset.x,
+        target.y + entry.visualOffset.y,
+        target.z + entry.visualOffset.z,
+      );
+      entry.lastTarget.copy(target);
+      entry.mesh.rotation.set(0.25, now * 0.0016 + drop.id * 0.47, 0.15);
+    }
+    for (const [id, entry] of dropMeshes) {
+      if (visible.has(id)) continue;
+      scene.remove(entry.mesh);
+      entry.mesh.geometry.dispose();
+      if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
+      else entry.mesh.material.dispose();
+      dropMeshes.delete(id);
+    }
+  }
+
+  function createAnimalMesh(kind: AnimalView['kind']): AnimalMeshEntry {
+    const root = new THREE.Group();
+    const geometries: THREE.BufferGeometry[] = [];
+    const materials: THREE.Material[] = [];
+    const legs: THREE.Object3D[] = [];
+    const addPart = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, leg = false) => {
+      const geometry = new THREE.BoxGeometry(w, h, d);
+      const material = new THREE.MeshLambertMaterial({ color });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = true;
+      root.add(mesh);
+      geometries.push(geometry); materials.push(material);
+      if (leg) legs.push(mesh);
+      return mesh;
+    };
+    const legsFor = (color: number, legH: number, side: number, frontZ: number, backZ: number) => {
+      const addLegPivot = (x: number, z: number) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(x, legH, z);
+        const geometry = new THREE.BoxGeometry(side, legH, side);
+        const material = new THREE.MeshLambertMaterial({ color });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.y = -legH / 2;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        pivot.add(mesh); root.add(pivot);
+        geometries.push(geometry); materials.push(material); legs.push(pivot);
+      };
+      // Four leg pivots are located at the hips, so they swing forward/back instead of spinning sideways around their centers.
+      addLegPivot(-side * 1.05, frontZ); addLegPivot(side * 1.05, frontZ);
+      addLegPivot(-side * 1.05, backZ); addLegPivot(side * 1.05, backZ);
+    };
+    if (kind === 'pig') {
+      addPart(0.70, 0.52, 0.90, 0xe39a9b, 0, 0.68, 0.02);
+      addPart(0.38, 0.37, 0.37, 0xe9a7a7, 0, 0.87, -0.55);
+      addPart(0.25, 0.18, 0.10, 0xc9797d, 0, 0.78, -0.78);
+      addPart(0.12, 0.13, 0.11, 0x292020, -0.07, 0.79, -0.835);
+      addPart(0.12, 0.13, 0.11, 0x292020, 0.07, 0.79, -0.835);
+      addPart(0.12, 0.18, 0.13, 0xd98b8e, -0.13, 1.08, -0.52);
+      addPart(0.12, 0.18, 0.13, 0xd98b8e, 0.13, 1.08, -0.52);
+      legsFor(0xb87578, 0.34, 0.15, -0.28, 0.31);
+    } else if (kind === 'cow') {
+      addPart(0.84, 0.72, 1.02, 0xe8e5d9, 0, 0.76, 0.03);
+      addPart(0.05, 0.38, 0.34, 0x5b4638, -0.426, 0.76, 0.16);
+      addPart(0.05, 0.30, 0.28, 0x5b4638, 0.426, 0.77, -0.18);
+      addPart(0.40, 0.42, 0.40, 0xd2c4ae, 0, 0.97, -0.62);
+      addPart(0.30, 0.20, 0.15, 0x9b7a64, 0, 0.83, -0.86);
+      addPart(0.08, 0.13, 0.08, 0xb6a077, -0.17, 1.24, -0.55);
+      addPart(0.08, 0.13, 0.08, 0xb6a077, 0.17, 1.24, -0.55);
+      addPart(0.075, 0.07, 0.04, 0x292929, -0.115, 1.01, -0.825);
+      addPart(0.075, 0.07, 0.04, 0x292929, 0.115, 1.01, -0.825);
+      legsFor(0x4a4037, 0.48, 0.17, -0.34, 0.35);
+    } else if (kind === 'sheep') {
+      addPart(0.78, 0.70, 0.92, 0xe9e5da, 0, 0.72, 0.02);
+      addPart(0.37, 0.36, 0.37, 0xd2bfa4, 0, 0.91, -0.57);
+      addPart(0.25, 0.08, 0.06, 0x282828, 0, 0.91, -0.765);
+      addPart(0.07, 0.07, 0.04, 0x252525, -0.11, 0.98, -0.75);
+      addPart(0.07, 0.07, 0.04, 0x252525, 0.11, 0.98, -0.75);
+      legsFor(0x77736b, 0.35, 0.14, -0.30, 0.31);
+    } else {
+      addPart(0.46, 0.44, 0.49, 0xf0eee5, 0, 0.52, 0.02);
+      addPart(0.25, 0.25, 0.25, 0xf3f0e8, 0, 0.83, -0.23);
+      addPart(0.16, 0.10, 0.13, 0xe5a634, 0, 0.78, -0.39);
+      addPart(0.10, 0.12, 0.10, 0xc94144, 0, 1.00, -0.22);
+      addPart(0.05, 0.06, 0.035, 0x202020, -0.07, 0.86, -0.354);
+      addPart(0.05, 0.06, 0.035, 0x202020, 0.07, 0.86, -0.354);
+      legsFor(0xd89a2e, 0.25, 0.07, -0.02, 0.12);
+    }
+    return { root, kind, materials, geometries, legs, baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()) };
+  }
+
+  function syncAnimals(animals: AnimalView[], cameraX: number, cameraZ: number, dt: number) {
+    const visible = new Set<number>();
+    const animationTime = performance.now() * 0.009;
+    for (const animal of animals || []) {
+      visible.add(animal.id);
+      let entry = animalMeshes.get(animal.id);
+      if (!entry || entry.kind !== animal.kind) {
+        if (entry) {
+          animalSteering.delete(animal.id);
+          scene.remove(entry.root);
+          for (const geometry of entry.geometries) geometry.dispose();
+          for (const material of entry.materials) material.dispose();
+        }
+        entry = createAnimalMesh(animal.kind);
+        animalMeshes.set(animal.id, entry);
+        scene.add(entry.root);
+      }
+      let agent = animalSteering.get(animal.id);
+      if (!agent) {
+        const target = new YukaVector3(animal.x, animal.y, animal.z);
+        const vehicle = new Vehicle();
+        vehicle.position.set(animal.x, animal.y, animal.z);
+        vehicle.velocity.set(animal.dirX * Math.max(0.2, animal.speed), 0, animal.dirZ * Math.max(0.2, animal.speed));
+        vehicle.maxSpeed = 2.15;
+        vehicle.maxForce = 14;
+        const arrive = new ArriveBehavior();
+        arrive.target = target;
+        arrive.deceleration = 1.15;
+        arrive.tolerance = 0.025;
+        vehicle.steering.add(arrive);
+        agent = { vehicle, target, arrive };
+        animalSteering.set(animal.id, agent);
+      }
+
+      const distanceToCameraSquared = (animal.x - cameraX) ** 2 + (animal.z - cameraZ) ** 2;
+      entry.root.visible = distanceToCameraSquared <= 90 ** 2;
+      const vehicle = agent.vehicle;
+      agent.target.set(animal.x, animal.y, animal.z);
+      // This is visual-only steering: server positions remain authoritative. Snap only on
+      // large corrections (spawn/chunk unload) and otherwise let Yuka Arrive smooth small updates.
+      const targetDx = animal.x - vehicle.position.x;
+      const targetDz = animal.z - vehicle.position.z;
+      if (targetDx * targetDx + targetDz * targetDz > 16) {
+        vehicle.position.set(animal.x, animal.y, animal.z);
+        vehicle.velocity.set(animal.dirX * Math.max(0, animal.speed), 0, animal.dirZ * Math.max(0, animal.speed));
+      } else {
+        vehicle.maxSpeed = Math.max(1.45, animal.speed + 0.65);
+        vehicle.maxForce = 14;
+        vehicle.update(Math.min(0.05, Math.max(0.001, dt)));
+        // Keep vertical position authoritative; the steering agent only eases horizontal motion.
+        vehicle.position.y = animal.y;
+        vehicle.velocity.y = 0;
+      }
+      entry.root.position.set(vehicle.position.x, animal.y, vehicle.position.z);
+      if (Math.abs(vehicle.velocity.x) + Math.abs(vehicle.velocity.z) > 0.08) {
+        entry.root.rotation.y = Math.atan2(-vehicle.velocity.x, -vehicle.velocity.z);
+      } else if (Math.abs(animal.dirX) + Math.abs(animal.dirZ) > 0.01) {
+        entry.root.rotation.y = Math.atan2(-animal.dirX, -animal.dirZ);
+      }
+      const hurt = (animal.hurtTicks || 0) > 0;
+      for (let i = 0; i < entry.materials.length; i++) (entry.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : entry.baseColors[i]);
+      const moving = animal.speed > 0.05;
+      // Local-only animation avoids network updates for individual limb movement.
+      const stride = moving ? Math.sin(animationTime + animal.id) * 0.36 : 0;
+      for (let i = 0; i < entry.legs.length; i++) entry.legs[i].rotation.x = stride * ((i === 0 || i === 3) ? 1 : -1);
+    }
+    for (const [id, entry] of animalMeshes) {
+      if (visible.has(id)) continue;
+      scene.remove(entry.root);
+      for (const geometry of entry.geometries) geometry.dispose();
+      for (const material of entry.materials) material.dispose();
+      animalMeshes.delete(id);
+      animalSteering.delete(id);
+    }
+  }
+
+  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number) {
+    for (const [id, avatar] of avatars) {
+      if (id in players && id !== localPlayerId) continue;
+      scene.remove(avatar.root);
+      for (const material of avatar.materials) material.dispose();
+      for (const geometry of avatar.geometries) geometry.dispose();
+      avatars.delete(id);
+    }
+
+    for (const id of Object.keys(players).sort()) {
+      if (id === localPlayerId) continue;
+      const p = players[id];
+      let avatar = avatars.get(id);
+      if (!avatar) {
+        avatar = createAvatar(id);
+        avatars.set(id, avatar);
+        scene.add(avatar.root);
+      }
+      const target = new THREE.Vector3(p.x, p.y, p.z);
+      // The modd.io SDK already interpolates remote state between room ticks.
+      // Do not layer another position smoother over that delayed stream: it made remote
+      // players trail behind by another fraction of a second, especially after jitter.
+      avatar.root.position.copy(target);
+      avatar.lastTarget.copy(target);
+      avatar.visualOffset.set(0, 0, 0);
+      avatar.hasTarget = true;
+      avatar.lastNotice = p.notice || '';
+      const hurt = (p.hurtTicks || 0) > 0;
+      for (let i = 0; i < avatar.materials.length; i++) (avatar.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : avatar.baseColors[i]);
+      // Keep the shortest angular path, but do not add a second exponential rotation delay.
+      const desiredYaw = -p.yaw;
+      const yawDelta = Math.atan2(Math.sin(desiredYaw - avatar.root.rotation.y), Math.cos(desiredYaw - avatar.root.rotation.y));
+      avatar.root.rotation.y += yawDelta;
+      const movement = p.move ? Math.min(1, Math.hypot(p.move[0], p.move[1])) : 0;
+      const walking = movement > 0.04 && p.grounded !== false ? movement : 0;
+      avatar.walkPhase += dt * (5 + walking * 9);
+      const stride = Math.sin(avatar.walkPhase) * 0.58 * walking;
+      avatar.leftLeg.rotation.x = stride;
+      avatar.rightLeg.rotation.x = -stride;
+      avatar.leftArm.rotation.x = -stride * 0.7;
+      avatar.rightArm.rotation.x = stride * 0.7;
+    }
+  }
+
+  function updateTargetOutline(state: RenderState, self: PlayerView): void {
+    blockRaycastFrame++;
+    if (blockRaycastFrame % 2 === 1 && targetOutline.visible) return;
+    if (self.craftingTableOpen) {
+      targetOutline.visible = false;
+      return;
+    }
+    camera.updateMatrixWorld(true);
+    blockRaycaster.setFromCamera(blockRayNdc, camera);
+    const candidates: THREE.Object3D[] = [];
+    for (const chunk of chunks.values()) {
+      if (chunk.mesh && chunk.mesh.parent === scene && chunk.mesh.geometry.getAttribute('position')?.count) candidates.push(chunk.mesh);
+    }
+    const hits = blockRaycaster.intersectObjects(candidates, false);
+    const hit = hits[0];
+    if (!hit?.face) {
+      targetOutline.visible = false;
+      return;
+    }
+    // Move slightly inside the hit normal before flooring so every face resolves to
+    // the voxel that produced it, including negative coordinates and chunk seams.
+    const normal = hit.face.normal;
+    const bx = Math.floor(hit.point.x - normal.x * 0.003);
+    const by = Math.floor(hit.point.y - normal.y * 0.003);
+    const bz = Math.floor(hit.point.z - normal.z * 0.003);
+    const blockId = getWorldBlock(state, bx, by, bz);
+    if (!blockId || blockId === WATER_BLOCK) {
+      targetOutline.visible = false;
+      return;
+    }
+    targetOutline.position.set(bx + 0.5, by + 0.5, bz + 0.5);
+    targetOutline.visible = true;
+  }
+
+  function draw(state: RenderState, localPlayerId: string, localLook?: LookAngles) {
+    resize();
+    if (!state?.players || !Number.isFinite(state.worldSeed)) return;
+    const self = state.players[localPlayerId];
+    if (!self) return;
+    syncChunks(state, self.x, self.z);
+
+    const now = performance.now();
+    if ((lastLocalHealth >= 0 && self.health < lastLocalHealth) || (self.hurtTicks || 0) > lastLocalHurtTicks) cameraShakeUntil = now + 260;
+    lastLocalHealth = self.health;
+    lastLocalHurtTicks = self.hurtTicks || 0;
+    const localHurt = (self.hurtTicks || 0) > 0;
+    for (let i = 0; i < handMaterials.length; i++) (handMaterials[i] as THREE.MeshLambertMaterial).color.setHex(localHurt ? 0xff2828 : handBaseColors[i]);
+    const dt = Math.max(0.001, Math.min(0.05, (now - lastDrawTime) / 1000));
+    lastDrawTime = now;
+
+    // onFrame already interpolates simulation ticks. A second smoothed follow added latency
+    // on top of that interpolation, making movement feel like a slide at otherwise-high FPS.
+    // Use the current interpolated/predicted pose directly for immediate camera response.
+
+    const move = self.move || [0, 0];
+    const moveAmount = Math.min(1, Math.hypot(move[0], move[1]));
+    const walkingTarget = self.grounded !== false ? moveAmount : 0;
+    walkAmount += (walkingTarget - walkAmount) * (1 - Math.exp(-dt * 12));
+    walkPhase += dt * (5 + moveAmount * 9);
+    const headBob = Math.sin(walkPhase * 2) * 0.026 * walkAmount;
+    const sideBob = Math.cos(walkPhase) * 0.012 * walkAmount;
+
+    // Camera rotation follows the mouse exactly, then subtle local-space head bob adds weight
+    // to walking without modifying the actual deterministic player coordinates.
+    const yaw = localLook ? localLook.yaw : self.yaw;
+    const pitch = localLook ? localLook.pitch : self.pitch;
+    camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+    const targetPosition = new THREE.Vector3(self.x, self.y, self.z);
+    const respawnNotice = 'Respawned — your inventory is safe';
+    const newLocalRespawn = self.notice === respawnNotice && lastLocalNotice !== respawnNotice;
+    if (hasLocalTarget) {
+      const correctionDistance = targetPosition.distanceTo(localLastTarget);
+      const normalFrameDistance = Math.max(0.22, dt * 9.5 + 0.06);
+      if (correctionDistance >= 2.5 && newLocalRespawn) {
+        // Only the confirmed respawn state is allowed to snap the first-person camera.
+        localVisualOffset.set(0, 0, 0);
+      } else if (correctionDistance > normalFrameDistance) {
+        // Keep camera position continuous even if prediction is corrected by several blocks.
+        localVisualOffset.set(
+          localLastVisual.x - targetPosition.x,
+          localLastVisual.y - targetPosition.y,
+          localLastVisual.z - targetPosition.z,
+        );
+      }
+    } else {
+      localVisualOffset.set(0, 0, 0);
+      hasLocalTarget = true;
+    }
+    const localCorrectionRate = localVisualOffset.length() > 0.5 ? 5.5 : VISUAL_CORRECTION_RATE;
+    localVisualOffset.multiplyScalar(Math.exp(-dt * localCorrectionRate));
+    const visualX = targetPosition.x + localVisualOffset.x;
+    const visualY = targetPosition.y + localVisualOffset.y;
+    const visualZ = targetPosition.z + localVisualOffset.z;
+    camera.position.set(visualX, visualY + 1.62, visualZ);
+    localLastTarget.copy(targetPosition);
+    localLastVisual.set(visualX, visualY, visualZ);
+    lastLocalNotice = self.notice || '';
+    camera.translateX(sideBob);
+    camera.translateY(headBob);
+    if (now < cameraShakeUntil) {
+      const shake = Math.max(0, (cameraShakeUntil - now) / 260) * 0.15;
+      camera.translateX(Math.sin(now * 0.079) * shake);
+      camera.translateY(Math.cos(now * 0.103) * shake * 0.72);
+    }
+
+    const swingAge = (now - lastHandSwingAt) / 220;
+    const swing = swingAge >= 0 && swingAge < 1 ? Math.sin(swingAge * Math.PI) : 0;
+    handRoot.position.set(
+      0.48 + Math.sin(walkPhase) * 0.018 * walkAmount,
+      -0.52 + Math.abs(Math.sin(walkPhase)) * 0.026 * walkAmount + Math.sin(now * 0.0014) * 0.004 + swing * 0.035,
+      -0.86,
+    );
+    handRoot.rotation.set(
+      0.08 - swing * 0.88 + (self.grounded === false ? -0.10 : 0),
+      0.04 + Math.cos(walkPhase) * 0.025 * walkAmount,
+      -0.32 + Math.sin(walkPhase) * 0.04 * walkAmount + Math.sin(now * 0.0014) * 0.006,
+    );
+
+    const phase = (state.time % DAY_TICKS) / DAY_TICKS;
+    const sunAngle = (phase + 0.25) * Math.PI * 2;
+    const sunHeight = Math.sin(sunAngle);
+    const daylight = 0.12 + 0.88 * Math.max(0, sunHeight);
+    // Weather is a pure function of shared seed + authoritative game ticks, so every client
+    // sees the same rain/storm state without adding per-frame random data to the sim.
+    const weatherCycle = Math.floor(state.time / 4800);
+    const weatherHash = (Math.imul((state.worldSeed ^ weatherCycle) | 0, 1664525) + 1013904223) >>> 0;
+    const weatherRoll = weatherHash / 4294967296;
+    const weatherPhase = state.time % 4800;
+    const raining = weatherRoll > 0.54 && weatherPhase >= 500 && weatherPhase <= 4300;
+    const storm = raining && weatherRoll > 0.82;
+    const lightning = storm && ((state.time + ((state.worldSeed >>> 0) % 1123)) % 1120) < 2;
+    skyColor.copy(nightSky).lerp(daySky, daylight);
+    if (raining) skyColor.lerp(stormSky, storm ? 0.48 : 0.26);
+    if (lightning) skyColor.lerp(lightningSky, 0.76);
+    scene.background = skyColor;
+    if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
+    cloudMaterial.color.setHex(storm ? 0x48535f : raining ? 0x74818e : daylight < 0.2 ? 0x687487 : 0xffffff);
+    hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
+    sun.intensity = (0.04 + 1.95 * daylight) * (raining ? (storm ? 0.42 : 0.68) : 1) + (lightning ? 1.7 : 0);
+    rainLines.visible = raining;
+    rainMaterial.opacity = storm ? 0.72 : 0.48;
+    if (raining) {
+      for (let i = 0; i < RAIN_COUNT; i++) {
+        const ox = ((i * 37 + (state.worldSeed & 255)) % 49) - 24;
+        const oz = ((i * 61 + ((state.worldSeed >>> 8) & 255)) % 49) - 24;
+        const fallPhase = (state.time * 0.62 + i * 7.31) % 16;
+        const x = camera.position.x + ox;
+        const z = camera.position.z + oz;
+        const topY = camera.position.y + 10 - fallPhase;
+        const offset = i * 6;
+        rainPositions[offset] = x; rainPositions[offset + 1] = topY; rainPositions[offset + 2] = z;
+        rainPositions[offset + 3] = x - (storm ? 0.14 : 0.06); rainPositions[offset + 4] = topY - (storm ? 0.95 : 0.62); rainPositions[offset + 5] = z + 0.02;
+      }
+      (rainGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+    crackMesh.visible = (self.mineProgress || 0) > 0 && (self.mineX ?? -1) >= 0 && (self.mineY ?? -1) >= 0 && (self.mineZ ?? -1) >= 0;
+    if (crackMesh.visible) {
+      crackMesh.position.set((self.mineX as number) + 0.5, (self.mineY as number) + 0.5, (self.mineZ as number) + 0.5);
+      crackMaterial.opacity = 0.24 + 0.68 * Math.max(0, Math.min(1, self.mineProgress || 0));
+    }
+    const sunDirX = Math.cos(sunAngle);
+    const sunDirZ = -Math.sin(sunAngle);
+    sun.position.set(camera.position.x + sunDirX * 34, camera.position.y + sunHeight * 36 + 8, camera.position.z + sunDirZ * 32);
+    sun.target.position.set(camera.position.x, camera.position.y - 1, camera.position.z);
+
+    // Visible celestial bodies follow the same authoritative day tick as the sky and light.
+    // Both are positioned relative to the player so the infinite world never leaves them behind.
+    const orbitAngle = sunAngle;
+    sunDisc.position.set(
+      camera.position.x + Math.cos(orbitAngle) * 76,
+      camera.position.y + Math.sin(orbitAngle) * 54,
+      camera.position.z - Math.sin(orbitAngle) * 58,
+    );
+    sunDisc.visible = sunHeight > -0.06;
+    sunDisc.scale.setScalar(0.88 + Math.max(0, sunHeight) * 0.22);
+    const moonAngle = orbitAngle + Math.PI;
+    moonRoot.position.set(
+      camera.position.x + Math.cos(moonAngle) * 76,
+      camera.position.y + Math.sin(moonAngle) * 54,
+      camera.position.z - Math.sin(moonAngle) * 58,
+    );
+    moonRoot.visible = sunHeight < 0.2;
+    moonRoot.rotation.y = phase * Math.PI * 2 * 0.035;
+
+    // Refresh the shadow map on a small cadence or after moving the shadow anchor several blocks.
+    // Geometry still renders at display rate; only the costly shadow pass is throttled.
+    const shadowBucket = Math.floor(state.time / 8);
+    if (shadowBucket !== lastShadowUpdateBucket ||
+        !Number.isFinite(lastShadowAnchorX) ||
+        Math.abs(camera.position.x - lastShadowAnchorX) > 3 ||
+        Math.abs(camera.position.z - lastShadowAnchorZ) > 3) {
+      sun.shadow.needsUpdate = true;
+      lastShadowUpdateBucket = shadowBucket;
+      lastShadowAnchorX = camera.position.x;
+      lastShadowAnchorZ = camera.position.z;
+    }
+    waterTexture.offset.x = (state.time * 0.0035) % 1;
+    waterTexture.offset.y = (state.time * 0.005) % 1;
+    cloudRoot.position.set(camera.position.x, 0, camera.position.z);
+    for (const cloud of cloudRoot.children) {
+      cloud.position.x += dt * 0.38;
+      if (cloud.position.x > 90) cloud.position.x = -90;
+    }
+
+    updateTargetOutline(state, self);
+    syncAvatars(state.players, localPlayerId, dt);
+    syncAnimals(state.animals || [], camera.position.x, camera.position.z, dt);
+    syncDrops(state.drops || [], now, dt);
+    renderer.render(scene, camera);
+  }
+
+  function destroy() {
+    for (const chunk of chunks.values()) {
+      if (chunk.mesh) {
+        scene.remove(chunk.mesh);
+        disposeGeometry(chunk.mesh.geometry);
+      }
+      if (chunk.waterMesh) {
+        scene.remove(chunk.waterMesh);
+        chunk.waterMesh.geometry.dispose();
+      }
+    }
+    chunks.clear();
+    chunkData.clear();
+    for (const avatar of avatars.values()) {
+      for (const material of avatar.materials) material.dispose();
+      for (const geometry of avatar.geometries) geometry.dispose();
+    }
+    for (const material of handMaterials) material.dispose();
+    for (const geometry of handGeometries) geometry.dispose();
+    for (const entry of dropMeshes.values()) {
+      entry.mesh.geometry.dispose();
+      if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
+      else entry.mesh.material.dispose();
+    }
+    for (const entry of animalMeshes.values()) {
+      for (const geometry of entry.geometries) geometry.dispose();
+      for (const material of entry.materials) material.dispose();
+    }
+    animalSteering.clear();
+    scene.remove(targetOutline); targetOutlineGeometry.dispose(); targetOutlineMaterial.dispose();
+    cloudGeometry.dispose();
+    cloudMaterial.dispose();
+    scene.remove(rainLines); rainGeometry.dispose(); rainMaterial.dispose();
+    scene.remove(crackMesh); crackMesh.geometry.dispose(); crackMaterial.dispose(); crackTexture.dispose();
+    sunDisc.geometry.dispose();
+    sunDiscMaterial.dispose();
+    moonBall.geometry.dispose();
+    moonMaterial.dispose();
+    moonCraterMaterial.dispose();
+    for (const child of moonRoot.children) if (child !== moonBall && child instanceof THREE.Mesh) child.geometry.dispose();
+    blockMaterial.dispose();
+    waterMaterial.dispose();
+    waterTexture.dispose();
+    blockAtlasTexture.dispose();
+    for (const texture of dropTextures.values()) texture.dispose();
+    dropTextures.clear();
+    renderer.dispose();
+  }
+
+  function setHandAction(active: boolean) {
+    const now = performance.now();
+    // Held mining/place input repeats the swing at a readable rate instead of freezing the arm
+    // in a single awkward pose. A fresh click always starts a swing immediately.
+    if (active && (!handAction || now - lastHandSwingAt > 260)) lastHandSwingAt = now;
+    handAction = active;
+  }
+
+  return { draw, destroy, setHandAction };
+}

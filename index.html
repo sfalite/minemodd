@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#16202a">
+  <title>Moddcraft V0.1 ALPHA.28</title>
+  <link rel="stylesheet" href="client/style.css">
+</head>
+<body>
+  <canvas id="c" aria-label="Moddcraft 3D voxel world"></canvas>
+  <div id="overlay">
+    <header id="topbar">
+      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.28</span></div>
+      <div id="status">Generating your world…</div>
+      <button id="server-menu-toggle" type="button" aria-expanded="false" aria-controls="server-panel" title="Press M while the mouse is captured to open servers">Servers <span>M</span></button>
+      <button id="craft-toggle" type="button" aria-expanded="false">Inventory <span>E</span></button>
+    </header>
+
+    <div id="block-preview" aria-label="3D preview of selected block"><span id="preview-label">Grass Block</span></div>
+    <div id="crosshair" aria-hidden="true"><span></span><i></i></div>
+    <div id="mining-progress" class="mining-progress hidden" role="progressbar" aria-label="Block mining progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mining-progress-fill"></div><span>MINING</span></div>
+    <div id="message" class="hidden" role="status"></div>
+    <div id="air-hud" class="hidden" aria-label="Oxygen bubbles"><span class="air-label">AIR</span><div id="air-icons" class="air-icons"></div></div>
+    <div id="survival-bars" aria-label="Health and hunger">
+      <div class="survival-row" aria-label="Health">
+        <span class="meter-label">♥</span><div id="health-icons" class="meter-icons"></div><span id="health-value" class="meter-value">20/20</span>
+      </div>
+      <div class="survival-row" aria-label="Hunger">
+        <span class="meter-label food-label">🍗</span><div id="hunger-icons" class="meter-icons"></div><span id="hunger-value" class="meter-value">20/20</span>
+      </div>
+    </div>
+    <div id="xp-hud" aria-label="Experience">
+      <span id="xp-level">LV 0</span><div id="xp-track"><div id="xp-fill"></div></div>
+    </div>
+    <div id="hotbar" aria-label="Hotbar"></div>
+
+    <div id="touch-controls" aria-label="Touch game controls">
+      <div class="touch-actions">
+        <button id="touch-mine" type="button">Mine</button>
+        <button id="touch-place" type="button">Place</button>
+        <button id="touch-jump" type="button">Jump</button>
+      </div>
+    </div>
+
+    <section id="craft-panel" class="panel inventory-panel hidden" aria-label="Inventory and crafting">
+      <div class="inventory-heading">
+        <div><small>SURVIVAL INVENTORY</small><h2>Inventory</h2></div>
+        <button id="craft-close" type="button" aria-label="Close inventory">×</button>
+      </div>
+      <div class="inventory-top">
+        <div class="player-equipment">
+          <div class="armor-slots" aria-label="Equipment slots">
+            <div class="armor-slot" title="Helmet">♙</div>
+            <div class="armor-slot" title="Chestplate">◇</div>
+            <div class="armor-slot" title="Leggings">♧</div>
+            <div class="armor-slot" title="Boots">♧</div>
+          </div>
+          <div class="character-card" aria-label="Player preview">
+            <div class="pixel-avatar">
+              <div class="avatar-hair"></div><div class="avatar-head"></div><div class="avatar-eyes"></div>
+              <div class="avatar-body"></div><div class="avatar-arm left"></div><div class="avatar-arm right"></div>
+              <div class="avatar-leg left"></div><div class="avatar-leg right"></div>
+            </div>
+          </div>
+          <div class="armor-slot offhand-slot" title="Off hand">⬡</div>
+        </div>
+        <div class="crafting-side">
+          <h3>Crafting</h3>
+          <div class="craft-layout">
+            <div id="craft-grid" class="craft-grid" aria-label="2 by 2 crafting grid (3 by 3 when using a crafting table)"></div>
+            <div class="craft-arrow" aria-hidden="true">➜</div>
+            <button id="craft-output" class="inventory-slot craft-output" type="button" aria-label="Take crafting result">
+              <span class="item-icon"></span><span class="item-count"></span>
+            </button>
+          </div>
+          <div class="quick-recipe-title">Quick recipes</div>
+          <div class="quick-recipes">
+            <button class="recipe" data-craft="1" type="button"><span class="recipe-icon wood">PL</span><span><strong>4 Planks</strong><small>1 Log</small></span></button>
+            <button class="recipe" data-craft="2" type="button"><span class="recipe-icon stick">SK</span><span><strong>4 Sticks</strong><small>2 Planks</small></span></button>
+            <button class="recipe" data-craft="3" type="button"><span class="recipe-icon table">CT</span><span><strong>Crafting Table</strong><small>4 Planks</small></span></button>
+            <button class="recipe" data-craft="4" type="button"><span class="recipe-icon wood">WP</span><span><strong>Wood Pickaxe</strong><small>3 Planks + 2 Sticks</small></span></button>
+            <button class="recipe" data-craft="5" type="button"><span class="recipe-icon stone">SP</span><span><strong>Stone Pickaxe</strong><small>3 Stone + 2 Sticks</small></span></button>
+          </div>
+        </div>
+      </div>
+      <div class="inventory-section-label">Inventory</div>
+      <div id="main-inventory" class="inventory-grid" aria-label="Main inventory"></div>
+      <div class="inventory-section-label hotbar-label">Hotbar</div>
+      <div id="inventory-hotbar" class="inventory-grid inventory-hotbar" aria-label="Hotbar slots in inventory"></div>
+      <div class="panel-footer">Click one slot, then another to move or swap items. Aim at a crafting table and press E for the 3×3 grid. Place ingredients and click the result. Quick recipes are available below Crafting.</div>
+    </section>
+
+    <section id="server-panel" class="panel servers-panel hidden" aria-label="Server browser" aria-modal="true" role="dialog">
+      <div class="panel-heading">
+        <div><small>MULTIPLAYER</small><h2>Servers</h2></div>
+        <button id="server-close" type="button" aria-label="Close server menu">×</button>
+      </div>
+      <p class="panel-note">Choose a region, join an available server, or create a new one. Your nearest region appears first.</p>
+      <div id="server-region-tabs" class="server-region-tabs" aria-label="Regions"></div>
+      <div class="server-top-actions">
+        <button id="server-quick-play" type="button" class="server-action primary">Quick play · nearest</button>
+        <button id="server-new" type="button" class="server-action">New server</button>
+        <button id="server-refresh" type="button" class="server-action">Refresh list</button>
+      </div>
+      <div id="server-list" class="server-list" aria-live="polite"></div>
+      <p id="server-feedback" class="server-feedback" role="status"></p>
+      <div class="panel-footer">Press M to open or close this menu. Joining a different server reloads the game session in that room.</div>
+    </section>
+
+    <div id="fallback" class="fallback hidden" role="alert"></div>
+  </div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
