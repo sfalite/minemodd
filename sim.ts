@@ -136,10 +136,12 @@ type Player = {
 };
 
 type DroppedItem = { id: number; item: number; count: number; body: number; x: number; y: number; z: number; age: number };
+type BlockBreakEvent = { id: number; x: number; y: number; z: number; block: number; time: number };
 type FallingSand = { x: number; y: number; z: number };
 type FlowingWater = { x: number; y: number; z: number; distance: number };
 type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken';
 type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; dirX: number; dirZ: number; hp: number; hurtTicks: number; knockbackX: number; knockbackZ: number; nextWanderAt: number; speed: number };
+type AnimalDeathEvent = { eventId: number; animalId: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; time: number };
 type TerrainWorld = {
   seed: number;
   // Sparse player edits persist even after distant chunks are unloaded.
@@ -179,8 +181,13 @@ type ModdcraftState = {
   players: Record<string, Player>;
   drops: DroppedItem[];
   animals: Animal[];
+  // Short-lived, serializable kill events let every client animate the same animal death.
+  animalDeathEvents: AnimalDeathEvent[];
+  nextAnimalDeathEventId: number;
   fallingSand: FallingSand[];
   flowingWater: FlowingWater[];
+  breakEvents: BlockBreakEvent[];
+  nextBreakEventId: number;
   nextAnimalId: number;
   physicsChunkHandles: Record<string, number>;
   physicsChunkVersions: Record<string, number>;
@@ -701,6 +708,13 @@ function killAnimal(state: ModdcraftState, world: RapierWorld, animal: Animal, p
   }
   p.xp += 5;
   setNotice(p, `${animal.kind[0].toUpperCase()}${animal.kind.slice(1)} defeated (+5 XP)`, state.time);
+  // Replicate a deterministic death event before removing the authoritative mob. The
+  // client animates this event only; drops, XP and actual removal remain server-owned.
+  state.animalDeathEvents.push({
+    eventId: state.nextAnimalDeathEventId++, animalId: animal.id, kind: animal.kind,
+    x: animal.x, y: animal.y, z: animal.z, yaw: animal.yaw, time: state.time,
+  });
+  if (state.animalDeathEvents.length > 64) state.animalDeathEvents = state.animalDeathEvents.slice(-64);
   state.animals = state.animals.filter((entry) => entry.id !== animal.id);
 }
 
@@ -966,27 +980,34 @@ function selectedItem(p: Player): number {
 }
 
 function craft(p: Player, recipe: number, time: number): void {
-  let made = false;
-  if (recipe === 1 && itemCount(p, LOG) >= 1 && hasOutputSpace(p, PLANKS, 4, [{ item: LOG, count: 1 }])) {
-    removeItem(p, LOG, 1); addItem(p, PLANKS, 4); made = true;
-  } else if (recipe === 2 && itemCount(p, PLANKS) >= 2 && hasOutputSpace(p, STICKS, 4, [{ item: PLANKS, count: 2 }])) {
-    removeItem(p, PLANKS, 2); addItem(p, STICKS, 4); made = true;
-  } else if (recipe === 3 && itemCount(p, PLANKS) >= 4 && hasOutputSpace(p, CRAFTING_TABLE, 1, [{ item: PLANKS, count: 4 }])) {
-    removeItem(p, PLANKS, 4); addItem(p, CRAFTING_TABLE, 1); made = true;
-  } else if (recipe === 4 && itemCount(p, PLANKS) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, WOODEN_PICKAXE, 1, [{ item: PLANKS, count: 3 }, { item: STICKS, count: 2 }])) {
-    removeItem(p, PLANKS, 3); removeItem(p, STICKS, 2); addItem(p, WOODEN_PICKAXE, 1); made = true;
-  } else if (recipe === 5 && itemCount(p, COBBLESTONE) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, STONE_PICKAXE, 1, [{ item: COBBLESTONE, count: 3 }, { item: STICKS, count: 2 }])) {
-    removeItem(p, COBBLESTONE, 3); removeItem(p, STICKS, 2); addItem(p, STONE_PICKAXE, 1); made = true;
-  } else if (recipe === 6 && itemCount(p, COAL) >= 1 && itemCount(p, STICKS) >= 1 && hasOutputSpace(p, TORCH, 4, [{ item: COAL, count: 1 }, { item: STICKS, count: 1 }])) {
-    removeItem(p, COAL, 1); removeItem(p, STICKS, 1); addItem(p, TORCH, 4); made = true;
-  } else if (recipe === 7 && itemCount(p, SAND) >= 4 && hasOutputSpace(p, SANDSTONE, 4, [{ item: SAND, count: 4 }])) {
-    removeItem(p, SAND, 4); addItem(p, SANDSTONE, 4); made = true;
-  } else if (recipe === 8 && itemCount(p, COBBLESTONE) >= 4 && hasOutputSpace(p, STONE_BRICKS, 4, [{ item: COBBLESTONE, count: 4 }])) {
-    removeItem(p, COBBLESTONE, 4); addItem(p, STONE_BRICKS, 4); made = true;
-  } else if (recipe === 9 && itemCount(p, COBBLESTONE) >= 8 && hasOutputSpace(p, FURNACE, 1, [{ item: COBBLESTONE, count: 8 }])) {
-    removeItem(p, COBBLESTONE, 8); addItem(p, FURNACE, 1); made = true;
+  let crafts = 0;
+  // One crafting-button press repeats the recipe while ingredients and output room remain.
+  // This makes 4 logs yield 16 planks instead of consuming the stack for only 4 planks.
+  for (let attempt = 0; attempt < 36 * MAX_STACK; attempt++) {
+    let made = false;
+    if (recipe === 1 && itemCount(p, LOG) >= 1 && hasOutputSpace(p, PLANKS, 4, [{ item: LOG, count: 1 }])) {
+      removeItem(p, LOG, 1); addItem(p, PLANKS, 4); made = true;
+    } else if (recipe === 2 && itemCount(p, PLANKS) >= 2 && hasOutputSpace(p, STICKS, 4, [{ item: PLANKS, count: 2 }])) {
+      removeItem(p, PLANKS, 2); addItem(p, STICKS, 4); made = true;
+    } else if (recipe === 3 && itemCount(p, PLANKS) >= 4 && hasOutputSpace(p, CRAFTING_TABLE, 1, [{ item: PLANKS, count: 4 }])) {
+      removeItem(p, PLANKS, 4); addItem(p, CRAFTING_TABLE, 1); made = true;
+    } else if (recipe === 4 && itemCount(p, PLANKS) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, WOODEN_PICKAXE, 1, [{ item: PLANKS, count: 3 }, { item: STICKS, count: 2 }])) {
+      removeItem(p, PLANKS, 3); removeItem(p, STICKS, 2); addItem(p, WOODEN_PICKAXE, 1); made = true;
+    } else if (recipe === 5 && itemCount(p, COBBLESTONE) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, STONE_PICKAXE, 1, [{ item: COBBLESTONE, count: 3 }, { item: STICKS, count: 2 }])) {
+      removeItem(p, COBBLESTONE, 3); removeItem(p, STICKS, 2); addItem(p, STONE_PICKAXE, 1); made = true;
+    } else if (recipe === 6 && itemCount(p, COAL) >= 1 && itemCount(p, STICKS) >= 1 && hasOutputSpace(p, TORCH, 4, [{ item: COAL, count: 1 }, { item: STICKS, count: 1 }])) {
+      removeItem(p, COAL, 1); removeItem(p, STICKS, 1); addItem(p, TORCH, 4); made = true;
+    } else if (recipe === 7 && itemCount(p, SAND) >= 4 && hasOutputSpace(p, SANDSTONE, 4, [{ item: SAND, count: 4 }])) {
+      removeItem(p, SAND, 4); addItem(p, SANDSTONE, 4); made = true;
+    } else if (recipe === 8 && itemCount(p, COBBLESTONE) >= 4 && hasOutputSpace(p, STONE_BRICKS, 4, [{ item: COBBLESTONE, count: 4 }])) {
+      removeItem(p, COBBLESTONE, 4); addItem(p, STONE_BRICKS, 4); made = true;
+    } else if (recipe === 9 && itemCount(p, COBBLESTONE) >= 8 && hasOutputSpace(p, FURNACE, 1, [{ item: COBBLESTONE, count: 8 }])) {
+      removeItem(p, COBBLESTONE, 8); addItem(p, FURNACE, 1); made = true;
+    }
+    if (!made) break;
+    crafts++;
   }
-  setNotice(p, made ? 'Crafted!' : 'Need materials and inventory space', time);
+  setNotice(p, crafts > 0 ? (crafts > 1 ? `Crafted ${crafts} times!` : 'Crafted!') : 'Need materials and inventory space', time);
 }
 
 type CraftGridRecipe = { item: number; amount: number; consumed: number[] };
@@ -1078,20 +1099,27 @@ function returnCraftGridToInventory(p: Player): boolean {
   return fullyReturned;
 }
 
-function applyInventoryAction(p: Player, from: number, to: number, time: number): void {
+function applyInventoryAction(p: Player, from: number, to: number, mode: number, time: number): void {
   // Normal inventory: slots 0–35, 2×2 grid 36–39, result 40.
   // At a crafting table: slots 0–35, 3×3 grid 36–44, result 45.
   const outputAddress = p.craftingTableOpen ? 45 : 40;
   const maxGridAddress = p.craftingTableOpen ? 44 : 39;
   if (from === outputAddress) {
     const recipe = getCraftGridRecipe(p);
-    if (!recipe || !hasOutputSpace(p, recipe.item, recipe.amount, [])) {
-      setNotice(p, recipe ? 'Inventory full' : `No matching ${p.craftingTableOpen ? '3×3' : '2×2'} recipe`, time);
+    const runs = recipe ? Math.min(...recipe.consumed.map((index) => Math.max(0, Math.floor(p.craftCounts[index] || 0)))) : 0;
+    const outputAmount = recipe ? recipe.amount * runs : 0;
+    if (!recipe || runs <= 0 || !hasOutputSpace(p, recipe.item, outputAmount, [])) {
+      setNotice(p, recipe && runs > 0 ? 'Inventory full' : `No matching ${p.craftingTableOpen ? '3×3' : '2×2'} recipe`, time);
       return;
     }
-    addItem(p, recipe.item, recipe.amount);
-    for (const index of recipe.consumed) { p.craftSlots[index] = AIR; p.craftCounts[index] = 0; }
-    setNotice(p, 'Crafted!', time);
+    addItem(p, recipe.item, outputAmount);
+    // Each run consumes one item from every occupied ingredient cell. A stack of four logs
+    // in one cell therefore makes 4 × 4 planks; four stacks of recipe ingredients repeat similarly.
+    for (const index of recipe.consumed) {
+      p.craftCounts[index] = Math.max(0, (p.craftCounts[index] || 0) - runs);
+      if (p.craftCounts[index] === 0) p.craftSlots[index] = AIR;
+    }
+    setNotice(p, runs > 1 ? `Crafted ${runs} times!` : 'Crafted!', time);
     return;
   }
   if (from < 0 || from > maxGridAddress || to < 0 || to > maxGridAddress || from === to || to === outputAddress) return;
@@ -1103,6 +1131,21 @@ function applyInventoryAction(p: Player, from: number, to: number, time: number)
   const toSlots = toInventory ? p.slots : p.craftSlots;
   const toCounts = toInventory ? p.counts : p.craftCounts;
   if (!fromSlots[fromIndex] || fromCounts[fromIndex] <= 0) return;
+
+  // A click-selection transfer sends one item at a time. Drag-and-drop passes mode=0
+  // and retains the familiar whole-stack movement behavior.
+  if (mode === 1) {
+    const item = fromSlots[fromIndex];
+    const destinationItem = toSlots[toIndex] || AIR;
+    const destinationCount = toCounts[toIndex] || 0;
+    if (destinationItem !== AIR && destinationItem !== item) return;
+    if (destinationCount >= MAX_STACK) return;
+    toSlots[toIndex] = item;
+    toCounts[toIndex] = destinationCount + 1;
+    fromCounts[fromIndex]--;
+    if (fromCounts[fromIndex] <= 0) { fromCounts[fromIndex] = 0; fromSlots[fromIndex] = AIR; }
+    return;
+  }
 
   if (!fromInventory && toInventory) {
     const item = fromSlots[fromIndex];
@@ -1667,7 +1710,7 @@ function respawnPlayer(state: ModdcraftState, p: Player, world: RapierWorld): vo
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.33',
+  version: '0.1-alpha.37',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -1689,6 +1732,7 @@ export default defineSim({
     closeCraft: 'u8',
     inventoryFrom: 'u8',
     inventoryTo: 'u8',
+    inventoryMode: 'u8',
     respawn: 'u8',
     buttons: { flags: ['jump', 'mine', 'place'] },
   },
@@ -1699,8 +1743,12 @@ export default defineSim({
       players: {},
       drops: [],
       animals: [],
+      animalDeathEvents: [],
+      nextAnimalDeathEventId: 1,
       fallingSand: [],
       flowingWater: [],
+      breakEvents: [],
+      nextBreakEventId: 1,
       nextAnimalId: 1,
       physicsChunkHandles: {},
       physicsChunkVersions: {},
@@ -1802,7 +1850,7 @@ export default defineSim({
     if (input.inventoryAction !== p.lastInventoryAction) {
       p.lastInventoryAction = input.inventoryAction;
       p.inventoryFrom = input.inventoryFrom; p.inventoryTo = input.inventoryTo;
-      applyInventoryAction(p, input.inventoryFrom, input.inventoryTo, state.time);
+      applyInventoryAction(p, input.inventoryFrom, input.inventoryTo, input.inventoryMode || 0, state.time);
     }
     const jumpDown = input.buttons.jump;
     if (jumpDown && !p.jumpHeld) p.jumpRequested = true;
@@ -1821,6 +1869,10 @@ export default defineSim({
 
   step(state, ctx) {
     state.time++;
+    // Keep short-lived deterministic block-break events long enough for every renderer frame to see them.
+    state.breakEvents = state.breakEvents.filter((event) => state.time - event.time <= 12);
+    // Animal death events are replicated briefly so each client can play the visual sequence once.
+    state.animalDeathEvents = state.animalDeathEvents.filter((event) => state.time - event.time <= TICK_RATE * 2);
     const playerEcs = synchronizePlayerEcs(state);
     const playerIds = queryOrderedPlayerIds(state, playerEcs);
     const { position: ecsPosition, velocity: ecsVelocity, input: ecsInput } = playerEcs.components;
@@ -2104,6 +2156,7 @@ export default defineSim({
             if (p.mineProgress >= 1) {
               const drop = handMiningStone ? AIR : dropFor(hit.type);
               setWorldBlock(state, hit.x, hit.y, hit.z, AIR);
+              state.breakEvents = [...state.breakEvents, { id: state.nextBreakEventId++, x: hit.x, y: hit.y, z: hit.z, block: hit.type, time: state.time }].slice(-48);
               scheduleFallingSand(state, hit.x, hit.y + 1, hit.z);
               if (drop !== AIR) spawnDrop(state, ctx.physics, drop, hit.x, hit.y, hit.z, () => ctx.rng());
               scheduleWaterFlow(state, hit.x, hit.y, hit.z);
@@ -2288,6 +2341,8 @@ export default defineSim({
       players: state.players,
       drops: state.drops,
       animals: state.animals,
+      animalDeathEvents: state.animalDeathEvents,
+      breakEvents: state.breakEvents,
       time: state.time,
     };
   },

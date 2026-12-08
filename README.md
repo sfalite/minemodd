@@ -1,6 +1,6 @@
-# Moddcraft Alpha 0.1.33 — death drops, respawn, 3D items and footsteps
+# Moddcraft Alpha 0.1.36 — red fall and white death particles
 
-C33 adds authoritative player death, dropping all inventory and crafting-grid stacks with their quantities, an explicit Respawn button, empty-inventory respawn, textured 3D item drops, a dense rain volume distributed 360 degrees around the player, and grounded footsteps audio. The existing C23 rollback safeguards, modd.io entry points, bitECS, Rapier, Three.js, Howler.js, postprocessing, Recast Navigation JS, Yuka and FastNoise Lite are preserved.
+C35 displays actual 3D item models in the local first-person hand and in remote player hands. Held objects reuse the same block/tool/plant/item models as world drops; empty selected slots hide the held model. It builds on C34 quantity-aware crafting, one-item click transfers, block-break particles, water terrain, death drops, explicit Respawn, 3D item drops, 360-degree rain and footsteps audio. The existing C23 rollback safeguards, modd.io entry points, bitECS, Rapier, Three.js, Howler.js, postprocessing, Recast Navigation JS, Yuka and FastNoise Lite are preserved.
 
 The project package passes the local source-syntax and manifest checks described in `README-DEATH-RESPAWN-C33.txt`. The official modd.io CLI/build/Security Check and a published multiplayer session were not available in this environment, so the new gameplay needs to be tested in the modd.io editor before publishing.
 
@@ -16,7 +16,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.33** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain, rollback-safe simulation data, death drops and explicit respawn. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
+**V0.1 ALPHA.37** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain, rollback-safe simulation data, death drops and explicit respawn; pigs, sheep, cows and chickens use the same red fall, disappear and white-particle death sequence as players. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
 
 ## Rendering engines
 

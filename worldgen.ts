@@ -107,7 +107,7 @@ function continentField(seed: number, x: number, z: number): number {
 }
 
 function lakeField(seed: number, x: number, z: number): number {
-  return noise2D(seed, x, z, 54, 61) * 0.58 + valueNoise2D(seed, x, z, 23, 62) * 0.42;
+  return noise2D(seed, x, z, 54, 61) * 0.52 + valueNoise2D(seed, x, z, 23, 62) * 0.38 + noise2D(seed, x, z, 11, 63) * 0.10;
 }
 
 function islandField(seed: number, x: number, z: number): number {
@@ -171,11 +171,11 @@ export function terrainHeight(seed: number, x: number, z: number): number {
       const crest = valueNoise2D(seed, x, z, 12, 99) * 1.2;
       height = Math.max(8, Math.min(15, Math.round(8 + (island - 0.55) * 28 + crest)));
     } else {
-      height = Math.max(3, Math.min(6, Math.round(4.5 + valueNoise2D(seed, x, z, 35, 53) * 1.5)));
+      height = Math.max(2, Math.min(3, Math.round(2.5 + valueNoise2D(seed, x, z, 35, 53) * 0.45))); // deeper ocean bed
     }
   } else if (continental < -0.58) {
     const coast = smooth((continental + 0.68) / 0.10);
-    height = Math.round(5 * (1 - coast) + landHeight * coast);
+    height = Math.round(7 * (1 - coast) + Math.max(8, landHeight) * coast);
   }
 
   // Inland noise-carved basins become lakes. Shoreline and basin phases meet at the
@@ -192,7 +192,7 @@ export function terrainHeight(seed: number, x: number, z: number): number {
         const shore = smooth((lake - 0.30) / 0.13);
         lakeTarget = landHeight * (1 - shore) + 8 * shore;
       } else {
-        const lakeFloor = 5 + Math.floor(hash01(seed, x, 0, z, 72) * 2);
+        const lakeFloor = 2 + Math.floor(hash01(seed, x, 0, z, 72) * 2);
         const basin = smooth((lake - 0.43) / 0.20);
         lakeTarget = 8 * (1 - basin) + lakeFloor * basin;
       }
@@ -205,9 +205,17 @@ export function terrainHeight(seed: number, x: number, z: number): number {
   if (spawnDistance >= 28 && continental >= -0.58 && mountainField < 0.24) {
     const lane = riverField(seed, x, z);
     if (lane < 0.13) {
-      const channelBlend = smooth((0.13 - lane) / 0.085);
-      const riverBed = 5 + Math.floor(hash01(seed, x, 0, z, 85) * 2);
-      height = Math.round(height * (1 - channelBlend) + riverBed * channelBlend);
+      const riverBed = 2 + Math.floor(hash01(seed, x, 0, z, 85) * 2);
+      if (lane < 0.045) {
+        // The channel floor deepens toward the centre, but reaches the waterline at the edge.
+        // This keeps the last wet voxel's surface level aligned with the dry bank at y=8.
+        const channelDepth = smooth(lane / 0.045);
+        height = Math.round(riverBed * (1 - channelDepth) + 7 * channelDepth);
+      } else {
+        // Shore shoulders interpolate from the bank top back to ordinary terrain.
+        const shoulder = smooth((0.13 - lane) / (0.13 - 0.045));
+        height = Math.round(landHeight * (1 - shoulder) + 7 * shoulder);
+      }
     }
   }
 
@@ -217,7 +225,7 @@ export function terrainHeight(seed: number, x: number, z: number): number {
     const t = smooth((spawnDistance - 5) / 7);
     height = Math.round(10 * (1 - t) + height * t);
   }
-  return Math.max(3, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
+  return Math.max(2, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
 }
 
 export function terrainBiome(seed: number, x: number, z: number, height: number): TerrainBiome {

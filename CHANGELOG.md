@@ -1,3 +1,18 @@
+## V0.1 ALPHA.37 — mobs share the death animation
+
+- Added deterministic animal-death events to the replicated simulation snapshot.
+- Pig, sheep, cow and chicken now redden, fall over, shrink away and emit white particles after disappearing.
+- Death visuals stay client-only; authoritative mob removal, XP and drops are unchanged.
+
+## V0.1 ALPHA.36 — death fall and white particles
+
+- Players now visibly turn red when death begins, tip over onto the ground, shrink/fade away, then emit a burst of white death motes.
+- Remote players see the complete death sequence at the last authoritative death position; a fast respawn does not cut off the old corpse animation.
+- The local player briefly switches to a death-view camera while the death animation runs, with a local avatar rendered for the same sequence. Respawn returns the view to first person.
+- Added a bounded, single-draw-call white particle system for death effects and dispose its buffers/material on renderer teardown.
+- Death is visual-only on the client; server authority, inventory drops, respawn action, and deterministic simulation remain unchanged.
+- Local source syntax and package integrity checks were run; the official modd.io build/Security Check was not run in this environment.
+
 ## V0.1 ALPHA.30 — Security validation isolation
 
 - Removed FastNoise Lite class instances and their module-level LRU cache from the authoritative simulation dependency graph.
@@ -261,3 +276,21 @@ Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generat
 - Kept sand falling as block movement rather than an item drop.
 - Increased drop capacity and skipped late-step damage/state updates for dead players.
 - Tuned client-only postprocessing slightly.
+
+
+## C34 — Crafting quantities, item splitting, break particles and water terrain
+
+- Crafting output now repeats the recipe according to stack counts: four logs yield sixteen planks on one result pickup; ingredient stacks decrement by the number of recipe runs instead of being deleted whole.
+- Quick-crafting buttons repeat while ingredients and inventory capacity allow.
+- Click-select inventory transfers move one unit per target click; drag-and-drop remains whole-stack movement.
+- Added deterministic visual block-break particle events replicated in simulation state and rendered in a bounded single draw call.
+- Deepened lake/ocean/river beds and redesigned river cross-sections so water channels meet the bank at the waterline; water keeps its animated flow texture.
+- Official modd.io build and multiplayer test still require validation in the modd.io editor.
+
+
+## C35 — 3D items in player hands
+- Replaced the flat icon planes used for many held items with the actual 3D item models already used by dropped items.
+- Blocks remain cubes; pickaxes and sticks use tool-like geometry; apples and generic loot use 3D meshes; plants retain intersecting 3D planes.
+- Local first-person hand and remote player avatars both update held models when the selected hotbar slot changes.
+- Empty slots and dead players hide the held object; replaced models are removed and their geometries/materials disposed.
+- Bumped UI, simulation and project title to Alpha 0.1.35.
