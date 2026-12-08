@@ -1,23 +1,23 @@
-MODDCRAFT — COLLISION EDGE + STARTUP INPUT FIX
+MODDCRAFT — PATCH DE MOVIMENTO / PULO / COLISÃO
+Versão da simulação: 0.1-alpha.7
 
-Files in this overlay
-- sim.ts (replace the project-root file)
-- main.ts (replace client/main.ts)
+ARQUIVO
+- sim.ts: substituir o sim.ts da raiz do projeto.
 
-What changed compared with the previous patch
-- The previous patch welded the terrain vertices but omitted Rapier's TriMeshFlags.FIX_INTERNAL_EDGES. Vertex sharing alone does not clamp contact normals across adjoining triangles. This version passes that specific Rapier flag to ColliderDesc.trimesh, which is intended to reduce incorrect bumps on triangle edges, especially on flat surfaces.
-- Gameplay input remains neutral until the game has a valid state AND the player activates it with a real user gesture. This makes CLICK TO PLAY / CLICK TO RESUME functional rather than decorative and avoids trying to force window focus inside the modd.io sandbox.
-- Keeps the single terrain collision mesh and cooldown-controlled hop. It does not enable sendEveryBeat.
+O QUE MUDA
+1. Grounding: deixa de exigir que a velocidade vertical esteja quase exatamente em zero para considerar o jogador apoiado. Isso podia alternar grounded/airborne durante contatos e tornar o pulo irregular. O teste agora consulta o bloco logo abaixo dos pés e só bloqueia o grounding enquanto o jogador está claramente subindo.
+2. Movimento em degraus: remove o pulo automático ao encontrar um bloco. A rotina anterior tentava saltar sem o jogador apertar espaço e colocava um cooldown de 45 ticks, o que podia provocar trancos e competir com o pulo manual. Degraus de um bloco agora exigem um pulo deliberado.
+3. Colisor do jogador: desativa CCD (continuous collision detection) somente na cápsula do jogador. A velocidade máxima faz o jogador avançar cerca de 0,1–0,15 m por tick de 60 Hz, abaixo do diâmetro da cápsula, então a varredura contínua não é necessária para o movimento normal e adicionava custo nas colisões com a malha do terreno.
+4. Atrito: reduz o atrito da cápsula do jogador a zero para evitar que ela fique presa/oscile contra faces verticais de blocos quando a velocidade horizontal é controlada diretamente pela simulação.
+5. Mantém o colisor de terreno com RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES e mantém CCD nos itens dropados.
 
-How to apply
-1. Extract the ZIP.
-2. Replace sim.ts at the project root.
-3. Replace client/main.ts with the included main.ts.
-4. Recompile/reimport BOTH the client and simulation in modd.io.
-5. On the first screen, click CLICK TO PLAY once. When returning from another tab, click CLICK TO RESUME if it appears. Test WASD/Space and walk across flat ground and terrain with different heights.
+COMO APLICAR
+1. Faça uma cópia do sim.ts atual.
+2. Extraia este ZIP e substitua somente o sim.ts na raiz do projeto.
+3. Reimporte/recompile a simulação no modd.io e confirme que a versão carregada mostra 0.1-alpha.7.
+4. Teste caminhar em terreno plano, subir um bloco pulando, pular parado e continuar andando por pelo menos 1–2 minutos.
 
-Validation
-- The current patched simulation passed `moddio test --no-engines`: 18,365 frame hashes compared, 0 mismatches.
-- A local `moddio dev` run built/started with no reported compilation error.
-- This validates deterministic simulation and client build, NOT live movement in the user's published game. The published game still needs a gameplay confirmation; no claim is made that the teleport is definitively gone before that.
-- No GitHub files were changed and nothing was published.
+VERIFICAÇÃO
+- A sintaxe TypeScript foi transpilada localmente sem erros de sintaxe.
+- Isto não é um teste dentro do jogo publicado: não tenho uma sessão de gameplay publicada instrumentada nesta execução e não vou afirmar que o congelamento completo está resolvido sem essa confirmação.
+- O patch mira causas concretas no código para os trancos de movimento e pulo; se a aba inteira ainda congelar, o próximo passo correto é medir o tempo do tick de simulação versus o tempo do renderer, em vez de fazer outra alteração aleatória.

@@ -73,7 +73,6 @@ type Player = {
   fallTop: number;
   actionCooldown: number;
   hurtCooldown: number;
-  stepCooldown: number;
   notice: string;
   noticeUntil: number;
   body: number;
@@ -555,12 +554,16 @@ function createPlayerBody(world: RapierWorld, p: Player): number {
       .setLinearDamping(0)
       .setAngularDamping(1.0)
       .enabledRotations(false, false, false)
-      .setCcdEnabled(true)
+      // The capsule moves only about 0.1 m per 60 Hz tick. CCD is unnecessary
+      // at this speed and adds expensive continuous sweeps against the world mesh.
+      .setCcdEnabled(false)
       .setCanSleep(false),
   );
   world.createCollider(
     RAPIER.ColliderDesc.capsule(PLAYER_HEIGHT / 2 - PLAYER_RADIUS, PLAYER_RADIUS)
-      .setFriction(0.85)
+      // Horizontal motion is velocity-controlled; high friction makes the capsule
+      // stick to the vertical faces of voxel steps and oscillate against the solver.
+      .setFriction(0.0)
       .setRestitution(0)
       .setDensity(1)
       .setCollisionGroups(PLAYER_GROUPS),
@@ -616,7 +619,13 @@ function miningTicks(block: number, held: number): number {
 }
 
 function groundedOnVoxel(blocks: Uint8Array, x: number, y: number, z: number, verticalVelocity: number): boolean {
-  return Math.abs(verticalVelocity) < 0.32 && !canOccupy(blocks, x, y - 0.08, z);
+  // Only suppress grounded contact while the player is clearly moving upward.
+  // An absolute-velocity threshold incorrectly marks a player as airborne during
+  // ordinary downward landing/contact correction, making jump input flicker.
+  if (verticalVelocity > 0.15) return false;
+  // Probe just below the feet. This detects support independently of tiny solver
+  // velocity changes and allows a buffered jump as soon as the capsule lands.
+  return !canOccupy(blocks, x, y - 0.045, z);
 }
 
 function createPlayer(name: string, x: number, y: number, z: number): Player {
@@ -639,7 +648,6 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     fallTop: y,
     actionCooldown: 0,
     hurtCooldown: 0,
-    stepCooldown: 0,
     notice: 'Mine blocks and build your own place',
     noticeUntil: 180,
     body: -1,
@@ -649,7 +657,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.6',
+  version: '0.1-alpha.7',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {
@@ -751,7 +759,6 @@ export default defineSim({
       p.pitch = Math.max(-1.45, Math.min(1.45, p.pitch));
       if (p.actionCooldown > 0) p.actionCooldown--;
       if (p.hurtCooldown > 0) p.hurtCooldown--;
-      if (p.stepCooldown > 0) p.stepCooldown--;
 
       // One hunger point every 60 seconds at 60 simulation ticks per second.
       p.hungerTimer++;
@@ -795,19 +802,9 @@ export default defineSim({
       const desiredVx = (Math.sin(p.yaw) * forward + Math.cos(p.yaw) * strafe) * WALK_SPEED;
       const desiredVz = (-Math.cos(p.yaw) * forward + Math.sin(p.yaw) * strafe) * WALK_SPEED;
 
-      // A single short hop lets the capsule climb a one-block terrain step. The cooldown
-      // prevents repeatedly re-triggering the hop when a wall or corner is still blocked.
-      let shouldAutoStep = false;
-      if (p.stepCooldown === 0 && p.grounded && moveLength > 0.05) {
-        const nextX = p.x + desiredVx / TICK_RATE;
-        const nextZ = p.z + desiredVz / TICK_RATE;
-        const blockedX = !canOccupy(state.blocks, nextX, p.y, p.z);
-        const blockedZ = !canOccupy(state.blocks, p.x, p.y, nextZ);
-        const clearAboveX = canOccupy(state.blocks, nextX, p.y + 1, p.z);
-        const clearAboveZ = canOccupy(state.blocks, p.x, p.y + 1, nextZ);
-        shouldAutoStep = (blockedX && clearAboveX) || (blockedZ && clearAboveZ);
-      }
-
+      // One-block terrain steps require a deliberate jump, as in Minecraft. An
+      // automatic hop here repeatedly fought the jump buffer and caused walking
+      // to stutter whenever a voxel face was detected ahead of the capsule.
       if (p.jumpRequested) p.jumpBuffer = 8;
       p.jumpRequested = false;
       let verticalVelocity = bodyVelocity.y;
@@ -819,12 +816,6 @@ export default defineSim({
         p.fallTop = p.y;
       } else if (p.jumpBuffer > 0) {
         p.jumpBuffer--;
-      } else if (shouldAutoStep && p.grounded) {
-        verticalVelocity = Math.min(JUMP_SPEED, 8.0);
-        p.grounded = false;
-        p.coyoteTicks = 0;
-        p.stepCooldown = 45;
-        p.fallTop = p.y;
       }
       body.setLinvel({ x: desiredVx, y: verticalVelocity, z: desiredVz }, true);
 
