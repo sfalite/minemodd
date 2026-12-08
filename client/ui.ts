@@ -6,6 +6,8 @@ type PlayerView = {
   notice: string; noticeUntil: number; mineProgress: number;
 };
 
+const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
+
 function countItem(p: PlayerView, id: number): number {
   let count = 0;
   for (let i = 0; i < p.slots.length; i++) if (p.slots[i] === id) count += p.counts[i] || 0;
@@ -104,9 +106,9 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     healthValue.textContent = `${p.health}/20`;
     hungerValue.textContent = `${p.hunger}/20`;
 
-    const phase = (time % 72000) / 72000;
+    const phase = (time % DAY_TICKS) / DAY_TICKS;
     const daylight = Math.max(0, Math.sin((phase + 0.25) * Math.PI * 2));
-    const dayNumber = Math.floor(time / 72000) + 1;
+    const dayNumber = Math.floor(time / DAY_TICKS) + 1;
     const timeName = daylight > 0.08 ? 'DAY' : 'NIGHT';
     status.textContent = `XYZ ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}  ·  ${timeName} ${dayNumber}  ·  ${Math.round(fps)} FPS`;
     message.textContent = time < p.noticeUntil ? p.notice : 'Hold left click to mine  ·  Right click to place/eat  ·  Space to jump';

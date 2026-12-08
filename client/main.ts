@@ -70,15 +70,6 @@ function focusGameCanvas(): void {
   try { window.focus(); } catch { /* Embedded browsers may ignore window focus requests. */ }
   try { canvas.focus({ preventScroll: true }); } catch { /* A user click will retry focus. */ }
 }
-function primeGameInputFocus(): void {
-  if (document.visibilityState !== 'visible') return;
-  focusGameCanvas();
-  requestAnimationFrame(() => {
-    focusGameCanvas();
-    requestAnimationFrame(focusGameCanvas);
-  });
-}
-
 // Sandboxed game frames are not guaranteed to receive keyboard focus automatically.
 // A genuine click is the reliable browser gesture for activating an embedded game;
 // never rely on switching away from and back to the tab as an implicit focus fix.
@@ -116,8 +107,6 @@ canvas.addEventListener('pointerdown', () => {
 }, true);
 // Prime input at startup as well as on tab return; previously this was only attempted
 // after visibilitychange, matching the reported "switch tabs and movement starts" bug.
-window.addEventListener('load', primeGameInputFocus, { once: true });
-requestAnimationFrame(primeGameInputFocus);
 window.addEventListener('focus', () => {
   lastMouseX = null;
   lastMouseY = null;
@@ -250,7 +239,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft FULL MOTION FIX C9 — profiler starting…';
+profilerPanel.textContent = 'Moddcraft MOTION/FREEZE FIX C10 — profiler starting…';
 document.body.appendChild(profilerPanel);
 
 let fps = 0;
@@ -295,7 +284,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `FULL MOTION FIX C9 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `MOTION/FREEZE FIX C10 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `LONG TASKS ${longTasksSinceSample} (max ${maxLongTaskMsSinceSample.toFixed(1)} ms) | JS HEAP ${heapText}`;
     rafFramesSinceSample = 0;
@@ -380,13 +369,7 @@ const game = await playInWorker({
 
 const localPlayerId = game.player;
 controlsReady = true;
-primeGameInputFocus();
-let focusedAfterFirstFrame = false;
 game.onFrame(({ state, self }) => {
-  if (!focusedAfterFirstFrame) {
-    focusedAfterFirstFrame = true;
-    primeGameInputFocus();
-  }
   const merged = mergeSelf(state, self, 'players', localPlayerId) as unknown as RenderState | null;
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];

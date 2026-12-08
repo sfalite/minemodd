@@ -8,6 +8,7 @@ const CHUNK = 8;
 const CHUNKS = WORLD_W / CHUNK;
 const FOG_NEAR = 30;
 const FOG_FAR = 62;
+const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
@@ -446,7 +447,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       -0.32 + Math.sin(walkPhase) * 0.04 * walkAmount + Math.sin(now * 0.0014) * 0.006,
     );
 
-    const phase = (state.time % 72000) / 72000;
+    const phase = (state.time % DAY_TICKS) / DAY_TICKS;
     const sunAngle = (phase + 0.25) * Math.PI * 2;
     const sunHeight = Math.sin(sunAngle);
     const daylight = 0.12 + 0.88 * Math.max(0, sunHeight);
