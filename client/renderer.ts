@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
-import { EffectComposer, EffectPass, RenderPass, VignetteEffect } from 'postprocessing';
+import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, VignetteEffect } from 'postprocessing';
 import { setAmbientSound } from './audio.js';
 import { disposeLocalNavigation, navigationHeading, rebuildLocalNavMesh } from './navigation.js';
 import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
@@ -43,11 +43,11 @@ const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay u
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
-  notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number;
+  notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number; dead?: boolean;
   air?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
   slots?: number[]; counts?: number[]; selected?: number;
 };
-type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
+type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; chunkVersions: Record<string, number>; time: number };
 type LookAngles = { yaw: number; pitch: number };
@@ -63,7 +63,7 @@ type Avatar = {
   heldRoot: THREE.Group; heldMesh: THREE.Mesh | null; heldItemId: number;
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
-type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
+type DropMeshEntry = { root: THREE.Group; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
 type AnimalMeshEntry = { root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[]; legs: THREE.Object3D[]; baseColors: number[]; navHeading: { x: number; z: number } | null; lastNavAt: number };
 type AnimalSteeringAgent = { vehicle: Vehicle; target: YukaVector3; arrive: ArriveBehavior };
 
@@ -477,7 +477,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const composer = new EffectComposer(renderer);
   composer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new EffectPass(camera, new VignetteEffect({ offset: 0.48, darkness: 0.13 })));
+  composer.addPass(new EffectPass(
+    camera,
+    new BloomEffect({ intensity: 0.19, luminanceThreshold: 0.9, luminanceSmoothing: 0.2, mipmapBlur: true }),
+    new BrightnessContrastEffect({ brightness: 0.002, contrast: 0.055 }),
+    new VignetteEffect({ offset: 0.5, darkness: 0.16 }),
+  ));
 
   // A compact, articulated voxel hand anchored in the lower-right of the view.
   // The cuff separates the sleeve from the skin and small fingers make the silhouette readable.
@@ -671,7 +676,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.012, 1.012, 1.012), crackMaterial);
   crackMesh.visible = false; crackMesh.frustumCulled = false; crackMesh.renderOrder = 2; scene.add(crackMesh);
   // One Points draw call renders textured water drops around the camera instead of line streaks.
-  const RAIN_COUNT = 240;
+  // One draw call, but a dense 360-degree rain volume around the camera: near droplets and a wide outer ring.
+  const RAIN_COUNT = window.matchMedia?.('(pointer: coarse)').matches ? 960 : 2200;
   const rainPositions = new Float32Array(RAIN_COUNT * 3);
   const rainGeometry = new THREE.BufferGeometry();
   rainGeometry.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
@@ -927,63 +933,82 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return texture;
   }
 
+  const solidDropBlockIds = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17, 18, 21, 40, 41, 42, 43, 44, 45, 46, 47, 50, 51, 52, 53]);
+  function makeDropObject(itemId: number): THREE.Group {
+    const root = new THREE.Group();
+    const map = textureForDrop(itemId);
+    const iconMaterial = new THREE.MeshLambertMaterial({ map, color: 0xffffff, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide });
+    const brownMaterial = new THREE.MeshLambertMaterial({ color: 0x8a5a32 });
+    const darkMaterial = new THREE.MeshLambertMaterial({ color: 0x565e68 });
+    const redMaterial = new THREE.MeshLambertMaterial({ color: 0xe24b3b });
+    const materials: THREE.Material[] = [iconMaterial, brownMaterial, darkMaterial, redMaterial];
+    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz);
+      mesh.castShadow = false; mesh.receiveShadow = false; mesh.frustumCulled = true;
+      root.add(mesh);
+    };
+    if (solidDropBlockIds.has(itemId)) {
+      add(new THREE.BoxGeometry(0.28, 0.28, 0.28), iconMaterial);
+    } else if (itemId === 14 || itemId === 15) {
+      add(new THREE.CylinderGeometry(0.018, 0.024, 0.27, 5), brownMaterial, 0, 0, 0, 0.12, 0, -0.25);
+      add(new THREE.BoxGeometry(0.22, 0.055, 0.06), darkMaterial, 0.035, 0.095, 0, 0, 0, -0.3);
+      add(new THREE.BoxGeometry(0.06, 0.10, 0.06), darkMaterial, 0.12, 0.05, 0, 0, 0, -0.3);
+    } else if (itemId === 13) {
+      add(new THREE.CylinderGeometry(0.018, 0.024, 0.25, 5), brownMaterial, 0, 0, 0, 0, 0, 0.42);
+    } else if (itemId === 16) {
+      add(new THREE.SphereGeometry(0.14, 8, 6), redMaterial);
+      add(new THREE.CylinderGeometry(0.012, 0.016, 0.075, 5), brownMaterial, 0.025, 0.135, 0, 0, 0, -0.22);
+    } else if (itemId === 19 || itemId === 20 || itemId === 26 || itemId === 27) {
+      const color = itemId === 19 ? 0xf3d94f : itemId === 20 ? 0xd94847 : itemId === 26 ? 0xe6e3d9 : 0x5f9c40;
+      const plantMaterial = new THREE.MeshLambertMaterial({ color, map: itemId === 27 ? map : null, transparent: itemId === 19 || itemId === 20 || itemId === 26, alphaTest: 0.05, side: THREE.DoubleSide });
+      materials.push(plantMaterial);
+      add(new THREE.PlaneGeometry(0.18, 0.28), plantMaterial, 0, 0, 0, 0, 0.0, -0.2);
+      add(new THREE.PlaneGeometry(0.18, 0.28), plantMaterial, 0, 0, 0, 0, Math.PI / 2, -0.2);
+      add(new THREE.CylinderGeometry(0.012, 0.016, 0.16, 4), brownMaterial, 0, -0.055, 0);
+    } else {
+      // Faceted 3D mesh for non-block items instead of the old flat-icon cube.
+      add(new THREE.DodecahedronGeometry(0.145, 0), iconMaterial, 0, 0, 0, 0.2, 0.35, 0.15);
+    }
+    root.userData.disposeMaterials = materials;
+    return root;
+  }
+  function disposeDropObject(root: THREE.Group): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    root.traverse((object) => { if (object instanceof THREE.Mesh) geometries.add(object.geometry); });
+    for (const geometry of geometries) geometry.dispose();
+    const materials = root.userData.disposeMaterials as THREE.Material[] | undefined;
+    if (materials) for (const material of new Set(materials)) material.dispose();
+  }
   function syncDrops(drops: DropView[], now: number, dt: number) {
     const visible = new Set<number>();
     for (const drop of drops || []) {
       visible.add(drop.id);
       let entry = dropMeshes.get(drop.id);
       if (!entry || entry.item !== drop.item) {
-        if (entry) {
-          scene.remove(entry.mesh);
-          entry.mesh.geometry.dispose();
-          if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
-          else entry.mesh.material.dispose();
-          dropMeshes.delete(drop.id);
-        }
-        const geometry = new THREE.BoxGeometry(0.27, 0.27, 0.27);
-        const material = new THREE.MeshLambertMaterial({ map: textureForDrop(drop.item), color: 0xffffff, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide });
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.castShadow = false;
-        mesh.frustumCulled = true;
-        entry = { mesh, item: drop.item, lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false };
-        dropMeshes.set(drop.id, entry);
-        scene.add(mesh);
+        if (entry) { scene.remove(entry.root); disposeDropObject(entry.root); dropMeshes.delete(drop.id); }
+        const root = makeDropObject(drop.item);
+        entry = { root, item: drop.item, lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false };
+        dropMeshes.set(drop.id, entry); scene.add(root);
       }
       const target = new THREE.Vector3(drop.x, drop.y, drop.z);
       if (!entry.hasTarget) {
-        entry.lastTarget.copy(target);
-        entry.visualOffset.set(0, 0, 0);
-        entry.hasTarget = true;
+        entry.lastTarget.copy(target); entry.visualOffset.set(0, 0, 0); entry.hasTarget = true;
       } else {
         const delta = target.distanceTo(entry.lastTarget);
-        if (delta > 0.005 && delta < 2.5) {
-          // Preserve the current visual pose when a physics snapshot advances.
-          entry.visualOffset.set(
-            entry.mesh.position.x - target.x,
-            entry.mesh.position.y - target.y,
-            entry.mesh.position.z - target.z,
-          );
-        } else if (delta >= 2.5) {
-          // Newly collected/respawned/relocated drops should not glide across the map.
-          entry.visualOffset.set(0, 0, 0);
-        }
+        if (delta > 0.005 && delta < 2.5) entry.visualOffset.set(entry.root.position.x - target.x, entry.root.position.y - target.y, entry.root.position.z - target.z);
+        else if (delta >= 2.5) entry.visualOffset.set(0, 0, 0);
       }
       entry.visualOffset.multiplyScalar(Math.exp(-dt * VISUAL_CORRECTION_RATE));
-      entry.mesh.position.set(
-        target.x + entry.visualOffset.x,
-        target.y + entry.visualOffset.y,
-        target.z + entry.visualOffset.z,
-      );
+      entry.root.position.set(target.x + entry.visualOffset.x, target.y + entry.visualOffset.y, target.z + entry.visualOffset.z);
       entry.lastTarget.copy(target);
-      entry.mesh.rotation.set(0.25, now * 0.0016 + drop.id * 0.47, 0.15);
+      const amount = Math.max(1, Math.min(64, Math.floor(drop.count || 1)));
+      entry.root.scale.setScalar(0.78 + Math.min(amount, 32) * 0.004);
+      entry.root.rotation.set(0.25, now * 0.0016 + drop.id * 0.47, 0.15);
     }
     for (const [id, entry] of dropMeshes) {
       if (visible.has(id)) continue;
-      scene.remove(entry.mesh);
-      entry.mesh.geometry.dispose();
-      if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
-      else entry.mesh.material.dispose();
-      dropMeshes.delete(id);
+      scene.remove(entry.root); disposeDropObject(entry.root); dropMeshes.delete(id);
     }
   }
 
@@ -1161,6 +1186,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         avatars.set(id, avatar);
         scene.add(avatar.root);
       }
+      avatar.root.visible = !p.dead;
       const target = new THREE.Vector3(p.x, p.y, p.z);
       // The modd.io SDK already interpolates remote state between room ticks.
       // Do not layer another position smoother over that delayed stream: it made remote
@@ -1259,7 +1285,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const pitch = localLook ? localLook.pitch : self.pitch;
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
     const targetPosition = new THREE.Vector3(self.x, self.y, self.z);
-    const respawnNotice = 'Respawned — your inventory is safe';
+    const respawnNotice = 'Respawned — inventory empty';
     const newLocalRespawn = self.notice === respawnNotice && lastLocalNotice !== respawnNotice;
     if (hasLocalTarget) {
       const correctionDistance = targetPosition.distanceTo(localLastTarget);
@@ -1298,6 +1324,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
     const swingAge = (now - lastHandSwingAt) / 220;
     const swing = swingAge >= 0 && swingAge < 1 ? Math.sin(swingAge * Math.PI) : 0;
+    handRoot.visible = !self.dead;
     handRoot.position.set(
       0.48 + Math.sin(walkPhase) * 0.018 * walkAmount,
       -0.52 + Math.abs(Math.sin(walkPhase)) * 0.026 * walkAmount + Math.sin(now * 0.0014) * 0.004 + swing * 0.035,
@@ -1314,6 +1341,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const selectedCount = self.counts?.[selectedIndex] || 0;
     const selectedItemId = selectedCount > 0 ? (self.slots?.[selectedIndex] || 0) : 0;
     syncLocalHeldItem(selectedItemId);
+    heldItemRoot.visible = !self.dead && selectedItemId > 0;
 
     const phase = (state.time % DAY_TICKS) / DAY_TICKS;
     const sunAngle = (phase + 0.25) * Math.PI * 2;
@@ -1342,13 +1370,19 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     rainMaterial.opacity = storm ? 0.82 : 0.62;
     rainMaterial.size = storm ? 0.30 : 0.23;
     if (raining) {
+      const goldenAngle = 2.399963229728653;
+      const seedPhase = ((state.worldSeed >>> 0) % 10007) * 0.00017;
       for (let i = 0; i < RAIN_COUNT; i++) {
-        const ox = ((i * 37 + (state.worldSeed & 255)) % 49) - 24;
-        const oz = ((i * 61 + ((state.worldSeed >>> 8) & 255)) % 49) - 24;
-        const fallPhase = (state.time * (storm ? 0.92 : 0.64) + i * 7.31) % 18;
+        // Deterministic droplets cover a full disk around the camera instead of a square pattern.
+        const turn = ((i * 0.7548776662466927 + seedPhase) % 1 + 1) % 1;
+        const radius = 1.5 + Math.sqrt(turn) * 28;
+        const angle = i * goldenAngle + seedPhase * 6.283185307179586;
+        const ox = Math.cos(angle) * radius;
+        const oz = Math.sin(angle) * radius;
+        const fallPhase = (state.time * (storm ? 1.12 : 0.78) + i * 7.31) % 20;
         const offset = i * 3;
         rainPositions[offset] = camera.position.x + ox;
-        rainPositions[offset + 1] = camera.position.y + 11 - fallPhase;
+        rainPositions[offset + 1] = camera.position.y + 13 - fallPhase;
         rainPositions[offset + 2] = camera.position.z + oz;
       }
       (rainGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
@@ -1432,11 +1466,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (heldItemRoot.children.length) for (const child of [...heldItemRoot.children]) if (child instanceof THREE.Mesh) removeHeldMesh(heldItemRoot, child);
     for (const texture of heldItemTextures.values()) texture.dispose();
     heldItemTextures.clear();
-    for (const entry of dropMeshes.values()) {
-      entry.mesh.geometry.dispose();
-      if (Array.isArray(entry.mesh.material)) entry.mesh.material.forEach((material) => material.dispose());
-      else entry.mesh.material.dispose();
-    }
+    for (const entry of dropMeshes.values()) disposeDropObject(entry.root);
+    dropMeshes.clear();
     for (const entry of animalMeshes.values()) {
       for (const geometry of entry.geometries) geometry.dispose();
       for (const material of entry.materials) material.dispose();

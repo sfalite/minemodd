@@ -4,7 +4,7 @@ import { itemIconDataUrl } from './textures.js';
 type PlayerView = {
   x: number; y: number; z: number; health: number; hunger: number; xp: number;
   slots: number[]; counts: number[]; selected: number; craftSlots: number[]; craftCounts: number[]; craftingTableOpen?: boolean; air?: number;
-  notice: string; noticeUntil: number; mineProgress: number;
+  notice: string; noticeUntil: number; mineProgress: number; dead?: boolean;
 };
 
 const DAY_TICKS = 24_000;
@@ -62,7 +62,7 @@ function craftPreview(grid: number[], tableMode = false): { item: number; amount
   return null;
 }
 
-export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: number) => void, onInventoryAction: InventoryAction, onCloseInventory: () => void = () => {}) {
+export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: number) => void, onInventoryAction: InventoryAction, onCloseInventory: () => void = () => {}, onRespawn: () => void = () => {}) {
   const hotbar = document.getElementById('hotbar') as HTMLDivElement;
   const healthIcons = document.getElementById('health-icons') as HTMLDivElement;
   const hungerIcons = document.getElementById('hunger-icons') as HTMLDivElement;
@@ -92,6 +92,22 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   let tableMode = false;
   let selectedAddress: number | null = null;
   let latestPlayerView: PlayerView | null = null;
+  let deathVisible = false;
+  const deathScreen = document.createElement('div');
+  deathScreen.id = 'death-screen';
+  deathScreen.className = 'death-screen hidden';
+  deathScreen.setAttribute('role', 'dialog');
+  deathScreen.setAttribute('aria-modal', 'true');
+  deathScreen.setAttribute('aria-labelledby', 'death-title');
+  deathScreen.innerHTML = '<div class="death-card"><small>MODDCRAFT</small><h1 id="death-title">You Died</h1><p>Your inventory was dropped.</p><button id="respawn-button" type="button">Respawn</button></div>';
+  document.body.appendChild(deathScreen);
+  const respawnButton = deathScreen.querySelector<HTMLButtonElement>('#respawn-button')!;
+  respawnButton.addEventListener('click', (event) => {
+    event.preventDefault(); event.stopPropagation();
+    if (!deathVisible || respawnButton.disabled) return;
+    respawnButton.disabled = true; respawnButton.textContent = 'Respawning…'; onRespawn();
+    window.setTimeout(() => { if (deathVisible) { respawnButton.disabled = false; respawnButton.textContent = 'Respawn'; } }, 1200);
+  });
 
   for (let i = 0; i < 10; i++) {
     const heart = document.createElement('span');
@@ -291,6 +307,15 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
 
   function update(p: PlayerView, fps: number, time: number) {
     latestPlayerView = p;
+    const shouldShowDeath = !!p.dead;
+    if (shouldShowDeath !== deathVisible) {
+      deathVisible = shouldShowDeath;
+      deathScreen.classList.toggle('hidden', !deathVisible);
+      if (deathVisible) {
+        respawnButton.disabled = false; respawnButton.textContent = 'Respawn';
+        if (document.pointerLockElement) { try { document.exitPointerLock(); } catch { /* Not supported in some embeds. */ } }
+      }
+    }
     for (let i = 0; i < 9; i++) {
       const id = p.slots[i] || 0;
       setButtonItem(slots[i], id, p.counts[i] || 0, String(i + 1));
@@ -361,5 +386,5 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
     }
   }
 
-  return { update, toggleCraft, setCraftOpen, setCraftingTableMode, isCraftOpen: () => open };
+  return { update, toggleCraft, setCraftOpen, setCraftingTableMode, isCraftOpen: () => open, isDead: () => deathVisible };
 }

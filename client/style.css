@@ -50,6 +50,15 @@ button { font: inherit; color: inherit; }
 #help { position: absolute; bottom: 24px; left: 16px; max-width: 42vw; font-size: 11px; color: #e3edf1d9; text-shadow: 0 1px 3px #000; }
 .panel { pointer-events: auto; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(400px, calc(100vw - 28px)); max-height: min(80vh, 640px); overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 13px; box-shadow: 0 18px 64px #0009; padding: 16px; backdrop-filter: blur(12px); }
 .hidden { display: none !important; }
+.death-screen { position: fixed; inset: 0; z-index: 200000; display: flex; align-items: center; justify-content: center; padding: 18px; pointer-events: auto; background: radial-gradient(ellipse at center, rgba(38, 12, 14, .66), rgba(3, 4, 8, .94)); color: #f5f5f5; font-family: system-ui, sans-serif; backdrop-filter: blur(3px); }
+.death-screen.hidden { display: none !important; }
+.death-card { width: min(420px, 94vw); padding: 30px 26px 26px; text-align: center; border: 1px solid #ffffff4a; border-top: 4px solid #d84842; background: linear-gradient(160deg, rgba(29, 32, 40, .98), rgba(12, 14, 19, .98)); box-shadow: 0 18px 60px #000a; }
+.death-card small { color: #b8c0cc; font-size: 11px; font-weight: 900; letter-spacing: .24em; }
+.death-card h1 { margin: 10px 0 7px; color: #fff; font-size: clamp(36px, 8vw, 56px); line-height: 1; font-weight: 950; letter-spacing: -.04em; text-shadow: 0 3px 0 #702a2a; }
+.death-card p { margin: 12px 0 24px; color: #c6ccd4; font-size: 14px; }
+.death-card button { min-width: 170px; min-height: 46px; border: 1px solid #e6f2ff; border-radius: 3px; background: linear-gradient(#76be58, #45832f); box-shadow: inset 0 1px #ffffff78, 0 4px 0 #254b1b, 0 9px 24px #0007; color: white; font: 900 15px system-ui, sans-serif; cursor: pointer; }
+.death-card button:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
+.death-card button:disabled { opacity: .72; cursor: wait; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; }
 .panel-heading small { color: var(--accent); font-weight: 850; letter-spacing: .18em; font-size: 9px; }
 .panel-heading h2 { margin: 2px 0 0; font-size: 24px; letter-spacing: -.03em; }

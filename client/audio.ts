@@ -1,6 +1,6 @@
 import { Howl, Howler } from 'howler';
 
-type SoundKey = 'mine' | 'break' | 'place' | 'jump' | 'hurt' | 'pickup' | 'craft' | 'attack' | 'water' | 'bubble' | 'rain' | 'storm';
+type SoundKey = 'mine' | 'break' | 'place' | 'jump' | 'hurt' | 'pickup' | 'craft' | 'attack' | 'water' | 'bubble' | 'footstep' | 'rain' | 'storm';
 
 type SoundDefinition = { src: string; volume: number; loop?: boolean };
 const definitions: Record<SoundKey, SoundDefinition> = {
@@ -14,6 +14,7 @@ const definitions: Record<SoundKey, SoundDefinition> = {
   attack: { src: 'assets/sfx/attack.wav', volume: 0.24 },
   water:  { src: 'assets/sfx/water.wav', volume: 0.28 },
   bubble: { src: 'assets/sfx/bubble.wav', volume: 0.16 },
+  footstep: { src: 'assets/sfx/footstep.wav', volume: 0.16 },
   rain:   { src: 'assets/sfx/rain.wav', volume: 0.11, loop: true },
   storm:  { src: 'assets/sfx/storm.wav', volume: 0.18, loop: true },
 };
