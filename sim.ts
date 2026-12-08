@@ -778,7 +778,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.10',
+  version: '0.1-alpha.11',
   tickRate: TICK_RATE,
   maxPlayers: 16,
   physics: rapier(RAPIER, {

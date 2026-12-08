@@ -1,5 +1,13 @@
 # Moddcraft V0.1 ALPHA — update notes
 
+## V0.1 ALPHA.11 — smooth rendering at display refresh rate
+
+- Decoupled Three.js drawing from state collection: the latest read-only SDK snapshot is rendered in its own `requestAnimationFrame` loop, allowing visual easing to progress at the monitor's refresh rate even when the room advances at 20 ticks/s.
+- Kept the C10 voxel movement, collision, 20 Hz simulation clock, input mapping and jump behavior unchanged.
+- Tuned visual correction to a slightly longer ease for small local/remote position corrections and smoothed remote-player facing angles.
+- Added frame-by-frame visual easing for dropped items. Large relocations/respawns still snap instead of interpolating across the map.
+- Added `SMOOTH RENDER C11` and `V0.1 ALPHA.11` labels to verify the updated client is active.
+
 ## 0.1-alpha.9 — Startup input and voxel movement audit
 
 - Prime canvas focus at runtime startup and after the first state frame; do not require a browser-tab visibility change to attempt input focus.
