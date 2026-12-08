@@ -3,7 +3,6 @@ import { controls, mergeSelf, playInWorker } from '@moddio/client/browser';
 import { createRenderer } from './renderer.js';
 import { createUI } from './ui.js';
 import { createServerMenu } from './servers.js';
-import { createBlockPreview } from './pixi-preview.js';
 import { itemInfo } from './items.js';
 
 type PlayerView = {
@@ -34,12 +33,14 @@ const input = controls(canvas);
 // Camera-look already uses raw browser events; movement/mining should use the same reliable path.
 const keyboardDown = new Set<string>();
 const rawMouseDown = [false, false, false];
-let blockPreview: Awaited<ReturnType<typeof createBlockPreview>> | null = null;
 const previewHost = document.getElementById('block-preview');
-if (previewHost) {
-  void createBlockPreview(previewHost).then((preview) => { blockPreview = preview; }).catch((error) => {
-    console.warn('PixiJS 3D preview was disabled; the world renderer remains available.', error);
-  });
+const previewLabel = document.getElementById('preview-label') as HTMLSpanElement | null;
+let previewCube = document.getElementById('preview-cube') as HTMLDivElement | null;
+if (previewHost && !previewCube) {
+  previewCube = document.createElement('div');
+  previewCube.id = 'preview-cube';
+  previewCube.style.cssText = 'width:48px;height:48px;flex:none;margin:9px 0 3px;border:2px solid #ffffff80;border-radius:5px;background:#67a94b;box-shadow:inset -9px -7px 0 #0002,inset 7px 6px 0 #ffffff25,0 3px 6px #0006;transform:rotate(-4deg);';
+  previewHost.insertBefore(previewCube, previewLabel || null);
 }
 let yaw = 0;
 // Start slightly angled down so the crosshair can reach nearby ground blocks.
@@ -58,29 +59,67 @@ let lastTouchY: number | null = null;
 let lastMouseX: number | null = null;
 let lastMouseY: number | null = null;
 
-// Make sure the game canvas owns keyboard focus after the player clicks the world
-// or returns to the game tab. This is especially important when modd.io embeds the
-// client in an iframe: the first movement keys can otherwise be swallowed by the host.
-function focusGameCanvas(): void {
-  if (document.visibilityState !== 'visible') return;
-  try {
-    if (document.activeElement !== canvas) canvas.focus({ preventScroll: true });
-  } catch {
-    canvas.focus();
-  }
+// Never force focus during page loading: modd.io embeds the game in a sandboxed iframe,
+// where programmatic focus without a genuine click is rejected by the browser. The start
+// button or a pointer-down inside the world provides a real user activation.
+let startOverlay = document.getElementById('start-overlay') as HTMLButtonElement | null;
+let startTitle: HTMLSpanElement | null = null;
+let startHelp: HTMLSpanElement | null = null;
+if (!startOverlay) {
+  startOverlay = document.createElement('button');
+  startOverlay.id = 'start-overlay';
+  startOverlay.type = 'button';
+  startOverlay.setAttribute('aria-label', 'Start Moddcraft and enable controls');
+  startOverlay.style.cssText = 'position:fixed;z-index:20;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:7px;padding:17px 24px;min-width:230px;border:1px solid #c7f59d;border-radius:12px;color:#f7ffef;background:rgba(15,27,19,.94);box-shadow:0 10px 40px #0009;cursor:pointer;font:900 15px system-ui,sans-serif;letter-spacing:.09em;pointer-events:auto;';
+  startTitle = document.createElement('span');
+  startTitle.textContent = 'CLICK TO PLAY';
+  startHelp = document.createElement('span');
+  startHelp.textContent = 'WASD · SPACE · MOUSE';
+  startHelp.style.cssText = 'color:#c9d9c2;font-size:10px;font-weight:650;letter-spacing:.04em;';
+  startOverlay.append(startTitle, startHelp);
+  document.body.appendChild(startOverlay);
+} else {
+  startTitle = startOverlay.querySelector('span');
+  startHelp = startOverlay.querySelectorAll('span')[1] || null;
 }
-canvas.addEventListener('pointerdown', focusGameCanvas);
+let gameActivated = false;
+let needsResumeActivation = false;
+function showResumePrompt(): void {
+  if (!needsResumeActivation || !gameActivated || document.visibilityState !== 'visible') return;
+  gameActivated = false;
+  needsResumeActivation = false;
+  if (startTitle) startTitle.textContent = 'CLICK TO RESUME';
+  if (startHelp) startHelp.textContent = 'WASD · SPACE · MOUSE';
+  startOverlay?.classList.remove('hidden');
+}
+function activateGame(): void {
+  if (document.visibilityState !== 'visible') return;
+  gameActivated = true;
+  needsResumeActivation = false;
+  if (startTitle) startTitle.textContent = 'CLICK TO PLAY';
+  startOverlay?.classList.add('hidden');
+  // Called only by an actual pointer or keyboard gesture, not during page load.
+  try { canvas.focus({ preventScroll: true }); } catch { /* Native pointer interaction still focuses the game frame. */ }
+}
+startOverlay?.addEventListener('click', () => {
+  activateGame();
+  if (!input.touch && document.pointerLockElement !== canvas) {
+    try { void canvas.requestPointerLock?.(); } catch { /* Mouse drag remains available. */ }
+  }
+});
+canvas.addEventListener('pointerdown', activateGame);
 window.addEventListener('focus', () => {
-  focusGameCanvas();
   lastMouseX = null;
   lastMouseY = null;
+  showResumePrompt();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
-    focusGameCanvas();
     lastMouseX = null;
     lastMouseY = null;
+    showResumePrompt();
   } else {
+    if (gameActivated) needsResumeActivation = true;
     keyboardDown.clear();
     rawMouseDown[0] = false;
     rawMouseDown[1] = false;
@@ -105,13 +144,13 @@ function wrapYaw(value: number): number {
 
 // Mouse-look uses pointer lock on desktop. Touch uses the right-side drag read by controls().
 canvas.addEventListener('mousedown', (event) => {
-  focusGameCanvas();
   if (!input.touch && event.button === 0 && document.pointerLockElement !== canvas) {
     try { void canvas.requestPointerLock?.(); } catch { /* Drag-look remains available as a fallback. */ }
   }
 });
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas) focusGameCanvas();
+  lastMouseX = null;
+  lastMouseY = null;
 });
 document.addEventListener('mousemove', (event) => {
   if (document.pointerLockElement === canvas) {
@@ -129,6 +168,7 @@ document.addEventListener('keydown', (event) => {
   const isTyping = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable);
   if (!isTyping) {
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(event.key.toLowerCase())) activateGame();
     keyboardDown.add(event.key.toLowerCase());
     if (event.code === 'Space') {
       keyboardDown.add(' ');
@@ -155,6 +195,7 @@ document.addEventListener('keyup', (event) => {
   if (event.code === 'Space') keyboardDown.delete(' ');
 }, true);
 window.addEventListener('blur', () => {
+  if (gameActivated) needsResumeActivation = true;
   keyboardDown.clear();
   rawMouseDown[0] = false;
   rawMouseDown[1] = false;
@@ -259,23 +300,19 @@ const game = await playInWorker({
 });
 
 const localPlayerId = game.player;
+controlsReady = true;
 game.onFrame(({ state, self }) => {
   const merged = mergeSelf(state, self, 'players', localPlayerId) as unknown as RenderState | null;
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];
   if (!local) return;
-  if (!controlsReady) {
-    controlsReady = true;
-    focusGameCanvas();
-  }
   renderer.draw(merged, localPlayerId, { yaw, pitch });
-  if (blockPreview) {
-    const selectedId = local.slots[local.selected] || 0;
-    if (selectedId !== lastPreviewSelected) {
-      const selectedInfo = itemInfo(selectedId);
-      blockPreview.setBlock(selectedId, selectedInfo.color, selectedInfo.name);
-      lastPreviewSelected = selectedId;
-    }
+  const selectedId = local.slots[local.selected] || 0;
+  if (selectedId !== lastPreviewSelected) {
+    const selectedInfo = itemInfo(selectedId);
+    if (previewLabel) previewLabel.textContent = selectedInfo.name.length > 17 ? `${selectedInfo.name.slice(0, 16)}…` : selectedInfo.name;
+    if (previewCube) previewCube.style.backgroundColor = selectedInfo.color;
+    lastPreviewSelected = selectedId;
   }
   fpsFrames++;
   const now = performance.now();
@@ -292,9 +329,7 @@ game.onFrame(({ state, self }) => {
   }
 });
 
-// Attempt focus immediately after initialization. The first valid game frame above
-// retries focus as well, covering slower worker startup and embedded play pages.
-if (document.visibilityState === 'visible') requestAnimationFrame(focusGameCanvas);
+// Focus is only requested from the visible start button or a real pointer interaction.
 
 // Hide the loading note once the local game has begun rendering.
 statusElement.textContent = 'Generating your world…';
