@@ -13,7 +13,7 @@ const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay u
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
-  move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number;
+  notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number;
 };
 type DropView = { id: number; item: number; x: number; y: number; z: number; age: number };
 type RenderState = { blocks: Uint8Array; players: Record<string, PlayerView>; drops: DropView[]; chunkVersions: number[]; time: number };
@@ -25,7 +25,7 @@ type Color = [number, number, number];
 type Avatar = {
   root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
   leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number;
-  lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean;
+  lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean; lastNotice: string;
 };
 type FirstPersonHand = { root: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] };
 type DropMeshEntry = { mesh: THREE.Mesh; item: number; lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean };
@@ -150,7 +150,7 @@ function createAvatar(id: string): Avatar {
   const rightLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, 0.135, 0.31, 0);
   return {
     root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0,
-    lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false,
+    lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false, lastNotice: '',
   };
 }
 
@@ -255,6 +255,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const localLastVisual = new THREE.Vector3();
   const localVisualOffset = new THREE.Vector3();
   let hasLocalTarget = false;
+  let lastLocalNotice = '';
 
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
@@ -366,31 +367,36 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         scene.add(avatar.root);
       }
       const target = new THREE.Vector3(p.x, p.y, p.z);
+      const respawnNotice = 'Respawned — your inventory is safe';
+      const newRespawn = p.notice === respawnNotice && avatar.lastNotice !== respawnNotice;
       if (avatar.hasTarget) {
         const jumpDistance = target.distanceTo(avatar.lastTarget);
         const normalFrameDistance = Math.max(0.22, dt * 9.5 + 0.06);
-        if (jumpDistance > normalFrameDistance && jumpDistance < 2.5) {
-          // Correct small prediction/step snaps from the currently rendered location.
+        if (jumpDistance >= 2.5 && newRespawn) {
+          // A confirmed respawn is intentional; only this case should snap across the map.
+          avatar.visualOffset.set(0, 0, 0);
+        } else if (jumpDistance > normalFrameDistance) {
+          // Preserve the rendered pose through both small corrections and larger netcode
+          // corrections. Large corrections ease more slowly instead of visibly teleporting.
           avatar.visualOffset.set(
             avatar.root.position.x - target.x,
             avatar.root.position.y - target.y,
             avatar.root.position.z - target.z,
           );
-        } else if (jumpDistance >= 2.5) {
-          // Respawns/room changes should snap immediately, never glide across the map.
-          avatar.visualOffset.set(0, 0, 0);
         }
       } else {
         avatar.visualOffset.set(0, 0, 0);
         avatar.hasTarget = true;
       }
-      avatar.visualOffset.multiplyScalar(Math.exp(-dt * VISUAL_CORRECTION_RATE));
+      const avatarCorrectionRate = avatar.visualOffset.length() > 0.5 ? 5.5 : VISUAL_CORRECTION_RATE;
+      avatar.visualOffset.multiplyScalar(Math.exp(-dt * avatarCorrectionRate));
       avatar.root.position.set(
         target.x + avatar.visualOffset.x,
         target.y + avatar.visualOffset.y,
         target.z + avatar.visualOffset.z,
       );
       avatar.lastTarget.copy(target);
+      avatar.lastNotice = p.notice || '';
       const desiredYaw = -p.yaw;
       const yawDelta = Math.atan2(Math.sin(desiredYaw - avatar.root.rotation.y), Math.cos(desiredYaw - avatar.root.rotation.y));
       avatar.root.rotation.y += yawDelta * (1 - Math.exp(-dt * 20));
@@ -434,32 +440,35 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const pitch = localLook ? localLook.pitch : self.pitch;
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
     const targetPosition = new THREE.Vector3(self.x, self.y, self.z);
+    const respawnNotice = 'Respawned — your inventory is safe';
+    const newLocalRespawn = self.notice === respawnNotice && lastLocalNotice !== respawnNotice;
     if (hasLocalTarget) {
       const correctionDistance = targetPosition.distanceTo(localLastTarget);
       const normalFrameDistance = Math.max(0.22, dt * 9.5 + 0.06);
-      if (correctionDistance > normalFrameDistance && correctionDistance < 2.5) {
-        // Smooth only abrupt one-block steps or small prediction corrections. Normal
-        // 60 Hz movement stays direct, preserving responsiveness and avoiding camera lag.
+      if (correctionDistance >= 2.5 && newLocalRespawn) {
+        // Only the confirmed respawn state is allowed to snap the first-person camera.
+        localVisualOffset.set(0, 0, 0);
+      } else if (correctionDistance > normalFrameDistance) {
+        // Keep camera position continuous even if prediction is corrected by several blocks.
         localVisualOffset.set(
           localLastVisual.x - targetPosition.x,
           localLastVisual.y - targetPosition.y,
           localLastVisual.z - targetPosition.z,
         );
-      } else if (correctionDistance >= 2.5) {
-        // A respawn is an intentional teleport; snap instead of animating across the map.
-        localVisualOffset.set(0, 0, 0);
       }
     } else {
       localVisualOffset.set(0, 0, 0);
       hasLocalTarget = true;
     }
-    localVisualOffset.multiplyScalar(Math.exp(-dt * VISUAL_CORRECTION_RATE));
+    const localCorrectionRate = localVisualOffset.length() > 0.5 ? 5.5 : VISUAL_CORRECTION_RATE;
+    localVisualOffset.multiplyScalar(Math.exp(-dt * localCorrectionRate));
     const visualX = targetPosition.x + localVisualOffset.x;
     const visualY = targetPosition.y + localVisualOffset.y;
     const visualZ = targetPosition.z + localVisualOffset.z;
     camera.position.set(visualX, visualY + 1.62, visualZ);
     localLastTarget.copy(targetPosition);
     localLastVisual.set(visualX, visualY, visualZ);
+    lastLocalNotice = self.notice || '';
     camera.translateX(sideBob);
     camera.translateY(headBob);
 
