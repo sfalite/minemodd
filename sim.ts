@@ -120,6 +120,9 @@ type Player = {
   respawnRequested: boolean;
   lastRespawnAction: number;
   respawnSeen: boolean;
+  lastDropAction: number;
+  dropRequested: boolean;
+  dropWholeStack: boolean;
   x: number;
   y: number;
   z: number;
@@ -1833,6 +1836,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     yaw: 0, pitch: 0,
     move: [0, 0],
     dead: false, respawnRequested: false, lastRespawnAction: 0, respawnSeen: false,
+    lastDropAction: 0, dropRequested: false, dropWholeStack: false,
     lastInputTick: 0,
     jumpHeld: false, jumpRequested: false, jumpSerial: 0, fallThroughWater: false, jumpBuffer: 0, coyoteTicks: 0, mine: false, place: false, placePressed: false, lastPlaceAction: 0, craft: 0,
     craftingTableOpen: false, lastInteractAction: 0, lastCloseCraftAction: 0,
@@ -1888,6 +1892,7 @@ function respawnPlayer(state: ModdcraftState, playerId: string, p: Player, world
   p.jumpHeld = false; p.jumpRequested = false; p.jumpBuffer = 0; p.coyoteTicks = 0; p.fallThroughWater = false;
   p.mine = false; p.place = false; p.placePressed = false; p.craft = 0;
   p.health = 20; p.hunger = 20; p.air = 300; p.drownTicks = 0;
+  p.dropRequested = false; p.dropWholeStack = false;
   p.attackCooldown = 0; p.hurtTicks = 0; p.knockbackX = 0; p.knockbackZ = 0;
   p.hungerTimer = 0; p.starvationTimer = 0; p.regenTimer = 0;
   p.grounded = true; p.fallTop = p.y; p.actionCooldown = 0; p.hurtCooldown = 0;
@@ -1901,7 +1906,7 @@ function respawnPlayer(state: ModdcraftState, playerId: string, p: Player, world
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.43',
+  version: '0.1-alpha.45',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -1918,6 +1923,8 @@ export default defineSim({
     craft: 'u8',
     heartbeat: 'u16',
     placeAction: 'u16',
+    dropAction: 'u8',
+    dropMode: 'u8',
     inventoryAction: 'u8',
     interact: 'u8',
     closeCraft: 'u8',
@@ -1989,11 +1996,21 @@ export default defineSim({
       // the authoritative death transition instead of losing the request.
       if (p.dead || p.health <= 0) p.respawnRequested = true;
     }
+    // Edge-triggered G action: update the sequence even while dead, but never queue a drop
+    // for later after respawn. A normal G drops one unit; Shift+G drops the selected stack.
+    const dropAction = (Number(input.dropAction) || 0) & 0xff;
+    if (dropAction !== p.lastDropAction) {
+      p.lastDropAction = dropAction;
+      if (!p.dead && p.health > 0) {
+        p.dropRequested = true;
+        p.dropWholeStack = ((Number(input.dropMode) || 0) & 1) !== 0;
+      }
+    }
     if (p.dead) {
       // A dead player can only request Respawn. Ignore stale movement, mining, placement,
       // inventory and crafting input until the authoritative respawn transition.
       p.move = [0, 0]; p.jumpHeld = false; p.jumpRequested = false; p.jumpBuffer = 0;
-      p.mine = false; p.place = false; p.placePressed = false; p.craft = 0;
+      p.mine = false; p.place = false; p.placePressed = false; p.craft = 0; p.dropRequested = false; p.dropWholeStack = false;
       const deadEcs = playerEcsByState.get(state) || synchronizePlayerEcs(state);
       writePlayerToEcs(deadEcs, id, p);
       return;
@@ -2081,6 +2098,33 @@ export default defineSim({
           body.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z });
           writePlayerToEcs(playerEcs, id, p);
           continue;
+        }
+      }
+      if (p.dropRequested) {
+        const wholeStack = p.dropWholeStack;
+        p.dropRequested = false;
+        p.dropWholeStack = false;
+        if (!p.dead && p.health > 0) {
+          const slot = Math.max(0, Math.min(8, Math.trunc(p.selected)));
+          const item = p.slots[slot] || AIR;
+          const count = Math.max(0, Math.floor(p.counts[slot] || 0));
+          if (item > AIR && count > 0) {
+            const amount = wholeStack ? count : 1;
+            const forwardX = Math.sin(p.yaw);
+            const forwardZ = -Math.cos(p.yaw);
+            const dropX = Math.floor(p.x + forwardX * 0.85);
+            const dropY = Math.max(1, Math.min(WORLD_H - 2, Math.floor(p.y + 0.25)));
+            const dropZ = Math.floor(p.z + forwardZ * 0.85);
+            spawnDrop(state, ctx.physics, item, dropX, dropY, dropZ, () => ctx.rng(), amount);
+            p.counts[slot] = count - amount;
+            if (p.counts[slot] <= 0) {
+              p.counts[slot] = 0;
+              p.slots[slot] = AIR;
+            }
+            setNotice(p, wholeStack ? `Dropped stack (${amount})` : 'Dropped 1 item', state.time);
+          } else {
+            setNotice(p, 'Selected slot is empty', state.time);
+          }
         }
       }
       if (p.attackCooldown > 0) p.attackCooldown--;
