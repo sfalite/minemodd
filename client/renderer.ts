@@ -10,7 +10,7 @@ import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
 import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
 import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
-import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, isVoxolithRendering } from './voxolith-bridge.js';
+import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, isVoxolithRendering, setVoxolithTextureAtlas, setVoxolithClouds } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -699,8 +699,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // Batch all cloud puffs into one InstancedMesh to avoid a large draw-call increase per chunk/scene.
   const cloudRoot = new THREE.Group();
   const cloudGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: false, opacity: 1, depthWrite: true });
-  const cloudSeeds: [number, number, number, number, number][] = [
+  const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: false, opacity: 1, depthTest: true, depthWrite: true, fog: false });
+  const cloudBaseSeeds: [number, number, number, number, number][] = [
     [-76, 28, -61, 1.00, 0], [-50, 32, -26, 1.35, 1], [-24, 29, 45, 0.78, 2],
     [3, 34, -68, 1.5, 3], [31, 30, 18, 0.88, 4], [64, 35, 58, 1.25, 5],
     [79, 27, -4, 0.72, 6], [-67, 36, 35, 1.65, 7], [-35, 30, 70, 0.92, 3],
@@ -724,8 +724,20 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   type CloudPuffTransform = { anchorIndex: number; ox: number; oy: number; oz: number; sx: number; sy: number; sz: number };
   const cloudAnchors: CloudAnchor[] = [];
   const cloudPuffTransforms: CloudPuffTransform[] = [];
-  for (let i = 0; i < cloudSeeds.length; i++) {
-    const seed = cloudSeeds[i];
+  const CLOUD_CELL_SIZE = 96;
+  const CLOUD_CELL_RADIUS = 8;
+  const MAX_CLOUD_PUFFS = 1650; // (17x17 cells x max 5 puffs) plus the fixed origin cloud set.
+  const cloudDummy = new THREE.Object3D();
+  let cloudInstances: THREE.InstancedMesh | null = null;
+  let cloudRegionX = Number.NaN;
+  let cloudRegionZ = Number.NaN;
+  function cloudGridHash(gx: number, gz: number, salt: number): number {
+    let h = Math.imul((gx + 8192) | 0, 0x9e3779b1) ^ Math.imul((gz + 4096) | 0, 0x85ebca6b) ^ Math.imul((salt + 17) | 0, 0xc2b2ae35);
+    h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+    h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+  }
+  function appendCloudSeed(seed: [number, number, number, number, number]): void {
     const heightVariation = cloudVisualNoise(seed[0], seed[2]);
     const sizeVariation = cloudVisualNoise(seed[2] + 37, seed[0] - 19);
     const anchorIndex = cloudAnchors.length;
@@ -737,16 +749,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       sx: shape[3] * scale, sy: shape[4] * scale, sz: shape[5] * scale,
     });
   }
-  const cloudInstances = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, cloudPuffTransforms.length);
-  cloudInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  cloudInstances.castShadow = false;
-  cloudInstances.receiveShadow = false;
-  cloudInstances.frustumCulled = false;
-  cloudRoot.add(cloudInstances);
-  scene.add(cloudRoot);
-  const cloudDummy = new THREE.Object3D();
   function updateCloudInstances(): void {
-    for (let i = 0; i < cloudPuffTransforms.length; i++) {
+    if (!cloudInstances) return;
+    cloudInstances.count = Math.min(cloudPuffTransforms.length, MAX_CLOUD_PUFFS);
+    for (let i = 0; i < cloudInstances.count; i++) {
       const puff = cloudPuffTransforms[i];
       const anchor = cloudAnchors[puff.anchorIndex];
       cloudDummy.position.set(anchor.x + puff.ox, anchor.y + puff.oy, anchor.z + puff.oz);
@@ -757,9 +763,59 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     cloudInstances.instanceMatrix.needsUpdate = true;
   }
+  function publishCloudsToVoxolith(): void {
+    const cloudGpuTransforms = new Float32Array(cloudPuffTransforms.length * 6);
+    for (let i = 0; i < cloudPuffTransforms.length; i++) {
+      const puff = cloudPuffTransforms[i];
+      const anchor = cloudAnchors[puff.anchorIndex];
+      const o = i * 6;
+      cloudGpuTransforms[o] = anchor.x + puff.ox; cloudGpuTransforms[o + 1] = anchor.y + puff.oy; cloudGpuTransforms[o + 2] = anchor.z + puff.oz;
+      cloudGpuTransforms[o + 3] = puff.sx; cloudGpuTransforms[o + 4] = puff.sy; cloudGpuTransforms[o + 5] = puff.sz;
+    }
+    setVoxolithClouds(cloudGpuTransforms);
+  }
+  function rebuildCloudField(centerCellX: number, centerCellZ: number): void {
+    if (centerCellX === cloudRegionX && centerCellZ === cloudRegionZ) return;
+    cloudRegionX = centerCellX; cloudRegionZ = centerCellZ;
+    cloudAnchors.length = 0;
+    cloudPuffTransforms.length = 0;
+    // Keep several original clouds near the original spawn as persistent landmarks.
+    for (const seed of cloudBaseSeeds) appendCloudSeed(seed);
+    // The visible set streams around the player, but every generated cloud has an absolute,
+    // deterministic world-grid position. Moving the player never translates existing clouds.
+    for (let gx = centerCellX - CLOUD_CELL_RADIUS; gx <= centerCellX + CLOUD_CELL_RADIUS; gx++) {
+      for (let gz = centerCellZ - CLOUD_CELL_RADIUS; gz <= centerCellZ + CLOUD_CELL_RADIUS; gz++) {
+        if (cloudGridHash(gx, gz, 0) < 0.42) continue;
+        const scaleRand = cloudGridHash(gx, gz, 1);
+        const x = gx * CLOUD_CELL_SIZE + (cloudGridHash(gx, gz, 2) - 0.5) * 50;
+        const z = gz * CLOUD_CELL_SIZE + (cloudGridHash(gx, gz, 3) - 0.5) * 50;
+        const y = 28 + cloudGridHash(gx, gz, 4) * 13;
+        const scale = 0.72 + scaleRand * 1.1;
+        const shape = Math.min(7, Math.floor(cloudGridHash(gx, gz, 5) * 8));
+        appendCloudSeed([x, y, z, scale, shape]);
+      }
+    }
+    if (cloudPuffTransforms.length > MAX_CLOUD_PUFFS) cloudPuffTransforms.length = MAX_CLOUD_PUFFS;
+    updateCloudInstances();
+    publishCloudsToVoxolith();
+  }
+  rebuildCloudField(0, 0);
+  cloudInstances = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, MAX_CLOUD_PUFFS);
+  cloudInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  cloudInstances.castShadow = false;
+  cloudInstances.receiveShadow = false;
+  cloudInstances.frustumCulled = false;
+  // Solid terrain meshes have renderOrder 0 and write depth first; clouds are drawn afterward
+  // but still depth-tested, so blocks and mountains correctly hide distant cloud puffs.
+  cloudInstances.renderOrder = 10;
+  cloudRoot.add(cloudInstances);
+  scene.add(cloudRoot);
   updateCloudInstances();
+  publishCloudsToVoxolith();
 
-  const blockAtlasTexture = new THREE.CanvasTexture(createBlockAtlasCanvas());
+  const blockAtlasCanvas = createBlockAtlasCanvas();
+  setVoxolithTextureAtlas(blockAtlasCanvas);
+  const blockAtlasTexture = new THREE.CanvasTexture(blockAtlasCanvas);
   blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
   blockAtlasTexture.magFilter = THREE.NearestFilter;
   blockAtlasTexture.minFilter = THREE.NearestFilter;
@@ -2464,6 +2520,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // The WebGPU canvas underneath supplies terrain color. Keep matching Three.js terrain
     // meshes as a depth-only pass so players, mobs and water remain correctly occluded.
     blockMaterial.colorWrite = !voxolithTerrainActive;
+    blockMaterial.depthTest = true;
+    blockMaterial.depthWrite = true;
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
     cloudMaterial.color.setHex(storm ? 0x48535f : raining ? 0x74818e : daylight < 0.2 ? 0x687487 : 0xffffff);
     hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
@@ -2569,12 +2627,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     waterTexture.offset.x = (state.time * 0.0035) % 1;
     waterTexture.offset.y = (state.time * 0.005) % 1;
-    cloudRoot.position.set(camera.position.x, 0, camera.position.z);
-    for (const cloud of cloudAnchors) {
-      cloud.x += dt * 0.38;
-      if (cloud.x > 90) cloud.x = -90;
-    }
-    updateCloudInstances();
+    // Stream deterministic cloud cells around the current world region without moving the cloud objects.
+    // The grid keys are absolute world coordinates, so clouds stay put as the player walks past them.
+    rebuildCloudField(Math.floor(camera.position.x / CLOUD_CELL_SIZE), Math.floor(camera.position.z / CLOUD_CELL_SIZE));
+    cloudRoot.position.set(0, 0, 0);
+    cloudRoot.visible = !voxolithTerrainActive;
 
     updateTargetOutline(state, self);
     syncAvatars(state.players, localPlayerId, dt, now, thirdPerson);

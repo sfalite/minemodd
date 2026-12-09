@@ -10,7 +10,7 @@ import type { VoxolithCameraFrame, VoxolithHost, VoxolithSnapshot } from './voxo
 
 type ChunkRecord = VoxolithSnapshot['chunks'][number];
 type GpuChunk = { source: ChunkRecord; vertexBuffer: any | null; vertexCount: number; min: [number, number, number]; max: [number, number, number] };
-type GpuContext = { gpu: any; adapter: any; device: any; context: any; format: string; pipeline: any; uniformBuffer: any; bindGroup: any; depthTexture: any | null };
+type GpuContext = { gpu: any; adapter: any; device: any; context: any; format: string; pipeline: any; uniformBuffer: any; bindGroup: any; depthTexture: any | null; atlasTexture: any; atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number };
 
 const SHADER = /* wgsl */ `
 struct FrameUniforms {
@@ -18,20 +18,33 @@ struct FrameUniforms {
   skyAndDay: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
+@group(0) @binding(1) var blockAtlas: texture_2d<f32>;
+@group(0) @binding(2) var blockSampler: sampler;
 struct VertexOut {
   @builtin(position) position: vec4<f32>,
-  @location(0) color: vec3<f32>,
+  @location(0) uv: vec2<f32>,
+  @location(1) tint: vec3<f32>,
 };
-@vertex fn vsMain(@location(0) position: vec3<f32>, @location(1) color: vec3<f32>) -> VertexOut {
+@vertex fn vsMain(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) tint: vec3<f32>) -> VertexOut {
   var out: VertexOut;
   out.position = frame.viewProjection * vec4<f32>(position, 1.0);
-  out.color = color;
+  out.uv = uv;
+  out.tint = tint;
   return out;
 }
-@fragment fn fsMain(@location(0) color: vec3<f32>) -> @location(0) vec4<f32> {
+@fragment fn fsMain(@location(0) uv: vec2<f32>, @location(1) tint: vec3<f32>) -> @location(0) vec4<f32> {
   let daylight = clamp(frame.skyAndDay.w, 0.0, 1.0);
-  let ambient = 0.24 + daylight * 0.72;
-  return vec4<f32>(color * ambient, 1.0);
+  let isCloud = uv.x < 0.0;
+  var texel = vec3<f32>(1.0, 1.0, 1.0);
+  if (!isCloud) {
+    texel = textureSample(blockAtlas, blockSampler, uv).rgb;
+  } else {
+    // Clouds use solid voxel puffs in the same WebGPU depth pass as the blocks,
+    // so a roof or mountain reliably hides the cloud behind it.
+    texel = mix(vec3<f32>(0.48, 0.54, 0.63), vec3<f32>(1.0, 1.0, 1.0), clamp(daylight + 0.22, 0.0, 1.0));
+  }
+  let light = select(0.24 + daylight * 0.72, 0.78 + daylight * 0.22, isCloud);
+  return vec4<f32>(texel * tint * light, 1.0);
 }
 `;
 
@@ -78,6 +91,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let frame: VoxolithCameraFrame | null = null;
   let resizeKey = '';
   let lastSubmittedFrame = 0;
+  let atlasSource: CanvasImageSource | null = null;
+  let cloudTransforms: Float32Array | null = null;
 
   function updateCanvasVisibility(): void {
     const show = enabled && pageVisible && ready && gpuChunks.size > 0 && !failed;
@@ -108,13 +123,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         context.configure({ device, format, alphaMode: 'opaque' });
         const shader = device.createShaderModule({ code: SHADER, label: 'Moddcraft Voxolith WebGPU shader' });
         const pipeline = device.createRenderPipeline({
-          label: 'Moddcraft Voxolith WebGPU terrain',
+          label: 'Moddcraft textured Voxolith-compatible WebGPU terrain',
           layout: 'auto',
           vertex: { module: shader, entryPoint: 'vsMain', buffers: [{
-            arrayStride: 24,
+            arrayStride: 32,
             attributes: [
               { shaderLocation: 0, offset: 0, format: 'float32x3' },
-              { shaderLocation: 1, offset: 12, format: 'float32x3' },
+              { shaderLocation: 1, offset: 12, format: 'float32x2' },
+              { shaderLocation: 2, offset: 20, format: 'float32x3' },
             ],
           }] },
           fragment: { module: shader, entryPoint: 'fsMain', targets: [{ format }] },
@@ -122,8 +138,18 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
         });
         const uniformBuffer = device.createBuffer({ size: 80, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
-        const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniformBuffer } }] });
-        gpu = { gpu: nav.gpu, adapter, device, context, format, pipeline, uniformBuffer, bindGroup, depthTexture: null };
+        // Until the renderer supplies its exact atlas, show a neutral fallback texture.
+        let atlasTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x04 | 0x02 });
+        device.queue.writeTexture({ texture: atlasTexture }, new Uint8Array([190, 190, 190, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
+        const atlasSampler = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+        const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uniformBuffer } },
+          { binding: 1, resource: atlasTexture.createView() },
+          { binding: 2, resource: atlasSampler },
+        ] });
+        gpu = { gpu: nav.gpu, adapter, device, context, format, pipeline, uniformBuffer, bindGroup, depthTexture: null, atlasTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0 };
+        if (atlasSource) uploadTextureAtlas(atlasSource);
+        if (cloudTransforms) uploadCloudGeometry(cloudTransforms);
         device.lost?.then(() => {
           failed = true; ready = false; devicePromise = null;
           initMessage = 'WebGPU device was lost; use Three.js/WebGL or press F8 to retry.';
@@ -150,7 +176,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     for (const entry of gpuChunks.values()) entry.vertexBuffer?.destroy?.();
     gpuChunks.clear();
     if (gpu?.depthTexture) gpu.depthTexture.destroy?.();
-    gpu = gpu ? { ...gpu, depthTexture: null } : null;
+    if (gpu?.atlasTexture) gpu.atlasTexture.destroy?.();
+    if (gpu?.cloudBuffer) gpu.cloudBuffer.destroy?.();
+    gpu = gpu ? { ...gpu, depthTexture: null, cloudBuffer: null, cloudVertexCount: 0 } : null;
   }
 
   function resizeCanvas(): void {
@@ -164,6 +192,79 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     canvas.width = width; canvas.height = height;
     if (gpu.depthTexture) gpu.depthTexture.destroy?.();
     gpu.depthTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'depth24plus', usage: 0x10 }); // RENDER_ATTACHMENT
+  }
+
+  function rebuildBindGroup(): void {
+    if (!gpu) return;
+    gpu.bindGroup = gpu.device.createBindGroup({ layout: gpu.pipeline.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: gpu.uniformBuffer } },
+      { binding: 1, resource: gpu.atlasTexture.createView() },
+      { binding: 2, resource: gpu.atlasSampler },
+    ] });
+  }
+
+  function uploadTextureAtlas(source: CanvasImageSource): void {
+    if (!gpu) return;
+    const anySource = source as any;
+    const width = Math.max(1, Math.floor(Number(anySource.width) || Number(anySource.videoWidth) || 1));
+    const height = Math.max(1, Math.floor(Number(anySource.height) || Number(anySource.videoHeight) || 1));
+    if (width <= 1 || height <= 1) return;
+    const nextTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x04 | 0x02 });
+    gpu.device.queue.copyExternalImageToTexture({ source: anySource }, { texture: nextTexture }, { width, height, depthOrArrayLayers: 1 });
+    const oldTexture = gpu.atlasTexture;
+    gpu.atlasTexture = nextTexture;
+    rebuildBindGroup();
+    if (oldTexture) oldTexture.destroy?.();
+    initMessage = 'WebGPU terrain is using the same pixel-art atlas as Three.js.';
+  }
+
+  function uploadCloudGeometry(transforms: Float32Array): void {
+    cloudTransforms = transforms.slice();
+    if (!gpu) return;
+    const faces = FACE_DATA;
+    const cornerOrder = TRIANGLE_CORNERS;
+    const values: number[] = [];
+    // transforms contain world-space x,y,z,sx,sy,sz tuples. UV x=-1 selects a flat cloud
+    // material in the fragment shader; it still shares the terrain's depth buffer.
+    for (let i = 0; i + 5 < transforms.length; i += 6) {
+      const x = transforms[i], y = transforms[i + 1], z = transforms[i + 2];
+      const sx = transforms[i + 3], sy = transforms[i + 4], sz = transforms[i + 5];
+      for (let fi = 0; fi < faces.length; fi++) {
+        const face = faces[fi];
+        for (const corner of cornerOrder) {
+          const point = face.p[corner];
+          values.push(x + (point[0] - 0.5) * sx, y + (point[1] - 0.5) * sy, z + (point[2] - 0.5) * sz,
+            -1, -1, face.shade * 0.96, face.shade * 0.98, face.shade);
+        }
+      }
+    }
+    const data = new Float32Array(values);
+    const nextBuffer = data.length ? gpu.device.createBuffer({ size: Math.max(4, Math.ceil(data.byteLength / 4) * 4), usage: 0x20 | 0x08 }) : null;
+    if (nextBuffer) gpu.device.queue.writeBuffer(nextBuffer, 0, data);
+    if (gpu.cloudBuffer) gpu.cloudBuffer.destroy?.();
+    gpu.cloudBuffer = nextBuffer;
+    gpu.cloudVertexCount = data.length / 8;
+  }
+
+  function tileForBlock(id: number, faceIndex: number): number {
+    // IDs 33-35 are flowing-water levels in worldgen, but atlas cells 33-35 are
+    // reserved for grass/log variants; tile 116 contains dedicated water texture.
+    if (id >= 32 && id <= 35) return 116;
+    if (id === 1) return faceIndex === 2 ? 34 : faceIndex === 3 ? 2 : 33;
+    if (id === 4 && (faceIndex === 2 || faceIndex === 3)) return 35;
+    return Math.max(0, Math.min(127, id));
+  }
+
+  function atlasUvForFace(tileId: number, point: readonly number[], faceIndex: number): [number, number] {
+    const columns = 8, rows = 16, tileSize = 64, inset = 1;
+    let localU: number, localV: number;
+    if (faceIndex === 2 || faceIndex === 3) { localU = point[0]; localV = point[2]; }
+    else if (faceIndex === 0 || faceIndex === 1) { localU = point[2]; localV = 1 - point[1]; }
+    else { localU = point[0]; localV = 1 - point[1]; }
+    const col = tileId % columns, row = Math.floor(tileId / columns);
+    const px = col * tileSize + inset + localU * (tileSize - inset * 2);
+    const py = row * tileSize + inset + localV * (tileSize - inset * 2);
+    return [px / (columns * tileSize), py / (rows * tileSize)];
   }
 
   function getWorldBlock(x: number, y: number, z: number): number {
@@ -190,30 +291,26 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const height = snapshot?.worldHeight || 96;
     const startX = chunk.cx * size, startZ = chunk.cz * size;
     const values: number[] = [];
-    const faces = FACE_DATA;
     for (let y = 0; y < height; y++) {
       for (let z = 0; z < size; z++) {
         for (let x = 0; x < size; x++) {
           const id = chunk.blocks[(y * size + z) * size + x] || 0;
           if (!id) continue;
           const currentIsWater = id >= 32 && id <= 35;
-          const base = paletteColor(id);
-          // Give water/lava their own stronger tint in the experimental palette renderer.
-          if (id >= 32 && id <= 35) { base[0] = 0.10; base[1] = 0.36; base[2] = 0.82; }
-          else if (id === 70 || id === 71 || id === 72 || id === 73) { base[0] = 0.97; base[1] = 0.28; base[2] = 0.055; }
-          for (const face of faces) {
+          const isLava = id === 88 || id === 89;
+          const tint: [number, number, number] = currentIsWater ? [0.53, 0.78, 1.0] : isLava ? [1.0, 0.64, 0.36] : [1, 1, 1];
+          for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
+            const face = FACE_DATA[faceIndex];
             const neighbour = getWorldBlock(startX + x + face.d[0], y + face.d[1], startZ + z + face.d[2]);
             const neighbourIsWater = neighbour >= 32 && neighbour <= 35;
-            // The compatibility WebGPU path uses a deliberately simplified opaque water
-            // material. It still must keep internal water faces hidden and preserve solid
-            // shore faces at water/terrain boundaries.
+            // Keep exposed voxel faces only, but never cull the terrain shore next to water.
             if (currentIsWater ? neighbour !== 0 : (neighbour !== 0 && !neighbourIsWater)) continue;
-            const shade = face.shade;
-            const color = [base[0] * shade, base[1] * shade, base[2] * shade];
+            const tile = tileForBlock(id, faceIndex);
             const worldPoints = face.p.map((point) => [startX + x + point[0], y + point[1], startZ + z + point[2]] as const);
             for (const corner of TRIANGLE_CORNERS) {
               const point = worldPoints[corner];
-              values.push(point[0], point[1], point[2], color[0], color[1], color[2]);
+              const uv = atlasUvForFace(tile, face.p[corner], faceIndex);
+              values.push(point[0], point[1], point[2], uv[0], uv[1], tint[0] * face.shade, tint[1] * face.shade, tint[2] * face.shade);
             }
           }
         }
@@ -238,7 +335,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       vertexBuffer = gpu.device.createBuffer({ size: Math.max(4, Math.ceil(vertices.byteLength / 4) * 4), usage: 0x20 | 0x08 }); // VERTEX | COPY_DST
       gpu.device.queue.writeBuffer(vertexBuffer, 0, vertices);
     }
-    gpuChunks.set(key, { source, vertexBuffer, vertexCount: vertices.length / 6, min: [source.cx * (snapshot.chunkSize), 0, source.cz * snapshot.chunkSize], max: [(source.cx + 1) * snapshot.chunkSize, snapshot.worldHeight, (source.cz + 1) * snapshot.chunkSize] });
+    gpuChunks.set(key, { source, vertexBuffer, vertexCount: vertices.length / 8, min: [source.cx * (snapshot.chunkSize), 0, source.cz * snapshot.chunkSize], max: [(source.cx + 1) * snapshot.chunkSize, snapshot.worldHeight, (source.cz + 1) * snapshot.chunkSize] });
     updateCanvasVisibility();
   }
 
@@ -294,6 +391,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         pass.setVertexBuffer(0, chunk.vertexBuffer);
         pass.draw(chunk.vertexCount, 1, 0, 0);
       }
+      // Clouds share the exact WebGPU depth buffer with blocks, so solid voxels occlude them.
+      if (gpu.cloudBuffer && gpu.cloudVertexCount > 0) {
+        pass.setVertexBuffer(0, gpu.cloudBuffer);
+        pass.draw(gpu.cloudVertexCount, 1, 0, 0);
+      }
       pass.end(); device.queue.submit([command.finish()]);
       lastSubmittedFrame = performance.now();
       updateCanvasVisibility();
@@ -304,7 +406,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
   }
 
-  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; isRendering: () => boolean; getStatus: () => string } = {
+  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; isRendering: () => boolean; getStatus: () => string } = {
     protocolVersion: 2,
     canRender: () => enabled && ready && !failed && !!gpu,
     initialize: (config) => { if (config.protocolVersion !== 2) throw new Error(`Unsupported Voxolith bridge protocol ${config.protocolVersion}`); },
@@ -341,6 +443,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     },
     setVisible: (value) => { pageVisible = value; updateCanvasVisibility(); },
     setFrame: (nextFrame) => { frame = nextFrame; if (enabled && !ready && !failed) void initGpu(); if (ready && enabled) renderFrame(); },
+    setTextureAtlas: (source) => { atlasSource = source; if (gpu) uploadTextureAtlas(source); },
+    setClouds: (transforms) => { uploadCloudGeometry(transforms); },
     isRendering: () => enabled && pageVisible && ready && !failed && gpuChunks.size > 0 && lastSubmittedFrame > 0,
     getStatus: () => initMessage,
     dispose: () => {

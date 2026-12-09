@@ -66,6 +66,10 @@ export type VoxolithHost = {
   setEnabled?: (enabled: boolean) => void;
   /** Current frame data is sent independently of chunk snapshots. */
   setFrame?: (frame: VoxolithCameraFrame) => void;
+  /** Atlas from the exact Three.js block texture canvas; hosts copy it to GPU storage. */
+  setTextureAtlas?: (source: CanvasImageSource) => void;
+  /** Fixed world-space cloud puffs as x,y,z,sx,sy,sz tuples (six floats each). */
+  setClouds?: (clouds: Float32Array) => void;
   isRendering?: () => boolean;
   getStatus?: () => string;
   dispose?: () => void;
@@ -83,9 +87,15 @@ const INIT: VoxolithBridgeInit = {
 let registeredHost: VoxolithHost | null = null;
 let initializedHost: VoxolithHost | null = null;
 let lastHostError = '';
+let latestTextureAtlas: CanvasImageSource | null = null;
+let latestCloudTransforms: Float32Array | null = null;
 export function registerVoxolithHost(host: VoxolithHost | null): void {
   registeredHost = host;
   if (initializedHost !== host) initializedHost = null;
+  try {
+    if (host && latestTextureAtlas) host.setTextureAtlas?.(latestTextureAtlas);
+    if (host && latestCloudTransforms) host.setClouds?.(latestCloudTransforms.slice());
+  } catch { /* optional Voxolith host must not block WebGL boot */ }
 }
 function currentHost(): VoxolithHost | undefined {
   // Prefer a separately bundled upstream Voxolith host if one is injected after Moddcraft
@@ -129,6 +139,14 @@ export function setVoxolithVisible(visible: boolean): void {
 }
 export function setVoxolithEnabled(enabled: boolean): void {
   try { currentHost()?.setEnabled?.(enabled); } catch { /* optional bridge must never block gameplay */ }
+}
+export function setVoxolithTextureAtlas(source: CanvasImageSource): void {
+  latestTextureAtlas = source;
+  try { currentHost()?.setTextureAtlas?.(source); } catch (error) { lastHostError = error instanceof Error ? error.message : String(error); }
+}
+export function setVoxolithClouds(clouds: Float32Array): void {
+  latestCloudTransforms = clouds.slice();
+  try { currentHost()?.setClouds?.(latestCloudTransforms.slice()); } catch (error) { lastHostError = error instanceof Error ? error.message : String(error); }
 }
 export function setVoxolithCameraFrame(frame: VoxolithCameraFrame): void {
   try { currentHost()?.setFrame?.(frame); } catch (error) {

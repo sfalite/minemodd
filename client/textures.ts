@@ -7,6 +7,7 @@ const BLOCK_ATLAS_OVERRIDES: Record<number, string> = {
   33: '#765037', // grass block side (top border painted green)
   34: '#67a94b', // grass block top
   35: '#9b6b3a', // log end grain
+  116: '#2a8fd2', // dedicated WebGPU water atlas tile
 };
 const urlCache = new Map<number, string>();
 
@@ -120,7 +121,20 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
   pixelNoise(ctx, id, base, size, Math.max(2, Math.floor(size / 16)));
 
   const s = size / 16;
-  if (id === 33) {
+  if (id === 116) {
+    // Dedicated water tile for the WebGPU voxel pass; flowing-water IDs 32–35
+    // otherwise collide with the grass/log variants reserved in atlas cells 33–35.
+    ctx.fillStyle = '#2584c8'; ctx.fillRect(0, 0, size, size);
+    pixelNoise(ctx, id + 417, parseHex('#2584c8'), size, Math.max(2, Math.floor(size / 16)));
+    ctx.fillStyle = '#55b7eb';
+    for (let y = 5; y < size; y += 13) {
+      const offset = (y * 7) % 17;
+      ctx.fillRect(offset, y, Math.max(7, size * 0.35), 2);
+      ctx.fillRect(Math.min(size - 5, offset + 26), y + 4, Math.max(5, size * 0.20), 2);
+    }
+    ctx.fillStyle = 'rgba(12,54,120,0.45)';
+    for (let y = 11; y < size; y += 19) ctx.fillRect(0, y, size, 2);
+  } else if (id === 33) {
     // Grass side: lush cap over a layered dirt face, with tiny soil flecks.
     ctx.fillStyle = '#765037'; ctx.fillRect(0, 0, size, size);
     pixelNoise(ctx, id + 331, parseHex('#765037'), size, Math.max(2, Math.floor(size / 32)));
