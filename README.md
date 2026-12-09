@@ -1,25 +1,14 @@
-# Moddcraft Alpha 0.1.50 (C50)
+# Moddcraft Alpha 0.1.51 (C51)
 
-Moddcraft is a modd.io voxel survival project with a Three.js client renderer and an authoritative deterministic simulation.
+## C51: textured WebGPU terrain and fixed-world clouds
 
-## C50: stable chunk swaps and WebGPU/Voxolith bridge
+- The optional WebGPU terrain host samples the exact generated 8×16 pixel-art atlas used by Three.js, including per-face variations for grass and logs. Flowing-water IDs map to dedicated tile 116, with animated-looking pixel ripples, instead of reserved grass/log tiles.
+- Clouds occupy fixed world coordinates rather than translating with the player. Their positions come from deterministic world-space cloud cells.
+- In WebGPU mode, cloud puffs render in the same depth pass as voxel terrain, so roofs and mountains occlude them. In WebGL mode, terrain writes depth before the cloud layer, which is also depth-tested.
+- Three.js/WebGL remains the default renderer and automatic fallback. Press **F8** or use `?webgpu=1` to try the optional WebGPU path.
 
-- Added explicit camera-frustum checks for chunk bounds, hiding solid and water chunk meshes that do not intersect the player's current view. Three.js' own mesh-level frustum culling remains enabled as a tighter second check.
-- Distant off-screen chunks are no longer queued for mesh building until they enter view; a small two-chunk warm ring remains available for quick turns.
-- Chunk mesh jobs prioritize chunks in the current camera frustum.
-- Mesh installation is paced to one chunk per frame and can skip every other frame when the previous frame was already slow.
-- Chunk arrivals no longer force an immediate full shadow-map update. Shadow refreshes use a lower cadence and larger movement threshold.
-- Adaptive chunk distance: 5 chunks for eco quality, 7 for balanced and 8 for high quality; obsolete outer chunks and voxel buffers are unloaded using the tier-specific radius.
-- Raycast candidates for block targeting exclude hidden chunks.
+The bundled WebGPU host is a compatibility renderer speaking the Moddcraft↔Voxolith bridge protocol; the full upstream Voxolith renderer is not vendored into this package.
 
-## Experimental WebGPU path
+## Validation
 
-Press **F8** to enable/disable the optional WebGPU terrain compatibility renderer, or launch with `?webgpu=1`. Three.js/WebGL remains the default and fallback. The experimental path uses the included snapshot-driven native WebGPU terrain host and keeps players, mobs, drops, weather, and UI in the Three.js overlay. Water is simplified to opaque voxel surfaces in this experimental mode. The official upstream Voxolith renderer package itself is not vendored; it still requires a separate Bun/Vite workspace.
-
-## Existing game systems
-
-Includes infinite procedural terrain and biomes, chunk caching and worker meshing with synchronous fallback, water and weather, animals, items and inventory/crafting, drops, death/respawn, first- and third-person views, sounds, adaptive quality, Three.js postprocessing, Rapier, bitECS and the optional Voxolith bridge.
-
-## Validation status
-
-In this environment, all TypeScript files passed syntax-only parsing, JSON manifests parsed, and the ZIP passed its integrity test. The official modd.io SDK build, Security Check and live multiplayer/FPS test were not run here; they must be confirmed after importing the ZIP into modd.io.
+TypeScript syntax, the isolated bridge/host type check, JSON manifests, and ZIP integrity were checked locally. The official modd.io SDK build, Security Check, visual browser testing, and live multiplayer testing were not run in this environment. Import and verify those in the modd.io editor before publishing.
