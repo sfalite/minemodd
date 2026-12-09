@@ -1233,6 +1233,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const chunkViewProjection = new THREE.Matrix4();
   const voxolithFrustum = new THREE.Frustum();
   const voxolithViewProjection = new THREE.Matrix4();
+  const voxolithInverseViewProjection = new THREE.Matrix4();
   const voxolithGpuProjection = new THREE.Matrix4();
   const voxolithFrustumPlanes = new Float32Array(24);
   const voxolithCameraForward = new THREE.Vector3();
@@ -2560,15 +2561,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (sunHeight > -0.04 && sunHeight < 0.25) skyColor.lerp(new THREE.Color(0xffa064), horizonWarmth * (1 - Math.max(0, sunHeight) * 0.5));
     if (raining) skyColor.lerp(stormSky, storm ? 0.48 : 0.26);
     if (lightning) skyColor.lerp(lightningSky, 0.76);
-    const voxolithHostActive = isVoxolithRendering();
-    const voxolithTerrainPrimary = isVoxolithPrimaryRenderer();
-    // The WebGPU canvas is now an opaque foreground scene. Keep a normal sky/cloud fallback
-    // until the host has a valid, current full-scene frame; a merely initialized device must
-    // never make the Three.js clear transparent and cause a black sky.
-    const voxolithFullScenePrimary = voxolithHostActive && voxolithTerrainPrimary;
+    let voxolithHostActive = isVoxolithRendering();
+    let voxolithTerrainPrimary = isVoxolithPrimaryRenderer();
+    // Promotion is atomic: the WebGL scene is hidden only when the WebGPU host has a current,
+    // validated full-scene frame. A merely initialized device, stale frame, or partial host must
+    // never leave a transparent/black canvas behind.
+    let voxolithFullScenePrimary = voxolithHostActive && voxolithTerrainPrimary;
     scene.background = voxolithFullScenePrimary ? null : skyColor;
     renderer.setClearColor(0x000000, voxolithFullScenePrimary ? 0 : 1);
-    blockMaterial.colorWrite = !voxolithTerrainPrimary;
+    blockMaterial.colorWrite = !voxolithFullScenePrimary;
     blockMaterial.depthTest = true;
     blockMaterial.depthWrite = true;
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
@@ -2706,6 +2707,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     pe[10] = 0.5 * pe[10] + 0.5 * pe[11];
     pe[14] = 0.5 * pe[14] + 0.5 * pe[15];
     voxolithViewProjection.multiplyMatrices(voxolithGpuProjection, camera.matrixWorldInverse);
+    voxolithInverseViewProjection.copy(voxolithViewProjection).invert();
     // Keep culling planes fresh even if chunk installation did not run during this frame.
     chunkViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     voxolithFrustum.setFromProjectionMatrix(chunkViewProjection);
@@ -2717,15 +2719,51 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       voxolithFrustumPlanes[offset + 3] = plane.constant;
     }
     if (voxolithBridgeStatus.available) {
+      // Match Voxolith's documented timeOfDay phase (0 midnight, .25 sunrise, .5 noon,
+      // .75 sunset) and classic-sky vocabulary. Values are linear RGB as expected by the host.
+      const atmosphereAngle = (phase - 0.25) * Math.PI * 2;
+      const atmosphereElevation = Math.sin(atmosphereAngle);
+      const normalize3 = (v: [number, number, number]): [number, number, number] => {
+        const length = Math.hypot(v[0], v[1], v[2]) || 1;
+        return [v[0] / length, v[1] / length, v[2] / length];
+      };
+      const mix3 = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [
+        a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
+      ];
+      const smoothAtmosphere = (a: number, b: number, value: number): number => {
+        const t = Math.max(0, Math.min(1, (value - a) / (b - a)));
+        return t * t * (3 - 2 * t);
+      };
+      const atmosphereDay = smoothAtmosphere(-0.12, 0.2, atmosphereElevation);
+      const atmosphereHigh = Math.max(0, Math.min(1, atmosphereElevation * 2));
+      const atmosphereNight = 1 - atmosphereDay;
+      const sunDirection = normalize3([Math.cos(atmosphereAngle) + 0.35, atmosphereElevation * 0.9, 0.5]);
+      const moonDirection = normalize3([-Math.cos(atmosphereAngle) - 0.35, -atmosphereElevation * 0.9, -0.5]);
+      const skyTop = mix3([0.02, 0.03, 0.09], mix3([0.28, 0.3, 0.6], [0.35, 0.55, 0.9], atmosphereHigh), atmosphereDay);
+      const skyHorizon = mix3([0.05, 0.07, 0.16], mix3([0.98, 0.56, 0.34], [0.75, 0.82, 0.92], atmosphereHigh), atmosphereDay);
+      const sunColor = mix3([1.0, 0.58, 0.28], [1.0, 0.96, 0.85], atmosphereHigh);
       const voxolithFrame: VoxolithCameraFrame = {
         viewProjection: new Float32Array(voxolithViewProjection.elements),
+        inverseViewProjection: new Float32Array(voxolithInverseViewProjection.elements),
         frustumPlanes: new Float32Array(voxolithFrustumPlanes),
         cameraPosition: [camera.position.x, camera.position.y, camera.position.z],
         viewportWidth: Math.max(1, window.innerWidth),
         viewportHeight: Math.max(1, window.innerHeight),
         pixelRatio: renderer.getPixelRatio(),
-        daylight,
+        daylight: atmosphereDay,
         sky: [skyColor.r, skyColor.g, skyColor.b],
+        sunDirection,
+        moonDirection,
+        sunColor,
+        moonColor: [0.86, 0.9, 1.0],
+        skyTop,
+        skyHorizon,
+        nightFactor: atmosphereNight,
+        sunIntensity: atmosphereDay,
+        moonIntensity: atmosphereNight * 0.7,
+        cloudCover: storm ? 0.90 : raining ? 0.68 : 0.12,
+        cloudColor: storm ? [0.38, 0.43, 0.51] : raining ? [0.56, 0.62, 0.70] : [0.82, 0.87, 0.94],
+        cloudDrift: storm ? [0.55, 0.32] : raining ? [0.32, 0.16] : [0.10, -0.06],
         timeOfDay: phase,
         tick: state.time,
         raining,
@@ -2736,13 +2774,23 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         cameraUp: [voxolithCameraUp.x, voxolithCameraUp.y, voxolithCameraUp.z],
       };
       setVoxolithCameraFrame(voxolithFrame);
+      // setVoxolithCameraFrame() renders synchronously. Re-check AFTER it: if the fresh GPU
+      // submission failed, restore WebGL's opaque sky and block writes in this very frame.
+      voxolithHostActive = isVoxolithRendering();
+      voxolithTerrainPrimary = isVoxolithPrimaryRenderer();
+      const nowPrimary = voxolithHostActive && voxolithTerrainPrimary;
+      if (nowPrimary !== voxolithFullScenePrimary) {
+        voxolithFullScenePrimary = nowPrimary;
+        scene.background = voxolithFullScenePrimary ? null : skyColor;
+        renderer.setClearColor(0x000000, voxolithFullScenePrimary ? 0 : 1);
+        blockMaterial.colorWrite = !voxolithFullScenePrimary;
+        cloudRoot.visible = !voxolithFullScenePrimary;
+      }
     }
     if (voxolithFullScenePrimary) {
       // The foreground WebGPU canvas now draws terrain, sky, clouds, players, mobs, held items,
       // drops, falling sand, precipitation and hit particles. Skip rendering the hidden Three.js
       // world to avoid doing the same heavy scene work twice per frame.
-    } else if (voxolithHostActive) {
-      renderer.render(scene, camera);
     } else if (!composerFailed) {
       try {
         composer.render(dt);

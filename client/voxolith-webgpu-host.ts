@@ -11,8 +11,10 @@ import type { VoxolithCameraFrame, VoxolithEntitySnapshot, VoxolithHost, Voxolit
 type ChunkRecord = VoxolithSnapshot['chunks'][number];
 type GpuChunk = { source: ChunkRecord; vertexBuffer: any | null; vertexCount: number; min: [number, number, number]; max: [number, number, number] };
 type GpuContext = {
-  gpu: any; adapter: any; device: any; context: any; format: string; pipeline: any;
-  uniformBuffer: any; bindGroup: any; depthTexture: any | null; atlasTexture: any;
+  gpu: any; adapter: any; device: any; context: any; format: string; sceneFormat: string;
+  pipeline: any; skyPipeline: any; postPipeline: any;
+  uniformBuffer: any; bindGroup: any; skyBindGroup: any; postBindGroup: any | null;
+  depthTexture: any | null; sceneColorTexture: any | null; atlasTexture: any;
   atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number;
   sceneBuffer: any | null; sceneBufferCapacity: number; sceneVertexCount: number;
 };
@@ -20,7 +22,17 @@ type GpuContext = {
 const SHADER = /* wgsl */ `
 struct FrameUniforms {
   viewProjection: mat4x4<f32>,
+  inverseViewProjection: mat4x4<f32>,
   skyAndDay: vec4<f32>,
+  sunDirIntensity: vec4<f32>,
+  moonDirIntensity: vec4<f32>,
+  skyTopNight: vec4<f32>,
+  skyHorizonCloud: vec4<f32>,
+  sunColorIntensity: vec4<f32>,
+  moonColorIntensity: vec4<f32>,
+  cloudColorTime: vec4<f32>,
+  cameraPositionStorm: vec4<f32>,
+  viewportWind: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(0) @binding(1) var blockAtlas: texture_2d<f32>;
@@ -53,6 +65,151 @@ struct VertexOut {
   let cloudLight = 0.78 + daylight * 0.22;
   let light = select(select(normalLight, entityLight, isSolidTint), cloudLight, isCloud);
   return vec4<f32>(texel * tint * light, 1.0);
+}
+`;
+
+// Port of the Voxolith engine's classic-sky vocabulary (timeOfDay + classicSky): a directional
+// gradient, blocky sun/moon, night stars and a drifting FBM cloud layer. The upstream WESL module
+// is adapted to this host's WGSL pipeline; see THIRD_PARTY_NOTICES.md for MIT attribution.
+const SKY_SHADER = /* wgsl */ `
+struct FrameUniforms {
+  viewProjection: mat4x4<f32>,
+  inverseViewProjection: mat4x4<f32>,
+  skyAndDay: vec4<f32>,
+  sunDirIntensity: vec4<f32>,
+  moonDirIntensity: vec4<f32>,
+  skyTopNight: vec4<f32>,
+  skyHorizonCloud: vec4<f32>,
+  sunColorIntensity: vec4<f32>,
+  moonColorIntensity: vec4<f32>,
+  cloudColorTime: vec4<f32>,
+  cameraPositionStorm: vec4<f32>,
+  viewportWind: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> frame: FrameUniforms;
+struct SkyVertexOut { @builtin(position) position: vec4<f32> };
+@vertex fn vsMain(@builtin(vertex_index) index: u32) -> SkyVertexOut {
+  var positions = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0)
+  );
+  var out: SkyVertexOut;
+  out.position = vec4<f32>(positions[index], 1.0, 1.0);
+  return out;
+}
+fn hash2(p: vec2<f32>) -> f32 {
+  return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+fn valueNoise2(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = p - i;
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hash2(i);
+  let b = hash2(i + vec2<f32>(1.0, 0.0));
+  let c = hash2(i + vec2<f32>(0.0, 1.0));
+  let d = hash2(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+fn celestialDisc(rd: vec3<f32>, dir: vec3<f32>, radius: f32, cells: f32) -> f32 {
+  let d = normalize(dir);
+  if (dot(rd, d) < 0.8) { return 0.0; }
+  var up = vec3<f32>(0.0, 1.0, 0.0);
+  if (abs(d.y) > 0.95) { up = vec3<f32>(1.0, 0.0, 0.0); }
+  let t1 = normalize(cross(up, d));
+  let t2 = cross(d, t1);
+  let cell = radius / cells;
+  let qu = (floor(dot(rd, t1) / cell) + 0.5) * cell;
+  let qv = (floor(dot(rd, t2) / cell) + 0.5) * cell;
+  return select(0.0, 1.0, qu * qu + qv * qv < radius * radius);
+}
+fn cloudAmount(rd: vec3<f32>) -> f32 {
+  let cloudCover = frame.skyHorizonCloud.w;
+  if (cloudCover <= 0.001) { return 0.0; }
+  let h = max(rd.y, 0.04);
+  var p = rd.xz / h * 1.6 + frame.viewportWind.zw * frame.cloudColorTime.w * 0.02;
+  var n = 0.0;
+  var amp = 0.55;
+  for (var i = 0; i < 3; i = i + 1) {
+    n += valueNoise2(p) * amp;
+    p = p * 2.03 + vec2<f32>(17.1, 9.3);
+    amp *= 0.5;
+  }
+  let edge = 1.0 - cloudCover;
+  let cloud = smoothstep(edge * 0.9 - 0.05, edge * 0.9 + 0.25, n);
+  return max(cloud, smoothstep(0.75, 1.0, cloudCover));
+}
+fn linearToSrgb(v: f32) -> f32 {
+  let c = clamp(v, 0.0, 1.0);
+  return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
+}
+@fragment fn fsMain(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
+  let resolution = max(frame.viewportWind.xy, vec2<f32>(1.0, 1.0));
+  let ndc = vec2<f32>(pixel.x / resolution.x * 2.0 - 1.0, 1.0 - pixel.y / resolution.y * 2.0);
+  let worldH = frame.inverseViewProjection * vec4<f32>(ndc, 1.0, 1.0);
+  let worldFar = worldH.xyz / max(abs(worldH.w), 0.00001);
+  let rd = normalize(worldFar - frame.cameraPositionStorm.xyz);
+  let t = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
+  var col = mix(frame.skyHorizonCloud.xyz, frame.skyTopNight.xyz, smoothstep(0.0, 0.6, max(t, 0.0)));
+  let cloud = cloudAmount(rd);
+  let night = clamp(frame.skyTopNight.w, 0.0, 1.0);
+  let cloudCover = clamp(frame.skyHorizonCloud.w, 0.0, 1.0);
+  let clear = 1.0 - max(cloud, cloudCover * 0.85);
+  if (night > 0.05) {
+    let q = floor(rd * 60.0);
+    let h = fract(sin(dot(q, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
+    let star = select(0.0, 1.0, h > 0.992);
+    col += vec3<f32>(0.9, 0.92, 1.0) * star * night * clear;
+  }
+  let sunDir = frame.sunDirIntensity.xyz;
+  let sunIntensity = clamp(frame.sunDirIntensity.w, 0.0, 1.0);
+  if (sunIntensity > 0.01) {
+    col += frame.sunColorIntensity.xyz * pow(max(dot(rd, normalize(sunDir)), 0.0), 40.0) * sunIntensity * 0.5 * (0.35 + 0.65 * clear);
+    col = mix(col, frame.sunColorIntensity.xyz, celestialDisc(rd, sunDir, 0.1, 4.0) * sunIntensity * clear);
+  }
+  let moonDir = frame.moonDirIntensity.xyz;
+  let moonIntensity = clamp(frame.moonDirIntensity.w, 0.0, 1.0);
+  if (moonIntensity > 0.01) {
+    col += frame.moonColorIntensity.xyz * pow(max(dot(rd, normalize(moonDir)), 0.0), 60.0) * moonIntensity * 0.3 * clear;
+    col = mix(col, frame.moonColorIntensity.xyz, celestialDisc(rd, moonDir, 0.08, 4.0) * moonIntensity * clear);
+  }
+  if (cloud > 0.0) {
+    let lit = 0.85 + 0.25 * max(dot(rd, normalize(sunDir)), 0.0) * sunIntensity;
+    col = mix(col, frame.cloudColorTime.xyz * lit, cloud * smoothstep(-0.02, 0.12, rd.y));
+  }
+  // Storm haze lowers saturation/brightness while retaining a readable horizon.
+  col = mix(col, vec3<f32>(0.30, 0.37, 0.46), clamp(frame.cameraPositionStorm.w, 0.0, 1.0) * 0.20);
+  return vec4<f32>(linearToSrgb(col.r), linearToSrgb(col.g), linearToSrgb(col.b), 1.0);
+}
+`;
+
+// WebGPU post-process: restrained highlight bloom, contrast and vignette. It runs on the
+// compatibility renderer's own offscreen colour texture, so it remains active when WebGPU is primary.
+const POST_SHADER = /* wgsl */ `
+@group(0) @binding(0) var sceneColor: texture_2d<f32>;
+struct FullscreenOut { @builtin(position) position: vec4<f32> };
+@vertex fn vsMain(@builtin(vertex_index) index: u32) -> FullscreenOut {
+  var positions = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0)
+  );
+  var out: FullscreenOut;
+  out.position = vec4<f32>(positions[index], 0.0, 1.0);
+  return out;
+}
+fn bright(c: vec3<f32>) -> vec3<f32> { return max(c - vec3<f32>(0.72), vec3<f32>(0.0)); }
+@fragment fn fsMain(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
+  let size = textureDimensions(sceneColor, 0);
+  let maxCoord = vec2<i32>(i32(size.x) - 1, i32(size.y) - 1);
+  let coord = clamp(vec2<i32>(pixel.xy), vec2<i32>(0, 0), maxCoord);
+  let c = textureLoad(sceneColor, coord, 0).rgb;
+  let left = textureLoad(sceneColor, clamp(coord + vec2<i32>(-2, 0), vec2<i32>(0, 0), maxCoord), 0).rgb;
+  let right = textureLoad(sceneColor, clamp(coord + vec2<i32>(2, 0), vec2<i32>(0, 0), maxCoord), 0).rgb;
+  let up = textureLoad(sceneColor, clamp(coord + vec2<i32>(0, -2), vec2<i32>(0, 0), maxCoord), 0).rgb;
+  let down = textureLoad(sceneColor, clamp(coord + vec2<i32>(0, 2), vec2<i32>(0, 0), maxCoord), 0).rgb;
+  let glow = (bright(left) + bright(right) + bright(up) + bright(down)) * 0.045;
+  let graded = clamp((c - vec3<f32>(0.5)) * 1.07 + vec3<f32>(0.5) + glow, vec3<f32>(0.0), vec3<f32>(1.0));
+  let uv = pixel.xy / max(vec2<f32>(f32(size.x), f32(size.y)), vec2<f32>(1.0, 1.0));
+  let radius = distance(uv, vec2<f32>(0.5)) * 1.4142;
+  let vignette = 1.0 - smoothstep(0.58, 1.0, radius) * 0.15;
+  return vec4<f32>(graded * vignette, 1.0);
 }
 `;
 
@@ -113,6 +270,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let frame: VoxolithCameraFrame | null = null;
   let resizeKey = '';
   let lastSubmittedFrame = 0;
+  // GPU frames do not count as valid merely because queue.submit() returned. Promotion waits
+  // for ordered queue completion; a generation invalidates callbacks after resize/failure/disable.
+  let renderGeneration = 0;
+  let nextSubmissionId = 0;
+  let lastCompletedSubmissionId = 0;
   // Do not promote the experimental canvas until multiple consecutive frames actually
   // draw visible, current chunk geometry. A merely initialized GPU or stale buffer can
   // otherwise cover the working WebGL canvas and produce a black screen.
@@ -127,7 +289,6 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let atlasSource: CanvasImageSource | null = null;
   let cloudTransforms: Float32Array | null = null;
   let currentEntities: VoxolithEntitySnapshot | null = null;
-  let lastSceneBufferBuiltAt = 0;
 
   function hasTerrainGeometry(): boolean {
     for (const chunk of gpuChunks.values()) {
@@ -144,8 +305,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     // A valid scene frame includes sky/cloud/celestial geometry even if the camera currently
     // points above the loaded terrain. Do not make the sky vanish just because zero chunks
     // intersect the current view frustum.
-    const sceneFresh = lastSceneBufferBuiltAt > 0 && performance.now() - lastSceneBufferBuiltAt < 600;
-    const show = enabled && pageVisible && ready && atlasUploaded &&
+    const show = enabled && pageVisible && ready && atlasUploaded && !!gpu?.sceneColorTexture && !!gpu?.depthTexture && !!gpu?.postBindGroup &&
       terrainEverValidated && hasTerrainGeometry() &&
       consecutiveValidFrames >= 3 && lastSubmittedFrame > 0 && frameFresh && !failed;
     canvas.style.display = show ? 'block' : 'none';
@@ -173,9 +333,26 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (!context) throw new Error('The browser could not create a WebGPU canvas context.');
         const format = nav.gpu.getPreferredCanvasFormat();
         context.configure({ device, format, alphaMode: 'opaque' });
-        const shader = device.createShaderModule({ code: SHADER, label: 'Moddcraft Voxolith WebGPU shader' });
-        const pipeline = device.createRenderPipeline({
-          label: 'Moddcraft textured Voxolith-compatible WebGPU terrain',
+        const sceneFormat = 'rgba8unorm';
+        const shader = device.createShaderModule({ code: SHADER, label: 'Moddcraft Voxolith-compatible voxel shader' });
+        const skyShader = device.createShaderModule({ code: SKY_SHADER, label: 'Voxolith classic sky atmosphere (WGSL port)' });
+        const postShader = device.createShaderModule({ code: POST_SHADER, label: 'Moddcraft WebGPU post-processing shader' });
+        // Compilation diagnostics are checked before any WebGPU canvas can be promoted over
+        // the working Three.js renderer. Pipeline creation is async so invalid WGSL/descriptors
+        // reject here and cleanly enter the normal WebGL recovery path instead of drawing black.
+        const moduleEntries: Array<[string, any]> = [
+          ['voxel scene', shader], ['atmosphere sky', skyShader], ['post-processing', postShader],
+        ];
+        const compileMessages = (await Promise.all(moduleEntries.map(async ([name, module]) => {
+          if (typeof module.getCompilationInfo !== 'function') return [];
+          const info = await module.getCompilationInfo();
+          return (info.messages || [])
+            .filter((message: any) => message.type === 'error')
+            .map((message: any) => `${name} WGSL ${message.lineNum || 0}:${message.linePos || 0} ${message.message}`);
+        }))).flat();
+        if (compileMessages.length) throw new Error(`WebGPU shader compilation failed: ${compileMessages.join(' | ')}`);
+        const pipeline = await device.createRenderPipelineAsync({
+          label: 'Moddcraft textured Voxolith-compatible voxel terrain',
           layout: 'auto',
           vertex: { module: shader, entryPoint: 'vsMain', buffers: [{
             arrayStride: 32,
@@ -185,11 +362,24 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
               { shaderLocation: 2, offset: 20, format: 'float32x3' },
             ],
           }] },
-          fragment: { module: shader, entryPoint: 'fsMain', targets: [{ format }] },
+          fragment: { module: shader, entryPoint: 'fsMain', targets: [{ format: sceneFormat }] },
           primitive: { topology: 'triangle-list', cullMode: 'none' },
           depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
         });
-        const uniformBuffer = device.createBuffer({ size: 80, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
+        const skyPipeline = await device.createRenderPipelineAsync({
+          label: 'Moddcraft Voxolith atmosphere background', layout: 'auto',
+          vertex: { module: skyShader, entryPoint: 'vsMain' },
+          fragment: { module: skyShader, entryPoint: 'fsMain', targets: [{ format: sceneFormat }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+        });
+        const postPipeline = await device.createRenderPipelineAsync({
+          label: 'Moddcraft WebGPU highlight bloom and color grade', layout: 'auto',
+          vertex: { module: postShader, entryPoint: 'vsMain' },
+          fragment: { module: postShader, entryPoint: 'fsMain', targets: [{ format }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+        });
+        // FrameUniforms is 18 vec4-sized slots (two matrices plus ten vec4 values).
+        const uniformBuffer = device.createBuffer({ size: 288, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
         // Until the renderer supplies its exact atlas, show a neutral fallback texture.
         let atlasTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x04 | 0x02 });
         device.queue.writeTexture({ texture: atlasTexture }, new Uint8Array([190, 190, 190, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
@@ -199,12 +389,23 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           { binding: 1, resource: atlasTexture.createView() },
           { binding: 2, resource: atlasSampler },
         ] });
-        gpu = { gpu: nav.gpu, adapter, device, context, format, pipeline, uniformBuffer, bindGroup, depthTexture: null, atlasTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0 };
+        const skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uniformBuffer } },
+        ] });
+        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, skyPipeline, postPipeline, uniformBuffer, bindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, sceneColorTexture: null, atlasTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0 };
+        device.addEventListener?.('uncapturederror', (event: any) => {
+          if (gpu?.device !== device || !enabled) return;
+          failed = true; ready = false; renderGeneration++;
+          lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+          const message = event?.error?.message || 'uncaptured WebGPU validation error';
+          initMessage = `WebGPU error; restored Three.js/WebGL fallback (${message}).`;
+          updateCanvasVisibility();
+        });
         if (atlasSource) uploadTextureAtlas(atlasSource);
         if (cloudTransforms) uploadCloudGeometry(cloudTransforms);
         if (currentEntities && frame) uploadSceneGeometry(currentEntities, frame);
         device.lost?.then(() => {
-          failed = true; ready = false; devicePromise = null; consecutiveValidFrames = 0; lastSubmittedFrame = 0;
+          failed = true; ready = false; devicePromise = null; consecutiveValidFrames = 0; lastSubmittedFrame = 0; renderGeneration++;
           initMessage = 'WebGPU device was lost; use Three.js/WebGL or press F8 to retry.';
           disposeGpuBuffers(); updateCanvasVisibility();
         }).catch(() => undefined);
@@ -226,16 +427,20 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   }
 
   function disposeGpuBuffers(): void {
+    renderGeneration++;
     for (const entry of gpuChunks.values()) entry.vertexBuffer?.destroy?.();
     gpuChunks.clear();
     lastSubmittedFrame = 0;
     lastVisibleChunkDrawCount = 0;
     lastVisibleVertexCount = 0;
     if (gpu?.depthTexture) gpu.depthTexture.destroy?.();
+    if (gpu?.sceneColorTexture) gpu.sceneColorTexture.destroy?.();
     if (gpu?.atlasTexture) gpu.atlasTexture.destroy?.();
     if (gpu?.cloudBuffer) gpu.cloudBuffer.destroy?.();
     if (gpu?.sceneBuffer) gpu.sceneBuffer.destroy?.();
-    gpu = gpu ? { ...gpu, depthTexture: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0 } : null;
+    gpu = gpu ? { ...gpu, depthTexture: null, sceneColorTexture: null, postBindGroup: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0 } : null;
+    // Crucial after device loss: same-size canvases must still recreate GPU attachments.
+    resizeKey = '';
   }
 
   function resizeCanvas(): void {
@@ -245,10 +450,25 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const height = Math.max(1, Math.floor(frame.viewportHeight * dpr));
     const key = `${width}x${height}`;
     if (resizeKey === key) return;
+    if (resizeKey) {
+      // Outstanding submissions reference the old offscreen/depth attachments. Ignore their
+      // completion callbacks and require three fresh frames at the new viewport size.
+      renderGeneration++;
+      lastSubmittedFrame = 0;
+      consecutiveValidFrames = 0;
+    }
     resizeKey = key;
     canvas.width = width; canvas.height = height;
     if (gpu.depthTexture) gpu.depthTexture.destroy?.();
+    if (gpu.sceneColorTexture) gpu.sceneColorTexture.destroy?.();
     gpu.depthTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'depth24plus', usage: 0x10 }); // RENDER_ATTACHMENT
+    gpu.sceneColorTexture = gpu.device.createTexture({
+      label: 'Moddcraft WebGPU scene colour', size: { width, height, depthOrArrayLayers: 1 },
+      format: gpu.sceneFormat, usage: 0x10 | 0x04,
+    }); // RENDER_ATTACHMENT | TEXTURE_BINDING
+    gpu.postBindGroup = gpu.device.createBindGroup({ layout: gpu.postPipeline.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: gpu.sceneColorTexture.createView() },
+    ] });
   }
 
   function rebuildBindGroup(): void {
@@ -367,24 +587,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const up = currentFrame.cameraUp || [0, 1, 0];
     const forward = currentFrame.cameraForward || [0, 0, -1];
     const cameraYaw = Math.atan2(forward[0], -forward[2]);
-    const phase = ((currentFrame.timeOfDay || 0) % 1 + 1) % 1;
-    const sunAngle = (phase + 0.25) * Math.PI * 2;
-    const celestialDistance = 82;
-    const sunCenter: [number, number, number] = [
-      cam[0] + Math.cos(sunAngle) * celestialDistance,
-      52 + Math.sin(sunAngle) * 44,
-      cam[2] + Math.sin(sunAngle) * celestialDistance,
-    ];
-    const moonAngle = sunAngle + Math.PI;
-    const moonCenter: [number, number, number] = [
-      cam[0] + Math.cos(moonAngle) * celestialDistance,
-      52 + Math.sin(moonAngle) * 44,
-      cam[2] + Math.sin(moonAngle) * celestialDistance,
-    ];
-    // The sky no longer depends on a black/transparent WebGL clear. Sun and moon are GPU
-    // billboards depth-tested against the voxel world and stay at a distant world direction.
-    appendBillboard(values, sunCenter, 3.0, right, up, [1.0, 0.78, 0.38]);
-    appendBillboard(values, moonCenter, 2.15, right, up, [0.70, 0.80, 1.0]);
+    // The sky atmosphere pass draws the sun and moon from the same time-of-day directions;
+    // don't add the old independent billboards here or the celestial discs would double up.
 
     for (const player of entities.players || []) {
       if (player.dead) {
@@ -539,7 +743,6 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
     if (data.length) gpu.device.queue.writeBuffer(gpu.sceneBuffer, 0, data);
     gpu.sceneVertexCount = data.length / 8;
-    lastSceneBufferBuiltAt = performance.now();
   }
 
   function tileForBlock(id: number, faceIndex: number): number {
@@ -731,7 +934,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   }
 
   function renderFrame(): void {
+    let validationScopeOpen = false;
     if (!gpu || !frame || !snapshot || !enabled || !pageVisible || failed || !atlasUploaded) {
+      renderGeneration++;
       lastSubmittedFrame = 0; consecutiveValidFrames = 0;
       lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       updateCanvasVisibility(); return;
@@ -740,6 +945,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     // an empty snapshot must leave Three.js/WebGL responsible for the visible terrain.
     if (frame.viewProjection.length < 16 || !Array.from(frame.viewProjection).every(Number.isFinite) ||
         !frame.sky.every(Number.isFinite) || !Number.isFinite(frame.daylight)) {
+      renderGeneration++;
       lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       initMessage = 'WebGPU is waiting for a valid camera frame; Three.js/WebGL terrain remains active.';
       updateCanvasVisibility(); return;
@@ -786,31 +992,60 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         visibleVertices += built.vertexCount;
       }
       const hasVisibleTerrain = visibleChunksToDraw.length > 0 && visibleVertices > 0;
-      // Before the first valid terrain frame, keep Three.js visible. Afterwards, permit
-      // sky-only frames and temporary chunk rebuilds without hiding the whole WebGPU canvas.
-      if (!hasVisibleTerrain && !terrainEverValidated) {
-        lastSubmittedFrame = 0; consecutiveValidFrames = 0;
+      // A primary frame must have complete, current terrain for everything intersecting this
+      // view. A partial set of chunks can look like a black/empty world while nearby meshes are
+      // still compiling. Only a genuinely sky-facing camera may use a sky-only primary frame.
+      const cameraForwardY = frame.cameraForward?.[1] ?? 0;
+      const skyOnlyView = cameraForwardY >= 0.82;
+      const visibleTerrainReady = hasVisibleTerrain && !visibleChunkPending;
+      const validatedSkyOnlyFrame = !hasVisibleTerrain && !visibleChunkPending && skyOnlyView && terrainEverValidated;
+      if (!visibleTerrainReady && !validatedSkyOnlyFrame) {
+        renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0;
         lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
-        initMessage = visibleSources === 0
-          ? 'Waiting for a camera-visible terrain chunk; Three.js/WebGL remains active.'
-          : 'Waiting for visible WebGPU chunk meshes; Three.js/WebGL remains active.';
-        scheduleBuildPump(); updateCanvasVisibility(); return;
+        initMessage = visibleChunkPending
+          ? 'Waiting for all camera-visible WebGPU chunks; Three.js/WebGL remains visible to prevent terrain gaps.'
+          : 'No complete camera-visible WebGPU terrain yet; Three.js/WebGL remains visible.';
+        if (visibleSources > 0 || visibleChunkPending) scheduleBuildPump();
+        updateCanvasVisibility(); return;
       }
       if (visibleChunkPending) scheduleBuildPump();
-      const uniformData = new Float32Array(20);
+      if (!gpu.sceneColorTexture || !gpu.depthTexture || !gpu.postBindGroup) {
+        initMessage = 'WebGPU attachments are rebuilding; Three.js/WebGL remains active.';
+        renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0; updateCanvasVisibility(); return;
+      }
+      const uniformData = new Float32Array(72);
       uniformData.set(frame.viewProjection, 0);
-      uniformData.set([frame.sky[0], frame.sky[1], frame.sky[2], frame.daylight], 16);
+      const inverse = frame.inverseViewProjection && frame.inverseViewProjection.length >= 16 && Array.from(frame.inverseViewProjection).every(Number.isFinite)
+        ? frame.inverseViewProjection
+        : new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+      uniformData.set(inverse, 16);
+      uniformData.set([frame.sky[0], frame.sky[1], frame.sky[2], frame.daylight], 32);
+      uniformData.set([...(frame.sunDirection || [0.2, 0.8, 0.4]), frame.sunIntensity ?? frame.daylight], 36);
+      uniformData.set([...(frame.moonDirection || [-0.2, -0.8, -0.4]), frame.moonIntensity ?? 0], 40);
+      uniformData.set([...(frame.skyTop || frame.sky), frame.nightFactor ?? (1 - frame.daylight)], 44);
+      uniformData.set([...(frame.skyHorizon || frame.sky), Math.max(0, Math.min(1, frame.cloudCover ?? 0))], 48);
+      uniformData.set([...(frame.sunColor || [1, 0.92, 0.78]), frame.sunIntensity ?? frame.daylight], 52);
+      uniformData.set([...(frame.moonColor || [0.82, 0.87, 1]), frame.moonIntensity ?? 0], 56);
+      uniformData.set([...(frame.cloudColor || [0.82, 0.87, 0.94]), (frame.tick || 0) / 20], 60);
+      uniformData.set([frame.cameraPosition[0], frame.cameraPosition[1], frame.cameraPosition[2], frame.storm ? 1 : frame.raining ? 0.35 : 0], 64);
+      uniformData.set([canvas.width || frame.viewportWidth, canvas.height || frame.viewportHeight, ...(frame.cloudDrift || [0.1, -0.06])], 68);
       device.queue.writeBuffer(uniformBuffer, 0, uniformData);
-      const command = device.createCommandEncoder({ label: 'Moddcraft WebGPU voxel frame' });
-      const view = context.getCurrentTexture().createView();
-      const pass = command.beginRenderPass({
-        colorAttachments: [{ view, clearValue: {
-          // THREE.Color components are linear; the swapchain's unorm surface expects display
-          // encoded channels. Keeping the linear values directly here made daylight look black.
+      device.pushErrorScope('validation');
+      validationScopeOpen = true;
+      const command = device.createCommandEncoder({ label: 'Moddcraft WebGPU Voxolith atmosphere, voxel scene and post-process' });
+      const sceneView = gpu.sceneColorTexture.createView();
+      // Draw atmosphere first as a full-screen ray background. This uses inverse VP and therefore
+      // follows camera pitch/yaw without needing a sky sphere that can disappear at steep angles.
+      const skyPass = command.beginRenderPass({
+        colorAttachments: [{ view: sceneView, clearValue: {
           r: Math.max(0.08, Math.min(1, linearToSrgb(frame.sky[0]))),
           g: Math.max(0.10, Math.min(1, linearToSrgb(frame.sky[1]))),
           b: Math.max(0.14, Math.min(1, linearToSrgb(frame.sky[2]))), a: 1,
         }, loadOp: 'clear', storeOp: 'store' }],
+      });
+      skyPass.setPipeline(gpu.skyPipeline); skyPass.setBindGroup(0, gpu.skyBindGroup); skyPass.draw(3, 1, 0, 0); skyPass.end();
+      const pass = command.beginRenderPass({
+        colorAttachments: [{ view: sceneView, loadOp: 'load', storeOp: 'store' }],
         depthStencilAttachment: { view: gpu.depthTexture.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
       });
       pass.setPipeline(pipeline); pass.setBindGroup(0, bindGroup);
@@ -818,8 +1053,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         pass.setVertexBuffer(0, chunk.vertexBuffer);
         pass.draw(chunk.vertexCount, 1, 0, 0);
       }
-      // Dynamic scene stream contains sun/moon, voxel characters, held items, drops, falling
-      // sand, impact/death particles and GPU rain. Every object shares the terrain depth buffer,
+      // Dynamic scene stream contains voxel characters, held items, drops, falling sand,
+      // impact/death particles and GPU rain. Every object shares the terrain depth buffer,
       // so entities are actually hidden behind the blocks rather than merely painted on top.
       if (gpu.sceneBuffer && gpu.sceneVertexCount > 0) {
         pass.setVertexBuffer(0, gpu.sceneBuffer);
@@ -830,20 +1065,55 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         pass.setVertexBuffer(0, gpu.cloudBuffer);
         pass.draw(gpu.cloudVertexCount, 1, 0, 0);
       }
-      pass.end(); device.queue.submit([command.finish()]);
-      if (hasVisibleTerrain) {
-        lastVisibleChunkDrawCount = visibleChunksToDraw.length;
-        lastVisibleVertexCount = visibleVertices;
-        terrainEverValidated = true;
-        consecutiveValidFrames = Math.min(3, consecutiveValidFrames + 1);
-      }
-      lastSubmittedFrame = performance.now();
-      // If terrain was validated previously, a sky-only frame is still a successful
-      // full-scene frame; do not reset the promotion counter while the camera points up.
-      if (!terrainEverValidated) consecutiveValidFrames = 0;
-      initMessage = `WebGPU primary compatibility renderer: ${hasVisibleTerrain ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${(gpu.sceneVertexCount || 0).toLocaleString()} entity/sky vertices.`;
+      pass.end();
+      // Final fullscreen post-pass samples the offscreen scene, applies modest highlight bloom,
+      // contrast and a subtle vignette, then writes to the visible WebGPU canvas.
+      const postPass = command.beginRenderPass({
+        colorAttachments: [{ view: context.getCurrentTexture().createView(), clearValue: { r: 0.04, g: 0.06, b: 0.09, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      });
+      postPass.setPipeline(gpu.postPipeline); postPass.setBindGroup(0, gpu.postBindGroup); postPass.draw(3, 1, 0, 0); postPass.end();
+      const generationAtSubmit = renderGeneration;
+      const submissionId = ++nextSubmissionId;
+      const visibleTerrainAtSubmit = hasVisibleTerrain;
+      const visibleChunkCountAtSubmit = visibleChunksToDraw.length;
+      const visibleVertexCountAtSubmit = visibleVertices;
+      const sceneVertexCountAtSubmit = gpu.sceneVertexCount || 0;
+      device.queue.submit([command.finish()]);
+      const validationResult = device.popErrorScope();
+      validationScopeOpen = false;
+      // A successful submit only queues work; it does not prove the GPU finished the scene.
+      // Both validation and queue completion must succeed before this frame can promote WebGPU.
+      void Promise.all([validationResult, device.queue.onSubmittedWorkDone()]).then(([validationError]) => {
+        if (validationError) throw new Error(`WebGPU frame validation failed: ${validationError.message || String(validationError)}`);
+        if (generationAtSubmit !== renderGeneration || submissionId <= lastCompletedSubmissionId ||
+            !enabled || !pageVisible || failed || !gpu || gpu.device !== device) return;
+        lastCompletedSubmissionId = submissionId;
+        if (visibleTerrainAtSubmit) {
+          lastVisibleChunkDrawCount = visibleChunkCountAtSubmit;
+          lastVisibleVertexCount = visibleVertexCountAtSubmit;
+          terrainEverValidated = true;
+          consecutiveValidFrames = Math.min(3, consecutiveValidFrames + 1);
+        }
+        // Previously validated sky-only frames remain valid when the camera faces above the world.
+        if (!terrainEverValidated) consecutiveValidFrames = 0;
+        lastSubmittedFrame = performance.now();
+        initMessage = `WebGPU validated compatibility renderer: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere + GPU post-process active.`;
+        updateCanvasVisibility();
+      }).catch((error) => {
+        if (generationAtSubmit !== renderGeneration || !enabled || !gpu || gpu.device !== device) return;
+        failed = true; ready = false; renderGeneration++;
+        lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+        initMessage = `WebGPU queue completion failed; using Three.js/WebGL (${error instanceof Error ? error.message : String(error)}).`;
+        updateCanvasVisibility();
+      });
+      // This hides WebGPU automatically if its most recent completed frame becomes stale while
+      // a later submission stalls; the working Three.js canvas is then immediately exposed.
       updateCanvasVisibility();
     } catch (error) {
+      if (validationScopeOpen && gpu) {
+        try { void gpu.device.popErrorScope().catch(() => undefined); } catch { /* Best-effort release of a failed frame scope. */ }
+      }
+      renderGeneration++;
       failed = true; lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       initMessage = `WebGPU render failed; reverted to Three.js/WebGL (${error instanceof Error ? error.message : String(error)}).`;
       updateCanvasVisibility();
@@ -886,11 +1156,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const wasEnabled = enabled;
       enabled = value;
       if (!value) {
-        lastSubmittedFrame = 0; consecutiveValidFrames = 0;
+        renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0;
         lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       }
       if (value) {
-        consecutiveValidFrames = 0; lastSubmittedFrame = 0;
+        renderGeneration++; consecutiveValidFrames = 0; lastSubmittedFrame = 0;
         lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
         if (!wasEnabled && failed) {
           disposeGpuBuffers();

@@ -48,6 +48,8 @@ export type VoxolithCameraFrame = {
   /** Frame data is ephemeral. Hosts that queue asynchronous GPU work must copy these arrays. */
   /** Column-major clip-space matrix converted to WebGPU's 0..1 depth range. */
   viewProjection: Float32Array;
+  /** Inverse of viewProjection, used to reconstruct a world-space ray for the atmosphere pass. */
+  inverseViewProjection?: Float32Array;
   frustumPlanes: Float32Array;
   cameraPosition: [number, number, number];
   viewportWidth: number;
@@ -55,6 +57,19 @@ export type VoxolithCameraFrame = {
   pixelRatio: number;
   daylight: number;
   sky: [number, number, number];
+  /** Voxolith timeOfDay/classicSky-compatible atmospheric inputs (linear RGB). */
+  sunDirection?: [number, number, number];
+  moonDirection?: [number, number, number];
+  sunColor?: [number, number, number];
+  moonColor?: [number, number, number];
+  skyTop?: [number, number, number];
+  skyHorizon?: [number, number, number];
+  nightFactor?: number;
+  sunIntensity?: number;
+  moonIntensity?: number;
+  cloudCover?: number;
+  cloudColor?: [number, number, number];
+  cloudDrift?: [number, number];
   timeOfDay?: number;
   tick?: number;
   raining?: boolean;
