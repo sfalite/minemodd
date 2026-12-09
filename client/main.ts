@@ -311,7 +311,7 @@ document.addEventListener('keydown', (event) => {
     webGpuStatusPanel.style.display = webGpuTerrainRequested ? 'block' : 'none';
     if (webGpuTerrainRequested) {
       setVoxolithEnabled(true);
-      webGpuStatusPanel.textContent = 'Starting experimental WebGPU/Voxolith hybrid…\nExperimental full-scene WebGPU/Voxolith-compatible renderer; Three.js remains the fallback.';
+      webGpuStatusPanel.textContent = 'Starting WebGPU preview…\nThree.js stays visible until WebGPU has rendered multiple valid frames with current visible chunks.';
     } else {
       setVoxolithEnabled(false);
       webGpuStatusPanel.textContent = 'WebGPU terrain disabled; Three.js/WebGL active.';
@@ -401,7 +401,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.54 — full-scene WebGPU compatibility renderer';
+profilerPanel.textContent = 'Moddcraft ALPHA.55 — full-scene WebGPU compatibility renderer';
 // The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
 
 let fps = 0;
@@ -447,7 +447,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `ALPHA.54 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.55 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -654,7 +654,7 @@ game.onFrame(({ state }) => {
   const receivedAt = performance.now();
   if (webGpuTerrainRequested && receivedAt - webGpuStatusUpdatedAt > 750) {
     webGpuStatusUpdatedAt = receivedAt;
-    webGpuStatusPanel.textContent = `Experimental WebGPU/Voxolith hybrid\n${getVoxolithHostStatus()}\nTextured Three.js terrain stays enabled for safety. Press F8 to disable the experiment.`;
+    webGpuStatusPanel.textContent = `Experimental WebGPU/Voxolith mode\n${getVoxolithHostStatus()}\nWebGL stays visible until the WebGPU frame and all visible terrain chunks are validated. Press F8 to disable.`;
   }
   const jumpSerial = Number(local.jumpSerial) || 0;
   if (lastSeenJumpSerial < 0) lastSeenJumpSerial = jumpSerial;

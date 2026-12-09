@@ -113,6 +113,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let frame: VoxolithCameraFrame | null = null;
   let resizeKey = '';
   let lastSubmittedFrame = 0;
+  // Do not promote the experimental canvas until multiple consecutive frames actually
+  // draw visible, current chunk geometry. A merely initialized GPU or stale buffer can
+  // otherwise cover the working WebGL canvas and produce a black screen.
+  let consecutiveValidFrames = 0;
   let atlasUploaded = false;
   let lastVisibleChunkDrawCount = 0;
   let lastVisibleVertexCount = 0;
@@ -140,7 +144,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const sceneFresh = lastSceneBufferBuiltAt > 0 && performance.now() - lastSceneBufferBuiltAt < 600;
     const show = enabled && pageVisible && ready && atlasUploaded && currentEntities !== null &&
       !!gpu?.sceneBuffer && gpu.sceneVertexCount > 0 && sceneFresh &&
-      hasTerrainGeometry() && lastSubmittedFrame > 0 && frameFresh && !failed;
+      hasTerrainGeometry() && lastVisibleChunkDrawCount > 0 && lastVisibleVertexCount > 0 &&
+      consecutiveValidFrames >= 3 && lastSubmittedFrame > 0 && frameFresh && !failed;
     canvas.style.display = show ? 'block' : 'none';
   }
 
@@ -197,7 +202,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (cloudTransforms) uploadCloudGeometry(cloudTransforms);
         if (currentEntities && frame) uploadSceneGeometry(currentEntities, frame);
         device.lost?.then(() => {
-          failed = true; ready = false; devicePromise = null;
+          failed = true; ready = false; devicePromise = null; consecutiveValidFrames = 0; lastSubmittedFrame = 0;
           initMessage = 'WebGPU device was lost; use Three.js/WebGL or press F8 to retry.';
           disposeGpuBuffers(); updateCanvasVisibility();
         }).catch(() => undefined);
@@ -259,7 +264,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const width = Math.max(1, Math.floor(Number(anySource.width) || Number(anySource.videoWidth) || 1));
     const height = Math.max(1, Math.floor(Number(anySource.height) || Number(anySource.videoHeight) || 1));
     if (width <= 1 || height <= 1) {
-      atlasUploaded = false; lastSubmittedFrame = 0; updateCanvasVisibility(); return;
+      atlasUploaded = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0; updateCanvasVisibility(); return;
     }
     try {
       const nextTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x04 | 0x02 });
@@ -272,7 +277,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       initMessage = `WebGPU atlas loaded (${width}×${height}); waiting for visible terrain.`;
       updateCanvasVisibility();
     } catch (error) {
-      atlasUploaded = false; lastSubmittedFrame = 0;
+      atlasUploaded = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0;
       initMessage = `WebGPU texture upload failed; Three.js/WebGL remains active (${error instanceof Error ? error.message : String(error)}).`;
       updateCanvasVisibility();
     }
@@ -702,8 +707,33 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return false;
   }
 
+  function hasPrimaryRenderableFrame(): boolean {
+    if (!frame || !snapshot || !atlasUploaded || !hasTerrainGeometry()) return false;
+    const size = snapshot.chunkSize || 8;
+    const height = snapshot.worldHeight || 96;
+    let nonEmptyVisible = 0;
+    for (const [key, source] of chunkMap) {
+      const bounds: GpuChunk = {
+        source, vertexBuffer: null, vertexCount: 0,
+        min: [source.cx * size, 0, source.cz * size],
+        max: [(source.cx + 1) * size, height, (source.cz + 1) * size],
+      };
+      if (frame.frustumPlanes.length >= 24 && !intersectsFrustum(bounds, frame.frustumPlanes)) continue;
+      if (!hasProjectedTerrain(bounds, frame.viewProjection)) continue;
+      const built = gpuChunks.get(key);
+      // A chunk that has not been built yet must never trigger promotion. A stale but
+      // non-empty old mesh may remain visible while its replacement is prepared.
+      if (!built) return false;
+      const sourceIsCurrent = built.source.revision === source.revision && built.source.editSignature === source.editSignature;
+      if (!sourceIsCurrent && (!built.vertexBuffer || built.vertexCount <= 0)) return false;
+      if (built.vertexBuffer && built.vertexCount > 0) nonEmptyVisible++;
+    }
+    return nonEmptyVisible > 0;
+  }
+
   function renderFrame(): void {
     if (!gpu || !frame || !enabled || !pageVisible || failed || !hasTerrainGeometry() || !atlasUploaded) {
+      lastSubmittedFrame = 0; consecutiveValidFrames = 0;
       lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       updateCanvasVisibility(); return;
     }
@@ -711,7 +741,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     // an empty snapshot must leave Three.js/WebGL responsible for the visible terrain.
     if (frame.viewProjection.length < 16 || !Array.from(frame.viewProjection).every(Number.isFinite) ||
         !frame.sky.every(Number.isFinite) || !Number.isFinite(frame.daylight)) {
-      lastSubmittedFrame = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+      lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       initMessage = 'WebGPU is waiting for a valid camera frame; Three.js/WebGL terrain remains active.';
       updateCanvasVisibility(); return;
     }
@@ -720,11 +750,48 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const { device, context, pipeline, uniformBuffer, bindGroup } = gpu;
       visibleChunksToDraw.length = 0;
       let visibleVertices = 0;
-      for (const chunk of gpuChunks.values()) {
-        if (!chunk.vertexBuffer || chunk.vertexCount <= 0) continue;
-        if (frame.frustumPlanes.length >= 24 && !intersectsFrustum(chunk, frame.frustumPlanes)) continue;
-        visibleChunksToDraw.push(chunk);
-        visibleVertices += chunk.vertexCount;
+      let visibleSources = 0;
+      let visibleChunkPending = false;
+      const size = snapshot?.chunkSize || 8;
+      const height = snapshot?.worldHeight || 96;
+      // Readiness is judged against chunks that overlap the actual camera frustum, not
+      // merely any GPU buffer anywhere in the world. Missing/stale visible chunks keep
+      // the proven Three.js renderer visible until their replacements are built.
+      for (const [key, source] of chunkMap) {
+        const bounds: GpuChunk = {
+          source, vertexBuffer: null, vertexCount: 0,
+          min: [source.cx * size, 0, source.cz * size],
+          max: [(source.cx + 1) * size, height, (source.cz + 1) * size],
+        };
+        if (frame.frustumPlanes.length >= 24 && !intersectsFrustum(bounds, frame.frustumPlanes)) continue;
+        if (!hasProjectedTerrain(bounds, frame.viewProjection)) continue;
+        visibleSources++;
+        const built = gpuChunks.get(key);
+        if (!built) {
+          visibleChunkPending = true;
+          markDirty(key);
+          continue;
+        }
+        const sourceIsCurrent = built.source.revision === source.revision && built.source.editSignature === source.editSignature;
+        if (!sourceIsCurrent) {
+          markDirty(key);
+          // Reuse an old non-empty mesh until the replacement is finished. If the old
+          // mesh is empty, keep WebGL active because there is no safe terrain to show.
+          if (!built.vertexBuffer || built.vertexCount <= 0) { visibleChunkPending = true; continue; }
+        }
+        // A correctly built empty/air chunk is ready, not pending. It simply contributes
+        // no draw call; primary promotion still requires at least one visible non-empty mesh.
+        if (!built.vertexBuffer || built.vertexCount <= 0) continue;
+        visibleChunksToDraw.push(built);
+        visibleVertices += built.vertexCount;
+      }
+      if (visibleSources === 0 || visibleChunkPending || visibleChunksToDraw.length === 0 || visibleVertices === 0) {
+        lastSubmittedFrame = 0; consecutiveValidFrames = 0;
+        lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+        initMessage = visibleSources === 0
+          ? 'No verified terrain chunk overlaps the WebGPU camera; Three.js/WebGL remains active.'
+          : 'Waiting for all visible WebGPU chunks to finish building; Three.js/WebGL remains active.';
+        scheduleBuildPump(); updateCanvasVisibility(); return;
       }
       const uniformData = new Float32Array(20);
       uniformData.set(frame.viewProjection, 0);
@@ -763,10 +830,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       lastVisibleChunkDrawCount = visibleChunksToDraw.length;
       lastVisibleVertexCount = visibleVertices;
       lastSubmittedFrame = performance.now();
-      initMessage = `WebGPU full-scene compatibility renderer active: ${lastVisibleChunkDrawCount} visible chunks, ${lastVisibleVertexCount.toLocaleString()} terrain vertices, ${gpu.sceneVertexCount.toLocaleString()} entity/sky vertices, textured atlas and clouds.`;
+      consecutiveValidFrames = Math.min(3, consecutiveValidFrames + 1);
+      initMessage = `WebGPU full-scene compatibility renderer validated: ${lastVisibleChunkDrawCount} visible chunks, ${lastVisibleVertexCount.toLocaleString()} terrain vertices, ${gpu.sceneVertexCount.toLocaleString()} entity/sky vertices, textured atlas and clouds.`;
       updateCanvasVisibility();
     } catch (error) {
-      failed = true; lastSubmittedFrame = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+      failed = true; lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       initMessage = `WebGPU render failed; reverted to Three.js/WebGL (${error instanceof Error ? error.message : String(error)}).`;
       updateCanvasVisibility();
     }
@@ -781,7 +849,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       if (snapshot && snapshot.seed !== next.seed) {
         for (const entry of gpuChunks.values()) entry.vertexBuffer?.destroy?.();
         gpuChunks.clear(); chunkMap.clear(); dirtyQueue.length = 0; dirtySet.clear();
-        lastSubmittedFrame = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+        lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       }
       snapshot = next;
       if (next.entities) currentEntities = next.entities;
@@ -804,10 +872,25 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       updateCanvasVisibility();
     },
     setEnabled: (value) => {
+      const wasEnabled = enabled;
       enabled = value;
-      if (!value) { lastSubmittedFrame = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0; }
-      if (value) { void initGpu(); scheduleBuildPump(); }
-      else { updateCanvasVisibility(); }
+      if (!value) {
+        lastSubmittedFrame = 0; consecutiveValidFrames = 0;
+        lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+      }
+      if (value) {
+        consecutiveValidFrames = 0; lastSubmittedFrame = 0;
+        lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+        if (!wasEnabled && failed) {
+          disposeGpuBuffers();
+          try { gpu?.uniformBuffer?.destroy?.(); gpu?.device?.destroy?.(); } catch { /* Best-effort cleanup before retry. */ }
+          gpu = null; ready = false; failed = false; atlasUploaded = false; devicePromise = null;
+          // Device recovery cleared GPU buffers, not the authoritative snapshot. Requeue all
+          // retained chunks so retry can rebuild instead of waiting forever for a new snapshot.
+          for (const [key, source] of chunkMap) markWithNeighbours(source.cx, source.cz);
+        }
+        void initGpu(); scheduleBuildPump();
+      } else { updateCanvasVisibility(); }
       updateCanvasVisibility();
     },
     setVisible: (value) => { pageVisible = value; updateCanvasVisibility(); },
@@ -822,18 +905,20 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     setTextureAtlas: (source) => { atlasSource = source; if (gpu) uploadTextureAtlas(source); },
     setClouds: (transforms) => { uploadCloudGeometry(transforms); },
     setEntities: (entities) => { currentEntities = entities; },
-    isRendering: () => enabled && pageVisible && ready && !failed && atlasUploaded && hasTerrainGeometry() &&
+    isRendering: () => enabled && pageVisible && ready && !failed && atlasUploaded && hasPrimaryRenderableFrame() &&
+      lastVisibleChunkDrawCount > 0 && lastVisibleVertexCount > 0 && consecutiveValidFrames >= 3 &&
       !!currentEntities && !!gpu?.sceneBuffer && gpu.sceneVertexCount > 0 &&
-      performance.now() - lastSceneBufferBuiltAt < 600 && lastSubmittedFrame > 0 &&
-      performance.now() - lastSubmittedFrame < 600,
+      performance.now() - lastSceneBufferBuiltAt < 900 && lastSubmittedFrame > 0 &&
+      performance.now() - lastSubmittedFrame < 900,
     // This adapter handles the visible world/sky/cloud/entity pass. The upstream Voxolith
     // package itself still is not vendored; this local WebGPU host follows its snapshot contract.
-    isPrimaryRenderer: () => enabled && pageVisible && ready && !failed && atlasUploaded && hasTerrainGeometry() && !!currentEntities &&
-      !!gpu?.sceneBuffer && gpu.sceneVertexCount > 0 && performance.now() - lastSceneBufferBuiltAt < 600 &&
-      lastSubmittedFrame > 0 && performance.now() - lastSubmittedFrame < 600,
+    isPrimaryRenderer: () => enabled && pageVisible && ready && !failed && atlasUploaded && hasPrimaryRenderableFrame() &&
+      lastVisibleChunkDrawCount > 0 && lastVisibleVertexCount > 0 && consecutiveValidFrames >= 3 && !!currentEntities &&
+      !!gpu?.sceneBuffer && gpu.sceneVertexCount > 0 && performance.now() - lastSceneBufferBuiltAt < 900 &&
+      lastSubmittedFrame > 0 && performance.now() - lastSubmittedFrame < 900,
     getStatus: () => {
       const text = initMessage;
-      return text.includes('full-scene compatibility renderer active') ? `${text}\nNative WebGPU compatibility scene is drawing terrain, sky, clouds, entities and effects. Three.js remains the safe fallback; the upstream Voxolith source package is not bundled.` : text;
+      return text.includes('full-scene compatibility renderer validated') ? `${text}\nNative WebGPU compatibility scene has passed visible-chunk/frame checks and is drawing terrain, sky, clouds, entities and effects. Three.js remains the safe fallback; the upstream Voxolith source package is not bundled.` : text;
     },
     dispose: () => {
       enabled = false; updateCanvasVisibility();
