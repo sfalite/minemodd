@@ -237,6 +237,30 @@ function linearToSrgb(value: number): number {
   return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 }
 
+
+/**
+ * WebGPU can be denied to cross-origin iframe content by the embedding page's
+ * Permissions Policy. This helper distinguishes an explicit denial from browsers
+ * that simply do not expose the policy inspection API.
+ */
+function getWebGpuPermissionsPolicyState(): boolean | null {
+  const doc = document as Document & {
+    permissionsPolicy?: { allowsFeature?: (feature: string) => boolean; features?: () => string[] };
+    featurePolicy?: { allowsFeature?: (feature: string) => boolean; features?: () => string[] };
+  };
+  const policy = doc.permissionsPolicy || doc.featurePolicy;
+  if (!policy || typeof policy.allowsFeature !== 'function') return null;
+  try {
+    if (typeof policy.features === 'function') {
+      const features = policy.features();
+      if (Array.isArray(features) && !features.includes('webgpu')) return null;
+    }
+    return policy.allowsFeature('webgpu');
+  } catch {
+    return null;
+  }
+}
+
 export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): VoxolithHost & {
   setEnabled: (enabled: boolean) => void;
   setVisible: (visible: boolean) => void;
@@ -326,23 +350,31 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       let candidateDevice: any = null;
       try {
         const nav = navigator as Navigator & { gpu?: any };
+        const embedded = window.parent !== window;
+        const policyAllowsWebGpu = getWebGpuPermissionsPolicyState();
         if (!window.isSecureContext) {
-          const embedded = window.parent !== window;
-          throw new Error(`WebGPU requires HTTPS or localhost${embedded ? '; this embedded game also depends on the parent frame security policy' : ''}.`);
+          throw new Error(`WebGPU requires a secure context (HTTPS or localhost). Current URL scheme: ${window.location.protocol}${embedded ? '; this game is also embedded in an iframe' : ''}. Three.js/WebGL remains active.`);
+        }
+        if (policyAllowsWebGpu === false) {
+          throw new Error('The browser reports that Permissions Policy blocks WebGPU in this frame. The parent iframe controlled by modd.io must grant allow="webgpu"; a script inside the game cannot override that permission. Open the game in a top-level tab or ask the platform to allow WebGPU for embedded games.');
         }
         if (!nav.gpu || typeof nav.gpu.requestAdapter !== 'function') {
-          const embedded = window.parent !== window;
-          throw new Error(`navigator.gpu is not exposed by this browser context${embedded ? ' (the modd.io iframe may not have WebGPU permission)' : ''}. Check WebGPU browser/device support and hardware acceleration; Three.js/WebGL remains available.`);
+          const policyHint = embedded
+            ? (policyAllowsWebGpu === true ? ' The frame policy reports webgpu allowed, so check Edge hardware acceleration, edge://gpu, browser version and GPU driver.' : ' Because this is an embedded game, the parent iframe may not grant allow="webgpu". The game source cannot add that parent permission.')
+            : ' Check browser version, hardware acceleration and the browser GPU diagnostics page.';
+          throw new Error(`navigator.gpu is not exposed by this browser context.${policyHint} Three.js/WebGL remains available.`);
         }
 
-        // Some browsers expose WebGPU but return null for a high-performance request
-        // (for example, with a hybrid GPU, power-saving mode or restricted embedded context).
-        // Retry with default/low-power and a fallback adapter before giving up.
+        // Prefer core WebGPU, but try Compatibility Mode as an additional path for older
+        // or restricted adapters. Unsupported featureLevel options are caught and skipped.
         const adapterAttempts: Array<{ label: string; options?: Record<string, unknown> }> = [
           { label: 'high-performance adapter', options: { powerPreference: 'high-performance' } },
           { label: 'default adapter' },
           { label: 'low-power adapter', options: { powerPreference: 'low-power' } },
-          { label: 'fallback adapter', options: { forceFallbackAdapter: true } },
+          { label: 'compatibility-mode adapter', options: { featureLevel: 'compatibility' } },
+          { label: 'compatibility + low-power adapter', options: { featureLevel: 'compatibility', powerPreference: 'low-power' } },
+          { label: 'compatibility + high-performance adapter', options: { featureLevel: 'compatibility', powerPreference: 'high-performance' } },
+          { label: 'legacy fallback adapter', options: { forceFallbackAdapter: true } },
         ];
         const adapterFailures: string[] = [];
         let adapter: any = null;
@@ -372,7 +404,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           }
         }
         if (!adapter || !device) {
-          throw new Error(`No WebGPU adapter/device could be initialized. ${adapterFailures.join(' | ')}`);
+          const iframeHint = embedded && policyAllowsWebGpu !== true
+            ? ' This is an embedded game and the adapter requests all returned null; the likely platform-level fix is granting allow="webgpu" on the parent modd.io iframe. The child game cannot grant it itself.'
+            : '';
+          throw new Error(`No WebGPU adapter/device could be initialized. ${adapterFailures.join(' | ')}${iframeHint} Check hardware acceleration and the browser GPU diagnostics page. Three.js/WebGL remains active.`);
         }
 
         const context = (canvas as any).getContext('webgpu');
@@ -1184,7 +1219,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; setEntities: (entities: VoxolithEntitySnapshot) => void; isRendering: () => boolean; isPrimaryRenderer: () => boolean; getStatus: () => string } = {
     protocolVersion: 2,
-    canRender: () => enabled && ready && !failed && !!gpu,
+    // Availability means the host can accept frame/snapshot data while initialization is
+    // pending. Requiring `ready` here starved the renderer of initial chunks and camera frames
+    // until its next poll; primary-renderer checks below still require a validated GPU frame.
+    canRender: () => enabled && !failed && !!((navigator as Navigator & { gpu?: unknown }).gpu) && window.isSecureContext,
     initialize: (config) => { if (config.protocolVersion !== 2) throw new Error(`Unsupported Voxolith bridge protocol ${config.protocolVersion}`); },
     consumeSnapshot: (next) => {
       if (!enabled || failed) return;

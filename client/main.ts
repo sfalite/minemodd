@@ -41,9 +41,26 @@ let webGpuStatusUpdatedAt = -10000;
 let voxolithHostInitialized = false;
 const webGpuStatusPanel = document.createElement('div');
 webGpuStatusPanel.id = 'moddcraft-webgpu-status';
-webGpuStatusPanel.style.cssText = 'position:fixed;right:12px;top:118px;z-index:99990;max-width:min(360px,90vw);padding:8px 10px;border:1px solid #80cfff88;border-radius:6px;background:#06121eee;color:#e8f8ff;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;display:none;';
-webGpuStatusPanel.textContent = 'WebGPU/Voxolith experimental hybrid renderer';
+webGpuStatusPanel.style.cssText = 'position:fixed;right:12px;top:118px;z-index:99990;max-width:min(430px,92vw);padding:9px 10px;border:1px solid #80cfff88;border-radius:6px;background:#06121eee;color:#e8f8ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;display:none;box-shadow:0 4px 18px #0007;';
+const webGpuStatusText = document.createElement('div');
+webGpuStatusText.textContent = 'WebGPU/Voxolith experimental hybrid renderer';
+const webGpuRetryButton = document.createElement('button');
+webGpuRetryButton.type = 'button';
+webGpuRetryButton.textContent = 'Tentar WebGPU novamente';
+webGpuRetryButton.style.cssText = 'display:block;margin-top:7px;padding:5px 8px;border:1px solid #80cfff99;border-radius:4px;background:#123047;color:#e8f8ff;font:inherit;font-weight:700;pointer-events:auto;cursor:pointer;';
+webGpuStatusPanel.append(webGpuStatusText, webGpuRetryButton);
 document.body.appendChild(webGpuStatusPanel);
+function setWebGpuStatusText(message: string): void { webGpuStatusText.textContent = message; }
+function retryWebGpuFromGesture(): void {
+  webGpuTerrainRequested = true;
+  webGpuStatusPanel.style.display = 'block';
+  setWebGpuStatusText('Retrying WebGPU from a user interaction… The WebGL scene remains available until validation completes.');
+  // Toggle off/on so a failed device is fully reset before the user-gesture retry.
+  setVoxolithEnabled(false);
+  setVoxolithEnabled(true);
+  webGpuStatusUpdatedAt = -10000;
+}
+webGpuRetryButton.addEventListener('click', retryWebGpuFromGesture);
 try {
   registerVoxolithHost(createVoxolithWebGpuHost(canvas));
   voxolithHostInitialized = true;
@@ -55,11 +72,15 @@ try {
   if (webGpuPreference !== '0') {
     webGpuTerrainRequested = true;
     webGpuStatusPanel.style.display = 'block';
-    webGpuStatusPanel.textContent = 'Checking WebGPU access… Three.js stays visible until WebGPU terrain is validated.';
+    setWebGpuStatusText('Checking WebGPU access… Three.js stays visible until WebGPU terrain is validated.');
     setVoxolithEnabled(true);
   }
 } catch (error) {
   // Optional WebGPU host must never prevent the regular WebGL game from starting.
+  webGpuStatusPanel.style.display = 'block';
+  setWebGpuStatusText(`WebGPU host could not start: ${error instanceof Error ? error.message : String(error)}. Three.js/WebGL remains active.`);
+  webGpuRetryButton.disabled = true;
+  webGpuRetryButton.style.opacity = '0.55';
   console.warn('Moddcraft: experimental WebGPU host could not be registered; using WebGL.', error);
 }
 
@@ -317,10 +338,10 @@ document.addEventListener('keydown', (event) => {
     webGpuStatusPanel.style.display = webGpuTerrainRequested ? 'block' : 'none';
     if (webGpuTerrainRequested) {
       setVoxolithEnabled(true);
-      webGpuStatusPanel.textContent = 'Starting WebGPU preview…\nThree.js stays visible until WebGPU has rendered multiple valid frames with current visible chunks.';
+      setWebGpuStatusText('Starting WebGPU preview…\nThree.js stays visible until WebGPU has rendered multiple valid frames with current visible chunks.');
     } else {
       setVoxolithEnabled(false);
-      webGpuStatusPanel.textContent = 'WebGPU terrain disabled; Three.js/WebGL active.';
+      setWebGpuStatusText('WebGPU terrain disabled; Three.js/WebGL active.');
     }
     webGpuStatusUpdatedAt = -10000;
     return;
@@ -407,7 +428,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.58 — WebGPU adapter recovery and advanced terrain';
+profilerPanel.textContent = 'Moddcraft ALPHA.60 — WebGPU embedding diagnostics and retry';
 // The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
 
 let fps = 0;
@@ -453,7 +474,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `ALPHA.58 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.60 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -660,7 +681,7 @@ game.onFrame(({ state }) => {
   const receivedAt = performance.now();
   if (webGpuTerrainRequested && receivedAt - webGpuStatusUpdatedAt > 750) {
     webGpuStatusUpdatedAt = receivedAt;
-    webGpuStatusPanel.textContent = `Experimental WebGPU/Voxolith mode\n${getVoxolithHostStatus()}\nWebGL stays visible until the WebGPU frame and all visible terrain chunks are validated. Press F8 to disable.`;
+    setWebGpuStatusText(`Experimental WebGPU/Voxolith mode\n${getVoxolithHostStatus()}\nWebGL stays visible until the WebGPU frame and all visible terrain chunks are validated. Use the button to retry; F8 toggles WebGPU.`);
   }
   const jumpSerial = Number(local.jumpSerial) || 0;
   if (lastSeenJumpSerial < 0) lastSeenJumpSerial = jumpSerial;
