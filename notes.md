@@ -1,3 +1,8 @@
-C55 notes
+Moddcraft Alpha 0.1.56 (C56)
 
-Experimental full-scene WebGPU compatibility host. Renders current terrain chunks, sky, world-anchored clouds, sun/moon, player/mob proxies, held items, drops, falling sand, rain, and combat/death particles. Terrain atlas and scene stream arrive through the Voxolith bridge protocol. Three.js is kept as the safe fallback until the complete upstream Voxolith renderer can be bundled with its required Bun/Vite build setup and validated in Modd.io.
+- Corrected WebGPU atlas rows to match the shared 8×21 texture atlas.
+- Uses conservative camera/frustum culling for steep pitch angles, preserving sky frames after terrain has been validated.
+- Expanded world content with redwood forest, wolf/deer mobs, tuff, dripstone, sculk, glow lichen, amethyst clusters, beetroot and related item metadata/textures.
+- Three.js/WebGL remains the safe fallback. The upstream Voxolith renderer package is not bundled; the local WebGPU compatibility host follows its snapshot bridge.
+- Local checks performed: TypeScript syntax for implementation files, isolated types for worldgen/mesh/textures/bridge/host, deterministic chunk generation across positive/negative coordinates, JSON validation and ZIP integrity.
+- Not verified here: official Modd.io build, Security Check, or published multiplayer runtime.

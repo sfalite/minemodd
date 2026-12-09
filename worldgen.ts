@@ -87,6 +87,25 @@ export const FROST_BERRY_ITEM = 108;
 export const LAVA_GEM_ITEM = 109;
 export const MOSSY_MARBLE_BLOCK = 110;
 export const DRIED_MUD_BLOCK = 111;
+export const TUFF_BLOCK = 144;
+export const TUFF_BRICKS_BLOCK = 145;
+export const REDWOOD_LOG_BLOCK = 146;
+export const REDWOOD_PLANKS_ITEM = 147;
+export const DRIPSTONE_BLOCK = 148;
+export const POINTED_DRIPSTONE_BLOCK = 149;
+export const MANGROVE_ROOTS_BLOCK = 150;
+export const GLOW_LICHEN_BLOCK = 151;
+export const SCULK_BLOCK = 152;
+export const SCULK_SENSOR_BLOCK = 153;
+export const SUSPICIOUS_SAND_BLOCK = 154;
+export const CHISELED_STONE_BLOCK = 155;
+export const COPPER_GRATE_BLOCK = 156;
+export const BEETROOT_ITEM = 157;
+export const BEETROOT_SEEDS_ITEM = 158;
+export const AMETHYST_CLUSTER_BLOCK = 159;
+export const DEER_ANTLER_ITEM = 160;
+export const WOLF_PELT_ITEM = 161;
+export const REDWOOD_LEAVES_BLOCK = 162;
 export const SEA_LEVEL = 8;
 export const LAKE_LEVEL = 8;
 
@@ -156,7 +175,7 @@ function valueNoise3D(seed: number, x: number, y: number, z: number, sx: number,
   return lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz);
 }
 
-export type TerrainBiome = 'desert' | 'plains' | 'forest' | 'snow' | 'beach' | 'swamp' | 'savanna' | 'badlands' | 'taiga' | 'meadow' | 'volcanic' | 'birch_forest' | 'cherry_grove' | 'mushroom_fields' | 'alpine' | 'tropical_forest' | 'salt_flats' | 'bamboo_jungle' | 'glacier' | 'flower_fields';
+export type TerrainBiome = 'desert' | 'plains' | 'forest' | 'snow' | 'beach' | 'swamp' | 'savanna' | 'badlands' | 'taiga' | 'meadow' | 'volcanic' | 'birch_forest' | 'cherry_grove' | 'mushroom_fields' | 'alpine' | 'tropical_forest' | 'salt_flats' | 'bamboo_jungle' | 'glacier' | 'flower_fields' | 'redwood_forest';
 
 export function isWaterBlockType(type: number): boolean {
   return type === WATER_BLOCK || type === FLOWING_WATER_75_BLOCK || type === FLOWING_WATER_50_BLOCK || type === FLOWING_WATER_25_BLOCK;
@@ -365,6 +384,7 @@ export function terrainBiome(seed: number, x: number, z: number, height: number)
   if (temperature > 0.18 && moisture < -0.12 && salt > 0.45 && height <= 12 && spawnDistance > 22) return 'salt_flats';
   if (temperature > 0.14 && moisture < -0.12 && badlands > 0.04 && height > 7) return 'badlands';
   if (spawnDistance > 20 && moisture > 0.05 && moisture < 0.46 && fungal > 0.51 && height >= 8 && height < 17) return 'mushroom_fields';
+  if (spawnDistance > 32 && temperature > -0.10 && temperature < 0.22 && moisture > 0.18 && moisture < 0.50 && height >= 12 && height < 24 && fungal < -0.20) return 'redwood_forest';
   if (temperature > 0.20 && moisture > 0.38 && height < 20) return 'tropical_forest';
   if (moisture > 0.30 && height < 15 && temperature > -0.12) return 'swamp';
   if (moisture > 0.26 && temperature < 0.16 && height < 19) return 'birch_forest';
@@ -401,7 +421,8 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         const sandyBiome = biome === 'desert' || biome === 'beach' || biome === 'savanna' || biome === 'badlands' || biome === 'salt_flats';
         if (y === 0) type = BEDROCK_BLOCK;
         else if (y === h) {
-          if (underwater) type = SAND_BLOCK;
+          if (biome === 'desert' && hash01(seed, x, y, z, 601) < 0.012) type = SUSPICIOUS_SAND_BLOCK;
+          else if (underwater) type = SAND_BLOCK;
           else if (biome === 'salt_flats') type = LIMESTONE_BLOCK;
           else if ((biome === 'forest' || biome === 'swamp' || biome === 'tropical_forest') && hash01(seed, x, y, z, 222) < 0.12) type = MOSS_BLOCK;
           else if (biome === 'alpine' || biome === 'glacier') type = hash01(seed, x, y, z, 235) < 0.32 ? MARBLE_BLOCK : SNOW_BLOCK;
@@ -437,6 +458,10 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         else if (y >= 3 && y < h - 3 && valueNoise3D(seed, x, y, z, 6, 3, 6, 102) > 0.34 && hash01(seed, x, y, z, 103) < 0.09) type = IRON_ORE_BLOCK;
         else if (y >= 3 && y < h - 3 && y <= 12 && hash01(seed, x, y, z, 106) < 0.0035) type = MOSSY_STONE_BLOCK;
         else if (y >= 3 && y < h - 3 && hash01(seed, x, y, z, 31) > 0.988) type = COAL_ORE_BLOCK;
+        else if (y >= 5 && y < h - 3 && y <= 15 && type === STONE_BLOCK && hash01(seed, x, y, z, 602) < 0.13) type = TUFF_BLOCK;
+        else if (y >= 4 && y < h - 3 && y <= 12 && type === STONE_BLOCK && hash01(seed, x, y, z, 603) < 0.045) type = DRIPSTONE_BLOCK;
+        else if (y >= 4 && y < h - 3 && y <= 10 && type === STONE_BLOCK && hash01(seed, x, y, z, 604) < 0.032) type = SCULK_BLOCK;
+        else if (y >= 5 && y < h - 3 && y <= 12 && type === AMETHYST_ORE_BLOCK && hash01(seed, x, y, z, 605) < 0.16) type = AMETHYST_CLUSTER_BLOCK;
         if (y >= 3 && y < h - 3) {
           const caveWide = valueNoise3D(seed, x, y, z, 8, 4, 8, 41);
           const caveFine = valueNoise3D(seed, x, y, z, 4, 3, 4, 42);
@@ -444,6 +469,8 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
           // Fine tunnels and rarer broader chambers add underground variation without opening caves onto the surface.
           if ((caveWide > 0.58 && caveFine > 0.24) || (cavePocket > 0.74 && caveFine > 0.02)) {
             if (y <= 5 && biome === 'volcanic' && hash01(seed, x, y, z, 273) < 0.28) blocks[localIndex(lx, y, lz)] = LAVA_BLOCK;
+            else if (hash01(seed, x, y, z, 606) < 0.025) blocks[localIndex(lx, y, lz)] = GLOW_LICHEN_BLOCK;
+            else if (y <= 13 && hash01(seed, x, y, z, 607) < 0.012) blocks[localIndex(lx, y, lz)] = POINTED_DRIPSTONE_BLOCK;
             continue;
           }
         }
@@ -464,11 +491,11 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const roll = hash01(seed, x, 0, z, 73);
       // Dry deserts/badlands have cacti; biome-specific groves receive denser or distinct tree silhouettes.
       if (biome === 'desert' || biome === 'badlands' || biome === 'beach' || biome === 'volcanic' || biome === 'salt_flats') continue;
-      const chance = biome === 'tropical_forest' ? 0.115 : biome === 'forest' ? 0.075 : biome === 'birch_forest' ? 0.062 : biome === 'taiga' ? 0.048 : biome === 'swamp' ? 0.035 : biome === 'cherry_grove' ? 0.036 : biome === 'mushroom_fields' ? 0.020 : biome === 'savanna' ? 0.009 : biome === 'meadow' ? 0.008 : biome === 'snow' || biome === 'alpine' ? 0.010 : 0.014;
+      const chance = biome === 'redwood_forest' ? 0.085 : biome === 'tropical_forest' ? 0.115 : biome === 'forest' ? 0.075 : biome === 'birch_forest' ? 0.062 : biome === 'taiga' ? 0.048 : biome === 'swamp' ? 0.035 : biome === 'cherry_grove' ? 0.036 : biome === 'mushroom_fields' ? 0.020 : biome === 'savanna' ? 0.009 : biome === 'meadow' ? 0.008 : biome === 'snow' || biome === 'alpine' ? 0.010 : 0.014;
       if (roll >= chance) continue;
-      const treeLog = biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LOG_BLOCK : biome === 'swamp' ? MANGROVE_LOG_BLOCK : biome === 'savanna' ? ACACIA_LOG_BLOCK : biome === 'cherry_grove' ? CHERRY_LOG_BLOCK : LOG_BLOCK;
-      const treeLeaves = biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LEAVES_BLOCK : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK : biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
-      const trunkHeight = 4 + Math.floor(hash01(seed, x, 0, z, 74) * (biome === 'tropical_forest' || biome === 'bamboo_jungle' ? 8 : biome === 'snow' || biome === 'taiga' || biome === 'alpine' || biome === 'glacier' ? 5 : biome === 'cherry_grove' ? 3 : 4));
+      const treeLog = biome === 'redwood_forest' ? REDWOOD_LOG_BLOCK : biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LOG_BLOCK : biome === 'swamp' ? MANGROVE_LOG_BLOCK : biome === 'savanna' ? ACACIA_LOG_BLOCK : biome === 'cherry_grove' ? CHERRY_LOG_BLOCK : LOG_BLOCK;
+      const treeLeaves = biome === 'redwood_forest' ? REDWOOD_LEAVES_BLOCK : biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LEAVES_BLOCK : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK : biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
+      const trunkHeight = 4 + Math.floor(hash01(seed, x, 0, z, 74) * (biome === 'redwood_forest' ? 13 : biome === 'tropical_forest' || biome === 'bamboo_jungle' ? 8 : biome === 'snow' || biome === 'taiga' || biome === 'alpine' || biome === 'glacier' ? 5 : biome === 'cherry_grove' ? 3 : 4));
       for (let dy = 1; dy <= trunkHeight; dy++) {
         const y = h + dy;
         const lx = x - startX, lz = z - startZ;

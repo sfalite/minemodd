@@ -1,14 +1,11 @@
-Moddcraft Alpha 0.1.55 (C55) — experimental full-scene WebGPU compatibility renderer
+Moddcraft Alpha 0.1.56 (C56) — WebGPU camera stability, expanded block atlas and new world content
 
-- Added WebGPU scene geometry for players, mobs, held items, drops, falling sand, rain, sun/moon, critical-hit, block-break, and death particles.
-- Streams dynamic entity state each frame, separate from lower-frequency revisioned chunk snapshots.
-- Reuses the existing pixel-art atlas for voxel surfaces and item blocks.
-- Keeps the sky visible in the WebGPU canvas and draws clouds with the same depth buffer as voxel geometry.
-- Only promotes the WebGPU host to the primary scene when the atlas, current frame, entity stream, and non-empty terrain meshes are ready.
-- Rebuilds changed GPU chunks before swapping buffers, retaining the last valid mesh while a replacement is prepared.
-- Uses the actual world fluid IDs (32/72/73/74) and partial voxel heights for flowing water rather than confusing reserved atlas cells 33–35 with water.
-- Preserves Three.js/WebGL as default and fallback.
-- Honest limitation: this is the bundled WebGPU compatibility host, not the full upstream Voxolith renderer source.
+- WebGPU compatibility renderer uses the same 8×21 atlas as Three.js, including corrected UV row mapping for added blocks/items.
+- Avoids false-negative culling when the camera looks sharply upward/downward; after a valid terrain frame, sky-only views remain visible instead of blanking the scene.
+- Keeps the current chunk mesh visible while replacements are built; terrain, water, and entity streams remain separate and revisioned.
+- Adds biome-aware wolf and deer mobs, redwood forest material, tuff/tuff bricks, dripstone, mangrove roots, glow lichen, sculk, suspicious sand, chiseled stone, copper grate, amethyst clusters, beetroot and seeds.
+- Uses distinctive procedural pixel textures and special silhouettes for lichen, pointed dripstone, amethyst clusters, and the new redwood/tuff materials.
+- Three.js/WebGL remains the recovery fallback. This is a Moddcraft WebGPU compatibility host following the Voxolith bridge protocol; upstream Voxolith source packages are not vendored into this bundle.
 
 Moddcraft Alpha 0.1.53 (C53) — safe hybrid WebGPU/Voxolith and textured terrain fallback
 

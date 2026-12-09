@@ -1,4 +1,10 @@
-# Moddcraft Alpha 0.1.55 (C55)
+# Moddcraft Alpha 0.1.56 (C56)
+
+## C56: WebGPU camera stability and expanded world content
+
+The WebGPU compatibility renderer now uses the full 8×21 texture atlas with matching UV row calculations, preserves sky frames after terrain validation, and avoids conservative frustum false-negatives at nearly vertical camera angles. On supported secure contexts, WebGPU is preferred after its validation gate; Three.js/WebGL remains the recovery fallback.
+
+Added biome-aware wolf and deer mobs, redwood forest materials, tuff and tuff bricks, dripstone, mangrove roots, glow lichen, sculk, suspicious sand, chiseled stone, copper grate, amethyst clusters, beetroot and seeds. New blocks have custom pixel textures and special silhouettes where useful. This remains Moddcraft's WebGPU compatibility host following the Voxolith bridge protocol; upstream Voxolith renderer sources are not vendored into this package.
 
 ## C55: full-scene WebGPU compatibility host
 
