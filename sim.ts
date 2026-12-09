@@ -6,7 +6,7 @@ import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
-import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, type TerrainModifications } from './worldgen.js';
+import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, CLAY_BALL_ITEM, AMETHYST_SHARD_ITEM, SWEET_BERRIES_ITEM, CACTUS_FRUIT_ITEM, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, LIMESTONE_BLOCK, MARBLE_BLOCK, GLOWSTONE_BLOCK, AMBER_ORE_BLOCK, AMBER_ITEM, GLOW_BERRIES_ITEM, BLUE_ORCHID_BLOCK, PINE_CONE_ITEM, BROWN_MUSHROOM_BLOCK, RED_MUSHROOM_BLOCK, FERN_BLOCK, COPPER_INGOT_ITEM, SULFUR_CRYSTAL_ITEM, isWaterBlockType, type TerrainModifications } from './worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK_SIZE = TERRAIN_CHUNK_SIZE;
@@ -71,6 +71,38 @@ const DIAMOND_ORE = 52;
 const COPPER_ORE = 53;
 const DIAMOND = 54;
 const RAW_COPPER = 55;
+const CLAY = CLAY_BLOCK;
+const MUD = MUD_BLOCK;
+const ICE = ICE_BLOCK;
+const BASALT = BASALT_BLOCK;
+const MOSS = MOSS_BLOCK;
+const RED_SAND = RED_SAND_BLOCK;
+const PACKED_DIRT = PACKED_DIRT_BLOCK;
+const AMETHYST_ORE = AMETHYST_ORE_BLOCK;
+const CLAY_BALL = CLAY_BALL_ITEM;
+const AMETHYST_SHARD = AMETHYST_SHARD_ITEM;
+const SWEET_BERRIES = SWEET_BERRIES_ITEM;
+const CACTUS_FRUIT = CACTUS_FRUIT_ITEM;
+const BIRCH_LOG = BIRCH_LOG_BLOCK;
+const BIRCH_LEAVES = BIRCH_LEAVES_BLOCK;
+const PINE_LOG = PINE_LOG_BLOCK;
+const PINE_LEAVES = PINE_LEAVES_BLOCK;
+const FLOWING_WATER_75 = FLOWING_WATER_75_BLOCK;
+const FLOWING_WATER_50 = FLOWING_WATER_50_BLOCK;
+const FLOWING_WATER_25 = FLOWING_WATER_25_BLOCK;
+const LIMESTONE = LIMESTONE_BLOCK;
+const MARBLE = MARBLE_BLOCK;
+const GLOWSTONE = GLOWSTONE_BLOCK;
+const AMBER_ORE = AMBER_ORE_BLOCK;
+const AMBER = AMBER_ITEM;
+const GLOW_BERRIES = GLOW_BERRIES_ITEM;
+const BLUE_ORCHID = BLUE_ORCHID_BLOCK;
+const PINE_CONE = PINE_CONE_ITEM;
+const BROWN_MUSHROOM = BROWN_MUSHROOM_BLOCK;
+const RED_MUSHROOM = RED_MUSHROOM_BLOCK;
+const FERN = FERN_BLOCK;
+const COPPER_INGOT = COPPER_INGOT_ITEM;
+const SULFUR_CRYSTAL = SULFUR_CRYSTAL_ITEM;
 
 type Player = {
   name: string;
@@ -81,6 +113,9 @@ type Player = {
   x: number;
   y: number;
   z: number;
+  spawnX: number;
+  spawnY: number;
+  spawnZ: number;
   vx: number;
   vy: number;
   vz: number;
@@ -139,8 +174,8 @@ type Player = {
 
 type DroppedItem = { id: number; item: number; count: number; body: number; x: number; y: number; z: number; age: number };
 type BlockBreakEvent = { id: number; x: number; y: number; z: number; block: number; time: number };
-type FallingSand = { x: number; y: number; z: number; progress: number };
-type FlowingWater = { x: number; y: number; z: number; distance: number };
+type FallingSand = { x: number; y: number; z: number; progress: number; block: number };
+type FlowingWater = { x: number; y: number; z: number; distance: number; level: number };
 type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken';
 type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; dirX: number; dirZ: number; hp: number; hurtTicks: number; knockbackX: number; knockbackZ: number; nextWanderAt: number; speed: number };
 type AnimalDeathEvent = { eventId: number; animalId: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; time: number };
@@ -440,11 +475,11 @@ function blockAt(blocks: TerrainWorld, x: number, y: number, z: number): number 
 }
 
 function isDecorationBlock(type: number): boolean {
-  return type === YELLOW_FLOWER || type === RED_FLOWER || type === SHORT_GRASS || type === TALL_GRASS || type === TORCH;
+  return type === YELLOW_FLOWER || type === RED_FLOWER || type === SHORT_GRASS || type === TALL_GRASS || type === TORCH || type === BLUE_ORCHID || type === BROWN_MUSHROOM || type === RED_MUSHROOM || type === FERN;
 }
 
 function isNonSolidBlock(type: number): boolean {
-  return type === AIR || type === WATER || isDecorationBlock(type);
+  return type === AIR || isWaterBlockType(type) || isDecorationBlock(type);
 }
 
 function highestBlock(blocks: TerrainWorld, x: number, z: number): number {
@@ -453,6 +488,44 @@ function highestBlock(blocks: TerrainWorld, x: number, z: number): number {
     if (!isNonSolidBlock(type)) return y;
   }
   return 0;
+}
+
+/** Find the same central-clearing spawn style for joins and respawns. The first valid
+ * position is returned (not overwritten by later search radii), with solid ground and
+ * enough vertical clearance, while avoiding other living players. */
+function findSpawnPosition(state: ModdcraftState, ignorePlayerId?: string): { x: number; y: number; z: number } {
+  for (let radius = 0; radius <= 8; radius++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        if (radius > 0 && Math.abs(dx) !== radius && Math.abs(dz) !== radius) continue;
+        const x = dx, z = dz;
+        let feetY = -1;
+        for (let by = WORLD_H - 2; by >= 1; by--) {
+          const support = blockAt(state.blocks, x, by, z);
+          if (isNonSolidBlock(support) || support === LEAVES || support === LOG || support === CACTUS || support === BEDROCK || support === BIRCH_LEAVES || support === BIRCH_LOG || support === PINE_LEAVES || support === PINE_LOG) continue;
+          const candidateY = by + 1;
+          if (!canOccupy(state.blocks, x + 0.5, candidateY, z + 0.5)) continue;
+          feetY = candidateY;
+          break;
+        }
+        if (feetY < 0) continue;
+        const occupied = Object.keys(state.players).sort().some((id) => {
+          if (id === ignorePlayerId) return false;
+          const other = state.players[id];
+          return !!other && !other.dead && Math.abs(other.x - (x + 0.5)) < 1.2 && Math.abs(other.z - (z + 0.5)) < 1.2;
+        });
+        if (!occupied) return { x: x + 0.5, y: feetY, z: z + 0.5 };
+      }
+    }
+  }
+  // Deterministic fallback remains on the central spawn platform, never at the death site.
+  const centerY = Math.max(1, highestBlock(state.blocks, 0, 0) + 1);
+  if (canOccupy(state.blocks, 0.5, centerY, 0.5)) return { x: 0.5, y: centerY, z: 0.5 };
+  // Last-resort vertically clear point in the central region if a player built over spawn.
+  for (let y = WORLD_H - 3; y >= 1; y--) {
+    if (canOccupy(state.blocks, 0.5, y, 0.5)) return { x: 0.5, y, z: 0.5 };
+  }
+  return { x: 0.5, y: WORLD_H - 2, z: 0.5 };
 }
 
 function animalHealth(kind: AnimalKind): number { return kind === 'chicken' ? 2 : 4; }
@@ -746,6 +819,8 @@ function markChunkDirty(state: ModdcraftState, x: number, z: number): void {
   state.blocks.versions = nextVersions;
 }
 
+function isSandLike(type: number): boolean { return type === SAND || type === RED_SAND; }
+
 function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, type: number, scheduleSupportCheck = true): void {
   if (!inside(x, y, z)) return;
   const currentType = blockAt(state.blocks, x, y, z);
@@ -760,18 +835,20 @@ function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, t
   };
   markChunkDirty(state, x, z);
   if (scheduleSupportCheck) {
-    if (type === SAND) scheduleFallingSand(state, x, y, z);
+    if (isSandLike(type)) scheduleFallingSand(state, x, y, z);
     if (isNonSolidBlock(type)) scheduleFallingSand(state, x, y + 1, z);
   }
 }
 
 function scheduleFallingSand(state: ModdcraftState, x: number, y: number, z: number): void {
-  if (y <= 1 || blockAt(state.blocks, x, y, z) !== SAND || !isNonSolidBlock(blockAt(state.blocks, x, y - 1, z))) return;
+  const block = blockAt(state.blocks, x, y, z);
+  if (y <= 1 || !isSandLike(block) || !isNonSolidBlock(blockAt(state.blocks, x, y - 1, z))) return;
   if (state.fallingSand.some((entry) => entry.x === x && entry.y === y && entry.z === z)) return;
-  // A falling block becomes a kinematic visual/entity immediately, so it no longer
-  // acts as an invisible collision support at its original voxel.
-  state.fallingSand = [...state.fallingSand, { x, y, z, progress: 0 }].sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y);
+  // The visual entity carries its own block ID so red-sand pillars keep their material.
+  state.fallingSand = [...state.fallingSand, { x, y, z, progress: 0, block }].sort((a, b) => a.x - b.x || a.z - b.z || b.y - a.y);
   setWorldBlock(state, x, y, z, AIR, false);
+  // Removing a supported segment invalidates the entire column above it, from bottom to top.
+  if (y + 1 < WORLD_H && isSandLike(blockAt(state.blocks, x, y + 1, z))) scheduleFallingSand(state, x, y + 1, z);
 }
 
 function plantSupportDrop(block: number): number {
@@ -798,58 +875,69 @@ function releaseUnsupportedPlants(state: ModdcraftState, world: RapierWorld, x: 
 
 function simulateFallingSand(state: ModdcraftState): void {
   if (state.fallingSand.length === 0) return;
+  // Lower blocks update first, making an entire unsupported column collapse as one
+  // visually coherent cascade. Falling blocks live in this queue until they settle.
   const queued = state.fallingSand.slice().sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y);
-  // The active queue is rebuilt below; clearing it here lets newly queued lower segments
-  // coexist with the progress-updated segments without stale entries overwriting progress.
   state.fallingSand = [];
   const remaining: FallingSand[] = [];
-  // Move each unsupported sand voxel at a fixed, deterministic rate. The renderer
-  // interpolates `progress` every display frame, while block edits land on voxel steps.
   for (const sand of queued) {
-    if (sand.y <= 1) continue;
-    const progress = Math.min(1, (sand.progress || 0) + 0.18); // ~3.6 blocks/second
-    if (progress < 1) {
-      remaining.push({ x: sand.x, y: sand.y, z: sand.z, progress });
+    const x = sand.x, y = sand.y, z = sand.z;
+    const belowY = y - 1;
+    const progress = Math.min(1, (sand.progress || 0) + 0.12); // ~2.4 voxel steps per second
+    if (belowY > 0 && isNonSolidBlock(blockAt(state.blocks, x, belowY, z))) {
+      // Keep falling through air, water and plants. Clear fragile decorations in its path.
+      const belowType = blockAt(state.blocks, x, belowY, z);
+      if (isDecorationBlock(belowType) || belowType === CACTUS) setWorldBlock(state, x, belowY, z, AIR, false);
+      if (progress < 1) {
+        remaining.push({ x, y, z, progress, block: sand.block });
+      } else {
+        // At each voxel boundary, advance the visual entity down one cell. No world block
+        // is placed until support is reached, so no floating/intermediate solid block appears.
+        remaining.push({ x, y: belowY, z, progress: 0, block: sand.block });
+      }
       continue;
     }
-    const below = blockAt(state.blocks, sand.x, sand.y - 1, sand.z);
-    if (isNonSolidBlock(below)) {
-      if (isDecorationBlock(below) || below === CACTUS) setWorldBlock(state, sand.x, sand.y - 1, sand.z, AIR, false);
-      setWorldBlock(state, sand.x, sand.y - 1, sand.z, SAND, false);
-      // If the new voxel is still unsupported, schedule the next smooth segment.
-      scheduleFallingSand(state, sand.x, sand.y - 1, sand.z);
-    } else {
-      // The block settles at its current height when its lower face reaches support.
-      if (blockAt(state.blocks, sand.x, sand.y, sand.z) === AIR) {
-        setWorldBlock(state, sand.x, sand.y, sand.z, SAND, false);
-      } else if (sand.y + 1 < WORLD_H && isNonSolidBlock(blockAt(state.blocks, sand.x, sand.y + 1, sand.z))) {
-        // Another edit may occupy the old coordinate while the falling entity is in flight.
-        // Preserve the sand by settling it on top of that newly placed block instead of losing it.
-        setWorldBlock(state, sand.x, sand.y + 1, sand.z, SAND, false);
+
+    // The sand has reached ground or a solid support. A collision may have been built
+    // where the original column stood while it was falling, so search upward safely.
+    let landY = Math.max(1, y);
+    if (!isNonSolidBlock(blockAt(state.blocks, x, landY, z))) {
+      let found = false;
+      for (let candidate = landY + 1; candidate < WORLD_H - 1; candidate++) {
+        if (isNonSolidBlock(blockAt(state.blocks, x, candidate, z)) && !isNonSolidBlock(blockAt(state.blocks, x, candidate - 1, z))) {
+          landY = candidate; found = true; break;
+        }
       }
+      if (!found) continue;
     }
+    setWorldBlock(state, x, landY, z, sand.block, false);
+    // If the settled voxel now supports another queued sand segment, the next segment
+    // will independently stop on top of it on a later tick.
   }
-  // `scheduleFallingSand` may have appended new segments while processing queued blocks.
-  const all = [...remaining, ...state.fallingSand]
-    .sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y);
+  const all = [...remaining, ...state.fallingSand].sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y);
   const unique = new Map<string, FallingSand>();
-  for (const sand of all) unique.set(`${sand.x},${sand.y},${sand.z}`, sand);
+  for (const sand of all) {
+    const key = `${sand.x},${sand.y},${sand.z}`;
+    const old = unique.get(key);
+    if (!old || sand.progress > old.progress) unique.set(key, sand);
+  }
   state.fallingSand = Array.from(unique.values());
 }
 
-function queueFlowCell(state: ModdcraftState, x: number, y: number, z: number, distance: number): void {
-  if (!inside(x, y, z) || distance > 8) return;
+function queueFlowCell(state: ModdcraftState, x: number, y: number, z: number, distance: number, level: number): void {
+  if (!inside(x, y, z) || distance > 8 || level > 3) return;
   const type = blockAt(state.blocks, x, y, z);
   if (type !== AIR && !isDecorationBlock(type)) return;
   const key = `${x},${y},${z}`;
   const existing = state.flowingWater.find((entry) => `${entry.x},${entry.y},${entry.z}` === key);
   if (existing) {
-    if (distance < existing.distance) {
-      state.flowingWater = state.flowingWater.map((entry) => `${entry.x},${entry.y},${entry.z}` === key ? { ...entry, distance } : entry);
+    if (distance < existing.distance || (distance === existing.distance && level < existing.level)) {
+      state.flowingWater = state.flowingWater.map((entry) => `${entry.x},${entry.y},${entry.z}` === key
+        ? { ...entry, distance: Math.min(entry.distance, distance), level: Math.min(entry.level, level) } : entry);
     }
     return;
   }
-  state.flowingWater = [...state.flowingWater, { x, y, z, distance }];
+  state.flowingWater = [...state.flowingWater, { x, y, z, distance, level }];
 }
 
 function scheduleWaterFlow(state: ModdcraftState, x: number, y: number, z: number): void {
@@ -858,20 +946,22 @@ function scheduleWaterFlow(state: ModdcraftState, x: number, y: number, z: numbe
   const type = blockAt(state.blocks, x, y, z);
   if (type !== AIR && !isDecorationBlock(type)) return;
   const offsets = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
-  if (offsets.some(([dx, dy, dz]) => blockAt(state.blocks, x + dx, y + dy, z + dz) === WATER)) {
-    queueFlowCell(state, x, y, z, 0);
+  const waterOffsets = offsets.filter(([dx, dy, dz]) => isWaterBlockType(blockAt(state.blocks, x + dx, y + dy, z + dz)));
+  if (waterOffsets.length) {
+    const onlyVerticalSource = waterOffsets.some(([dx, dy, dz]) => dx === 0 && dz === 0);
+    queueFlowCell(state, x, y, z, 0, onlyVerticalSource ? 0 : 1);
   }
 }
 
 function simulateWaterFlow(state: ModdcraftState): void {
   // Flow advances in pulses rather than spreading every simulation tick.
-  if (state.flowingWater.length === 0 || state.time % 4 !== 0) return;
+  if (state.flowingWater.length === 0 || state.time % 6 !== 0) return;
   const queued = state.flowingWater.slice().sort((a, b) => a.distance - b.distance || b.y - a.y || a.x - b.x || a.z - b.z);
   const next = new Map<string, FlowingWater>();
   const keep = (entry: FlowingWater) => {
     const key = `${entry.x},${entry.y},${entry.z}`;
     const old = next.get(key);
-    if (!old || entry.distance < old.distance) next.set(key, entry);
+    if (!old || entry.distance < old.distance || (entry.distance === old.distance && entry.level < old.level)) next.set(key, entry);
   };
   let processed = 0;
   for (const cell of queued) {
@@ -879,16 +969,20 @@ function simulateWaterFlow(state: ModdcraftState): void {
     const type = blockAt(state.blocks, cell.x, cell.y, cell.z);
     if (type !== AIR && !isDecorationBlock(type)) continue;
     const offsets = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
-    const touchesWater = offsets.some(([dx, dy, dz]) => blockAt(state.blocks, cell.x + dx, cell.y + dy, cell.z + dz) === WATER);
+    const touchesWater = offsets.some(([dx, dy, dz]) => isWaterBlockType(blockAt(state.blocks, cell.x + dx, cell.y + dy, cell.z + dz)));
     if (!touchesWater) continue;
     // Water takes the open downward route first, then spreads along connected air spaces.
-    setWorldBlock(state, cell.x, cell.y, cell.z, WATER);
+    const effectiveLevel = Math.min(3, Math.max(cell.level, Math.floor(cell.distance / 2)));
+    const flowType = effectiveLevel <= 0 ? WATER : effectiveLevel === 1 ? FLOWING_WATER_75 : effectiveLevel === 2 ? FLOWING_WATER_50 : FLOWING_WATER_25;
+    setWorldBlock(state, cell.x, cell.y, cell.z, flowType);
     processed++;
     if (cell.distance < 8) {
       const below = [cell.x, cell.y - 1, cell.z] as [number, number, number];
       const belowType = blockAt(state.blocks, below[0], below[1], below[2]);
       if (belowType === AIR || isDecorationBlock(belowType)) {
-        keep({ x: below[0], y: below[1], z: below[2], distance: cell.distance + 1 });
+        // Falling water keeps its momentum but loses a level at each newly occupied
+        // voxel instead of resetting to a full-height source after every vertical step.
+        keep({ x: below[0], y: below[1], z: below[2], distance: cell.distance + 1, level: Math.min(3, effectiveLevel + 1) });
       } else {
         // On a supported surface, spread only one or two stable directions. This makes
         // surface water form a narrowing runnel instead of instantaneously filling a box.
@@ -897,12 +991,15 @@ function simulateWaterFlow(state: ModdcraftState): void {
           [cell.x, cell.y, cell.z + 1], [cell.x + 1, cell.y, cell.z],
         ];
         const start = Math.abs((cell.x * 31 + cell.z * 17 + cell.distance * 13) | 0) % 4;
-        const choices = cell.distance < 2 ? 2 : 1;
+        const nextLevel = Math.max(1, effectiveLevel + 1);
+        const choices = nextLevel <= 2 ? 2 : 1;
         for (let step = 0; step < choices; step++) {
           const [x, y, z] = horizontals[(start + step) % 4];
           if (!inside(x, y, z)) continue;
           const targetType = blockAt(state.blocks, x, y, z);
-          if (targetType === AIR || isDecorationBlock(targetType)) keep({ x, y, z, distance: cell.distance + 1 });
+          if ((targetType === AIR || isDecorationBlock(targetType)) && nextLevel <= 3) {
+            keep({ x, y, z, distance: cell.distance + 1, level: nextLevel });
+          }
         }
       }
     }
@@ -1256,7 +1353,7 @@ function traceBlock(state: ModdcraftState, p: Player): Hit | null {
     if (distance > REACH) return null;
     if (!inside(x, y, z)) continue;
     const type = blockAt(state.blocks, x, y, z);
-    if (type !== AIR && type !== WATER) {
+    if (type !== AIR && !isWaterBlockType(type)) {
       return { x, y, z, placeX: previousX, placeY: previousY, placeZ: previousZ, type, distance };
     }
   }
@@ -1286,6 +1383,11 @@ function dropFor(block: number): number {
   if (block === OBSIDIAN) return OBSIDIAN;
   if (block === DIAMOND_ORE) return DIAMOND;
   if (block === COPPER_ORE) return RAW_COPPER;
+  if (block === CLAY) return CLAY_BALL;
+  if (block === AMETHYST_ORE) return AMETHYST_SHARD;
+  if (block === AMBER_ORE) return AMBER;
+  if (block === BROWN_MUSHROOM || block === RED_MUSHROOM) return block;
+  if (block === BLUE_ORCHID || block === FERN) return block;
   if (block === BEDROCK) return AIR;
   if (block === YELLOW_FLOWER || block === RED_FLOWER) return SEEDS;
   return block;
@@ -1655,6 +1757,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
   return {
     name,
     x, y, z,
+    spawnX: x, spawnY: y, spawnZ: z,
     vx: 0, vy: 0, vz: 0,
     yaw: 0, pitch: 0,
     move: [0, 0],
@@ -1703,26 +1806,13 @@ function dropPlayerInventory(state: ModdcraftState, world: RapierWorld, p: Playe
   p.selected = 0;
 }
 
-function respawnPlayer(state: ModdcraftState, p: Player, world: RapierWorld): void {
-  let sx = 0, sz = 0;
-  // Deterministically find a clear spawn, avoiding living players when possible.
-  for (let radius = 0; radius < 12; radius++) {
-    let found = false;
-    for (let dx = -radius; dx <= radius && !found; dx++) {
-      for (let dz = -radius; dz <= radius && !found; dz++) {
-        const x = dx, z = dz;
-        const y = highestBlock(state.blocks, x, z) + 1;
-        const occupied = Object.keys(state.players).sort().some((id) => {
-          const other = state.players[id];
-          return other !== p && !other.dead && Math.abs(other.x - (x + 0.5)) < 1.2 && Math.abs(other.z - (z + 0.5)) < 1.2;
-        });
-        if (!occupied && canOccupy(state.blocks, x + 0.5, y, z + 0.5)) { sx = x; sz = z; found = true; }
-      }
-    }
-    if (found) break;
-  }
-  const sy = highestBlock(state.blocks, sx, sz) + 1;
-  p.x = sx + 0.5; p.y = sy; p.z = sz + 0.5;
+function respawnPlayer(state: ModdcraftState, playerId: string, p: Player, world: RapierWorld): void {
+  // Always use the same central safe-spawn selector used by join(). Do not reuse the
+  // saved coordinates as a preference: terrain edits or replication can make the old
+  // coordinate stale, which previously allowed respawn to remain at/near the death site.
+  const spawn = findSpawnPosition(state, playerId);
+  p.x = spawn.x; p.y = spawn.y; p.z = spawn.z;
+  p.spawnX = spawn.x; p.spawnY = spawn.y; p.spawnZ = spawn.z;
   p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0];
   p.jumpHeld = false; p.jumpRequested = false; p.jumpBuffer = 0; p.coyoteTicks = 0; p.fallThroughWater = false;
   p.mine = false; p.place = false; p.placePressed = false; p.craft = 0;
@@ -1740,7 +1830,7 @@ function respawnPlayer(state: ModdcraftState, p: Player, world: RapierWorld): vo
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.38',
+  version: '0.1-alpha.39',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -1793,29 +1883,9 @@ export default defineSim({
   },
 
   join(state, id, ctx, info) {
-    let sx = 0;
-    let sz = 0;
-    // Spawn near the flat central clearing, avoiding other players.
-    for (let radius = 0; radius < 12; radius++) {
-      let found = false;
-      for (let dx = -radius; dx <= radius && !found; dx++) {
-        for (let dz = -radius; dz <= radius && !found; dz++) {
-          const x = dx, z = dz;
-          const y = highestBlock(state.blocks, x, z) + 1;
-          // Player iteration in the deterministic sim must use a stable order across engines.
-          const occupiedByPlayer = Object.keys(state.players).sort().some((otherId) => {
-            const other = state.players[otherId];
-            return Math.abs(other.x - (x + 0.5)) < 1.2 && Math.abs(other.z - (z + 0.5)) < 1.2;
-          });
-          if (!occupiedByPlayer && canOccupy(state.blocks, x + 0.5, y, z + 0.5)) {
-            sx = x; sz = z; found = true;
-          }
-        }
-      }
-      if (found) break;
-    }
-    const sy = highestBlock(state.blocks, sx, sz) + 1;
-    const p = createPlayer(info?.name || 'Player', sx + 0.5, sy, sz + 0.5);
+    // Joins and respawns share the same explicit safe-spawn selector.
+    const spawn = findSpawnPosition(state, id);
+    const p = createPlayer(info?.name || 'Player', spawn.x, spawn.y, spawn.z);
     p.lastInputTick = state.time;
     p.body = createPlayerBody(ctx.physics, p);
     p.grounded = true;
@@ -1842,7 +1912,10 @@ export default defineSim({
       p.respawnSeen = true;
     } else if (respawnAction !== p.lastRespawnAction) {
       p.lastRespawnAction = respawnAction;
-      if (p.dead) p.respawnRequested = true;
+      // The UI can show the death screen one frame before the server flips `dead`.
+      // Preserve that click when health has already reached zero, then complete it after
+      // the authoritative death transition instead of losing the request.
+      if (p.dead || p.health <= 0) p.respawnRequested = true;
     }
     if (p.dead) {
       // A dead player can only request Respawn. Ignore stale movement, mining, placement,
@@ -1926,7 +1999,7 @@ export default defineSim({
       if (p.dead) {
         p.move = [0, 0]; p.jumpHeld = false; p.jumpRequested = false; p.mine = false; p.place = false; p.placePressed = false;
         if (p.respawnRequested) {
-          respawnPlayer(state, p, ctx.physics);
+          respawnPlayer(state, id, p, ctx.physics);
           body = ctx.physics.getRigidBody(p.body) || body;
         } else {
           body.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z });
@@ -2000,9 +2073,9 @@ export default defineSim({
       const dt = 1 / TICK_RATE;
       p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, p.vy);
       const waterX = Math.floor(p.x), waterZ = Math.floor(p.z);
-      const feetInWater = blockAt(state.blocks, waterX, Math.floor(p.y + 0.05), waterZ) === WATER;
-      const torsoInWater = blockAt(state.blocks, waterX, Math.floor(p.y + PLAYER_HEIGHT * 0.52), waterZ) === WATER;
-      const headUnderwater = blockAt(state.blocks, waterX, Math.floor(p.y + PLAYER_HEIGHT - 0.08), waterZ) === WATER;
+      const feetInWater = isWaterBlockType(blockAt(state.blocks, waterX, Math.floor(p.y + 0.05), waterZ));
+      const torsoInWater = isWaterBlockType(blockAt(state.blocks, waterX, Math.floor(p.y + PLAYER_HEIGHT * 0.52), waterZ));
+      const headUnderwater = isWaterBlockType(blockAt(state.blocks, waterX, Math.floor(p.y + PLAYER_HEIGHT - 0.08), waterZ));
       const inWater = feetInWater || torsoInWater || headUnderwater;
       // Entering water after a fall absorbs the entire impact, including when the player
       // continues down to the lake bed while submerged.
@@ -2178,8 +2251,8 @@ export default defineSim({
           const hasWoodenPickaxe = held === WOODEN_PICKAXE;
           const hasStonePickaxe = held === STONE_PICKAXE;
           const hasPickaxe = hasWoodenPickaxe || hasStonePickaxe;
-          const needsAnyPickaxe = hit.type === COAL_ORE || hit.type === COPPER_ORE;
-          const needsStonePickaxe = hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === DIAMOND_ORE || hit.type === OBSIDIAN;
+          const needsAnyPickaxe = hit.type === COAL_ORE || hit.type === COPPER_ORE || hit.type === AMBER_ORE;
+          const needsStonePickaxe = hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === DIAMOND_ORE || hit.type === OBSIDIAN || hit.type === AMETHYST_ORE;
           const canMineOre = needsStonePickaxe ? hasStonePickaxe : (needsAnyPickaxe ? hasPickaxe : true);
           if ((needsAnyPickaxe || needsStonePickaxe) && !canMineOre) {
             p.mineProgress = 0;
@@ -2197,16 +2270,25 @@ export default defineSim({
               setWorldBlock(state, hit.x, hit.y, hit.z, AIR);
               state.breakEvents = [...state.breakEvents, { id: state.nextBreakEventId++, x: hit.x, y: hit.y, z: hit.z, block: hit.type, time: state.time }].slice(-48);
               scheduleFallingSand(state, hit.x, hit.y + 1, hit.z);
-              if (drop !== AIR) spawnDrop(state, ctx.physics, drop, hit.x, hit.y, hit.z, () => ctx.rng());
+              if (drop !== AIR) {
+                const yieldCount = hit.type === CLAY ? 2 + Math.floor(ctx.rng() * 3) : 1;
+                spawnDrop(state, ctx.physics, drop, hit.x, hit.y, hit.z, () => ctx.rng(), yieldCount);
+              }
               scheduleWaterFlow(state, hit.x, hit.y, hit.z);
               releaseUnsupportedPlants(state, ctx.physics, hit.x, hit.y, hit.z, () => ctx.rng());
-              // Apples are rare per leaf; a second apple from that same leaf is exceptionally rare.
-              if (hit.type === LEAVES && ctx.rng() < 0.012) {
+              // Every tree leaf has a small fruit chance; extra fruit from one leaf remains rare.
+              if ((hit.type === LEAVES || hit.type === BIRCH_LEAVES || hit.type === PINE_LEAVES) && ctx.rng() < 0.012) {
                 spawnDrop(state, ctx.physics, APPLE, hit.x, hit.y, hit.z, () => ctx.rng());
                 if (ctx.rng() < 0.002) spawnDrop(state, ctx.physics, APPLE, hit.x, hit.y, hit.z, () => ctx.rng());
+                if (ctx.rng() < 0.16) spawnDrop(state, ctx.physics, SWEET_BERRIES, hit.x, hit.y, hit.z, () => ctx.rng());
               }
+              if (hit.type === CACTUS && ctx.rng() < 0.18) spawnDrop(state, ctx.physics, CACTUS_FRUIT, hit.x, hit.y, hit.z, () => ctx.rng());
               if (hit.type === GRASS && ctx.rng() < 0.12) spawnDrop(state, ctx.physics, SEEDS, hit.x, hit.y, hit.z, () => ctx.rng());
-              p.xp += hit.type === COAL_ORE || hit.type === DIAMOND_ORE ? 5 : hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === COPPER_ORE ? 3 : 1;
+              if (hit.type === PINE_LEAVES && ctx.rng() < 0.11) spawnDrop(state, ctx.physics, PINE_CONE, hit.x, hit.y, hit.z, () => ctx.rng());
+              if ((hit.type === BROWN_MUSHROOM || hit.type === RED_MUSHROOM) && ctx.rng() < 0.22) spawnDrop(state, ctx.physics, GLOW_BERRIES, hit.x, hit.y, hit.z, () => ctx.rng());
+              if (hit.type === AMBER_ORE && ctx.rng() < 0.22) spawnDrop(state, ctx.physics, SULFUR_CRYSTAL, hit.x, hit.y, hit.z, () => ctx.rng());
+              if (hit.type === COPPER_ORE && ctx.rng() < 0.12) spawnDrop(state, ctx.physics, COPPER_INGOT, hit.x, hit.y, hit.z, () => ctx.rng());
+              p.xp += hit.type === COAL_ORE || hit.type === DIAMOND_ORE || hit.type === AMETHYST_ORE ? 5 : hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === COPPER_ORE ? 3 : 1;
               const message = handMiningStone ? 'Stone broken by hand — no drop' : `Broke ${hit.type === COAL_ORE ? 'coal ore' : hit.type === LOG ? 'wood' : 'block'} — collect the drop`;
               setNotice(p, message, state.time);
               p.mineX = -1; p.mineY = -1; p.mineZ = -1; p.mineBlock = AIR; p.mineProgress = 0;
@@ -2219,14 +2301,14 @@ export default defineSim({
 
       if (!p.mine && p.actionCooldown === 0 && p.placePressed) {
         const item = selectedItem(p);
-        const foodValue = item === APPLE ? 6 : item === RAW_PORK || item === RAW_BEEF || item === RAW_MUTTON ? 4 : item === RAW_CHICKEN ? 3 : 0;
+        const foodValue = item === APPLE ? 6 : item === RAW_PORK || item === RAW_BEEF || item === RAW_MUTTON ? 4 : item === RAW_CHICKEN || item === CACTUS_FRUIT ? 3 : item === SWEET_BERRIES || item === GLOW_BERRIES ? 2 : item === AMBER ? 1 : 0;
         if (foodValue > 0 && p.counts[p.selected] > 0 && p.hunger < 20) {
           p.hunger = Math.min(20, p.hunger + foodValue);
           p.counts[p.selected]--;
           if (p.counts[p.selected] <= 0) { p.counts[p.selected] = 0; p.slots[p.selected] = AIR; }
           setNotice(p, `Ate food (+${foodValue} hunger)`, state.time);
         } else {
-          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL || item === SANDSTONE || item === COBBLESTONE || item === BRICK_BLOCK || item === IRON_ORE || item === GOLD_ORE || item === TORCH || item === MOSSY_STONE || item === FURNACE || item === GRANITE || item === OBSIDIAN || item === DIAMOND_ORE || item === COPPER_ORE;
+          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL || item === SANDSTONE || item === COBBLESTONE || item === BRICK_BLOCK || item === IRON_ORE || item === GOLD_ORE || item === TORCH || item === MOSSY_STONE || item === FURNACE || item === GRANITE || item === OBSIDIAN || item === DIAMOND_ORE || item === COPPER_ORE || item === CLAY || item === MUD || item === ICE || item === BASALT || item === MOSS || item === RED_SAND || item === PACKED_DIRT || item === AMETHYST_ORE || item === BIRCH_LOG || item === BIRCH_LEAVES || item === PINE_LOG || item === PINE_LEAVES || item === LIMESTONE || item === MARBLE || item === GLOWSTONE || item === AMBER_ORE || item === BLUE_ORCHID || item === BROWN_MUSHROOM || item === RED_MUSHROOM || item === FERN;
           if (placeable && p.counts[p.selected] > 0) {
             const hit = traceBlock(state, p);
             if (hit && canPlaceAt(state, p, hit.placeX, hit.placeY, hit.placeZ)) {
@@ -2294,8 +2376,9 @@ export default defineSim({
       if (!p.dead && (p.health <= 0 || p.y < -5)) {
         // Death is authoritative: release every occupied inventory/crafting stack into the world,
         // clear the player's inventory, and wait for a deliberate Respawn button action.
+        const respawnWasAlreadyRequested = p.respawnRequested;
         dropPlayerInventory(state, ctx.physics, p, () => ctx.rng());
-        p.dead = true; p.respawnRequested = false;
+        p.dead = true; p.respawnRequested = respawnWasAlreadyRequested;
         p.health = 0; p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0];
         p.jumpHeld = false; p.jumpRequested = false; p.mine = false; p.place = false; p.placePressed = false;
         p.knockbackX = 0; p.knockbackZ = 0; p.mineProgress = 0;

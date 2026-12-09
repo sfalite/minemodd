@@ -16,7 +16,7 @@ The project/display name is **Moddcraft**. The `game` field in `moddio.json` rem
 
 ## Version
 
-**V0.1 ALPHA.38** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain, rollback-safe simulation data, death drops and explicit respawn; pigs, sheep, cows and chickens use the same red fall, disappear and white-particle death sequence as players. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
+**V0.1 ALPHA.39** — inventory/crafting, wildlife, XP HUD, infinite chunk terrain, rollback-safe simulation data, death drops and explicit respawn; pigs, sheep, cows and chickens use the same red fall, disappear and white-particle death sequence as players. The simulation generates 8×8 chunks from a shared world seed and world coordinates, persists edits as sparse authoritative overrides, and memoizes immutable base terrain in a bounded cache. Generated cache bytes are never mutated by gameplay. The renderer builds nearby chunk meshes incrementally, unloads distant meshes/data, and relies on frustum culling. Clouds are opaque white with varied voxel silhouettes. The existing modd.io `predict: 'world'` and immediate input flow are preserved; the room remains at 20 ticks/s.
 
 ## Rendering engines
 

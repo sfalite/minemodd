@@ -15,3 +15,8 @@ Alpha 0.1.30: Removed FastNoise Lite from the authoritative sim dependency graph
 C38: rain collision/splashes, critical impact particles, MLG water impact handling, slower/narrower water flow, lower weather frequency, increased apple drops, smooth falling sand, and jump sound tied to actual simulated jump.
 
 C38: Rain uses swept voxel collision checks so droplets cannot tunnel through block roofs; local death camera exits at respawn while remote corpse visuals continue; falling sand settles above conflicting edits rather than disappearing.
+
+
+## Alpha 0.1.39
+
+Respawn now uses the same central safe-spawn selector as joining and avoids occupied locations. Sand pillars collapse together in deterministic smooth steps when support is removed. Flowing water loses height progressively in horizontal and vertical flow. World generation adds mushroom fields, alpine terrain, tropical forest, salt flats, and 13 new blocks/items.

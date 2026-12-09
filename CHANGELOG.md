@@ -1,3 +1,11 @@
+# Moddcraft Alpha 0.1.39 (C39)
+
+- Respawn always uses the same central safe-spawn selector as joining, choosing an unoccupied, clear position rather than reusing the death location.
+- Sand and red sand collapse in smooth deterministic steps; removing support queues every sand block in the entire unsupported pillar from bottom to top.
+- Flowing water loses surface height as it travels: each new flow step increases the level stage vertically and horizontally (100%, 75%, 50%, 25%), while its timed frontier keeps spread gradual.
+- Added limestone, marble, glowstone, amber ore/amber, glow berries, blue orchids, pine cones, brown/red mushrooms, ferns, copper ingots and sulfur crystals.
+- Expanded deterministic terrain generation with mushroom fields, alpine ridges, tropical forest and salt flats, plus biome-specific surface layers, vegetation, cave deposits and materials.
+
 # Moddcraft Alpha 0.1.38 (C38)
 
 - Rain drops stop at terrain/water surfaces and emit small water splash particles.
