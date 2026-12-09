@@ -39,6 +39,23 @@ struct FrameUniforms {
 @group(0) @binding(1) var blockAtlas: texture_2d<f32>;
 @group(0) @binding(2) var blockSampler: sampler;
 @group(0) @binding(3) var miningCrackTexture: texture_2d<f32>;
+
+// The voxel material shader is compiled independently from SKY_SHADER; keep the small,
+// deterministic value-noise function in this WGSL module as well (water glints use it).
+fn hashNoise2(p: vec2<f32>) -> f32 {
+  return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+fn valueNoise2(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = p - i;
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hashNoise2(i);
+  let b = hashNoise2(i + vec2<f32>(1.0, 0.0));
+  let c = hashNoise2(i + vec2<f32>(0.0, 1.0));
+  let d = hashNoise2(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 struct VertexOut {
   @builtin(position) position: vec4<f32>,
   @location(0) uv: vec2<f32>,
@@ -72,14 +89,11 @@ struct VertexOut {
     let faceUv = vec2<f32>(clamp(tint.r, 0.0, 1.0), clamp(uv.y, 0.0, 1.0));
     let progress = clamp(tint.g, 0.0, 1.0);
     let sampledCracks = textureSampleLevel(miningCrackTexture, blockSampler, faceUv, 0.0);
-    let stageGate = fract(faceUv.x * 5.0 + faceUv.y * 3.0 + tint.b * 2.7);
-    let stageCoverage = 0.22 + progress * 0.78;
-    // Sample the exact pixel-art crack mask shared with Three.js. Reveal more branches as
-    // mining progresses; the bright inner stroke and dark outline remain visible on any block.
-    if (sampledCracks.a < 0.12 || stageGate > stageCoverage || progress <= 0.015) { discard; }
-    let inkLuma = dot(sampledCracks.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let crackColor = select(vec3<f32>(0.045, 0.035, 0.030), vec3<f32>(0.92, 0.90, 0.82), inkLuma > 0.42);
-    return vec4<f32>(crackColor, 1.0);
+    // Use the actual alpha-masked pixel-art texture: only the fracture strokes are drawn,
+    // with no procedural checker/gate pattern that can make the whole face look squared off.
+    if (sampledCracks.a < 0.12 || progress <= 0.015) { discard; }
+    let crackIntensity = 0.76 + progress * 0.24;
+    return vec4<f32>(sampledCracks.rgb * crackIntensity, 1.0);
   }
 
   let texel = select(vec3<f32>(1.0, 1.0, 1.0), sampledAtlas, uv.x >= 0.0);
@@ -1146,6 +1160,12 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           const isEmissive = id === 45 || id === 77 || id === 151 || id === 159;
           const materialFlags = currentIsWater ? 2 : isLava ? 3 : isEmissive ? 1 : 0;
           const tint: [number, number, number] = currentIsWater ? [0.53, 0.78, 1.0] : isLava ? [1.0, 0.64, 0.36] : [1, 1, 1];
+          if (id === 96) {
+            // Bamboo remains a narrow plant in the WebGPU scene, not a solid cube.
+            appendBox(values, [startX + x + 0.5, y + 0.5, startZ + z + 0.5], [0.17, 0.97, 0.17], 0, [0.82, 0.98, 0.66], 96);
+            appendBox(values, [startX + x + 0.5, y + 0.215, startZ + z + 0.5], [0.21, 0.045, 0.21], 0, [0.42, 0.65, 0.34], 96);
+            continue;
+          }
           for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
             const face = FACE_DATA[faceIndex];
             const neighbour = getWorldBlock(startX + x + face.d[0], y + face.d[1], startZ + z + face.d[2]);

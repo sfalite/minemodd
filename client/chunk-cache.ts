@@ -17,7 +17,7 @@ type CachedChunk = {
 class ModdcraftChunkDatabase extends Dexie {
   chunks!: Table<CachedChunk, string>;
   constructor() {
-    super('moddcraft-terrain-cache-c63');
+    super('moddcraft-terrain-cache-c65');
     this.version(1).stores({ chunks: '&key, seed, updatedAt' });
   }
 }

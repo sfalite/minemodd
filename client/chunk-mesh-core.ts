@@ -1,6 +1,6 @@
 /** Pure chunk meshing core. Safe to run in a worker: no DOM, WebGL or Three.js objects. */
 import {
-  TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK,
+  TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, BAMBOO_BLOCK,
   isWaterBlockType, waterFillForBlock,
 } from '../worldgen.js';
 
@@ -130,6 +130,12 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
           appendGrassPlant(positions, colors, normals, uvs, x, y, z, 0.9, 85);
           continue;
         }
+        if (type === BAMBOO_BLOCK) {
+          // Thin segmented bamboo stalk: narrow stem plus a darker node ring.
+          appendBox(positions, colors, normals, uvs, x + 0.415, y + 0.015, z + 0.415, x + 0.585, y + 0.985, z + 0.585, [0.78, 0.94, 0.59], BAMBOO_BLOCK);
+          appendBox(positions, colors, normals, uvs, x + 0.395, y + 0.19, z + 0.395, x + 0.605, y + 0.235, z + 0.605, [0.39, 0.64, 0.31], BAMBOO_BLOCK);
+          continue;
+        }
         if (type === 151) {
           // Glow lichen is a thin, non-solid patch on cave walls, never a full cube.
           const side = ((x + y + z) & 1) === 0;
@@ -193,7 +199,7 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
   // on its own tile. This costs more vertices than greedy merging but prevents textures
   // from appearing smeared or mixed across neighbouring blocks.
   const transparentForFaces = (id: number): boolean => id === 0 || isWaterBlockType(id) ||
-    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85 || id === 151;
+    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === BAMBOO_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85 || id === 151;
   const emitGreedyQuad = (face: number, slice: number, uStart: number, vStart: number, width: number, height: number, type: number) => {
     const gx = startX, gz = startZ;
     let points: Point[];
@@ -226,7 +232,7 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
         else if (face === 2 || face === 3) { x = startX + u; y = slice; z = startZ + v; }
         else { x = startX + u; y = v; z = startZ + slice; }
         const type = getBlockCached(x, y, z);
-        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85 || type === 151 || type === 149 || type === 159) continue;
+        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === BAMBOO_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85 || type === 151 || type === 149 || type === 159) continue;
         let nx = x, ny = y, nz = z;
         if (face === 0) nx++; else if (face === 1) nx--; else if (face === 2) ny++; else if (face === 3) ny--; else if (face === 4) nz++; else nz--;
         if (transparentForFaces(getBlockCached(nx, ny, nz))) mask[v * maskWidth + u] = type;
@@ -252,7 +258,7 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
 export function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): ChunkMeshData {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], uvs: number[] = [];
   const startX = chunkX * CHUNK, startZ = chunkZ * CHUNK;
-  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85;
+  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85 || type === BAMBOO_BLOCK;
   const sidePoints = (x: number, y: number, z: number, face: number, low: number, high: number): Point[] => {
     const y0 = y + low, y1 = y + high;
     if (face === 0) return [[x + 1,y0,z],[x + 1,y1,z],[x + 1,y1,z + 1],[x + 1,y0,z + 1]];

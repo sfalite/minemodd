@@ -351,6 +351,12 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
           appendGrassPlant(positions, colors, normals, uvs, x, y, z, 0.9, 85);
           continue;
         }
+        if (type === BAMBOO_BLOCK) {
+          // The same slim stalk and node ring are used in the direct Three.js fallback.
+          appendBox(positions, colors, normals, uvs, x + 0.415, y + 0.015, z + 0.415, x + 0.585, y + 0.985, z + 0.585, [0.78, 0.94, 0.59], BAMBOO_BLOCK);
+          appendBox(positions, colors, normals, uvs, x + 0.395, y + 0.19, z + 0.395, x + 0.605, y + 0.235, z + 0.605, [0.39, 0.64, 0.31], BAMBOO_BLOCK);
+          continue;
+        }
         if (type === 81) {
           appendBox(positions, colors, normals, uvs, x + 0.47, y + 0.05, z + 0.47, x + 0.53, y + 0.62, z + 0.53, [0.19, 0.51, 0.28], type);
           appendBox(positions, colors, normals, uvs, x + 0.26, y + 0.54, z + 0.32, x + 0.72, y + 0.78, z + 0.70, [0.35, 0.50, 0.95], type);
@@ -393,7 +399,7 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
   // on its own tile. This costs more vertices than greedy merging but prevents textures
   // from appearing smeared or mixed across neighbouring blocks.
   const transparentForFaces = (id: number): boolean => id === 0 || isWaterBlockType(id) ||
-    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85;
+    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === BAMBOO_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85;
   const emitGreedyQuad = (face: number, slice: number, uStart: number, vStart: number, width: number, height: number, type: number) => {
     const gx = startX, gz = startZ;
     let points: Point[];
@@ -426,7 +432,7 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
         else if (face === 2 || face === 3) { x = startX + u; y = slice; z = startZ + v; }
         else { x = startX + u; y = v; z = startZ + slice; }
         const type = getBlockCached(x, y, z);
-        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85) continue;
+        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === BAMBOO_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85) continue;
         let nx = x, ny = y, nz = z;
         if (face === 0) nx++; else if (face === 1) nx--; else if (face === 2) ny++; else if (face === 3) ny--; else if (face === 4) nz++; else nz--;
         if (transparentForFaces(getBlockCached(nx, ny, nz))) mask[v * maskWidth + u] = type;
@@ -458,7 +464,7 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
 function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], uvs: number[] = [];
   const startX = chunkX * CHUNK, startZ = chunkZ * CHUNK;
-  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85;
+  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === BAMBOO_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85;
   const sidePoints = (x: number, y: number, z: number, face: number, low: number, high: number): Point[] => {
     const y0 = y + low, y1 = y + high;
     if (face === 0) return [[x + 1,y0,z],[x + 1,y1,z],[x + 1,y1,z + 1],[x + 1,y0,z + 1]];
@@ -1466,7 +1472,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let navBuildPending = false;
   function isNavWalkableSolid(block: number): boolean {
     return block !== 0 && !isWaterBlockType(block) && block !== SHORT_GRASS_BLOCK && block !== TALL_GRASS_BLOCK &&
-      block !== 18 && block !== 19 && block !== 20 && block !== 29 && block !== 30 && block !== 45 && block !== 81 && block !== 83 && block !== 84 && block !== 85;
+      block !== BAMBOO_BLOCK && block !== 18 && block !== 19 && block !== 20 && block !== 29 && block !== 30 && block !== 45 && block !== 81 && block !== 83 && block !== 84 && block !== 85;
   }
 
   // Build a bounded client-only Recast mesh around the player. It is only a steering hint;
