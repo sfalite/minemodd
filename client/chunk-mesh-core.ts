@@ -29,7 +29,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 }
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 16;
+const ATLAS_ROWS = 21;
 const ATLAS_TILE_SIZE = 64;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
@@ -130,6 +130,27 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
           appendGrassPlant(positions, colors, normals, uvs, x, y, z, 0.9, 85);
           continue;
         }
+        if (type === 151) {
+          // Glow lichen is a thin, non-solid patch on cave walls, never a full cube.
+          const side = ((x + y + z) & 1) === 0;
+          if (side) appendBox(positions, colors, normals, uvs, x + 0.06, y + 0.12, z + 0.94, x + 0.94, y + 0.82, z + 0.985, [0.30, 0.82, 0.62], 151);
+          else appendBox(positions, colors, normals, uvs, x + 0.015, y + 0.12, z + 0.06, x + 0.055, y + 0.82, z + 0.94, [0.30, 0.82, 0.62], 151);
+          continue;
+        }
+        if (type === 149) {
+          // Pointed dripstone uses tapered segments instead of a solid full-block cube.
+          appendBox(positions, colors, normals, uvs, x + 0.36, y + 0.02, z + 0.36, x + 0.64, y + 0.36, z + 0.64, [0.65, 0.45, 0.32], 149);
+          appendBox(positions, colors, normals, uvs, x + 0.41, y + 0.34, z + 0.41, x + 0.59, y + 0.70, z + 0.59, [0.68, 0.48, 0.34], 149);
+          appendBox(positions, colors, normals, uvs, x + 0.46, y + 0.68, z + 0.46, x + 0.54, y + 0.96, z + 0.54, [0.73, 0.52, 0.37], 149);
+          continue;
+        }
+        if (type === 159) {
+          // A cluster has separate crystal shards rather than a complete cube.
+          appendBox(positions, colors, normals, uvs, x + 0.25, y + 0.04, z + 0.25, x + 0.75, y + 0.30, z + 0.75, [0.45, 0.30, 0.68], 159);
+          appendBox(positions, colors, normals, uvs, x + 0.34, y + 0.25, z + 0.36, x + 0.47, y + 0.88, z + 0.49, [0.74, 0.53, 0.96], 159);
+          appendBox(positions, colors, normals, uvs, x + 0.52, y + 0.24, z + 0.46, x + 0.64, y + 0.72, z + 0.60, [0.55, 0.38, 0.81], 159);
+          continue;
+        }
         if (type === 81) {
           appendBox(positions, colors, normals, uvs, x + 0.47, y + 0.05, z + 0.47, x + 0.53, y + 0.62, z + 0.53, [0.19, 0.51, 0.28], type);
           appendBox(positions, colors, normals, uvs, x + 0.26, y + 0.54, z + 0.32, x + 0.72, y + 0.78, z + 0.70, [0.35, 0.50, 0.95], type);
@@ -172,7 +193,7 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
   // on its own tile. This costs more vertices than greedy merging but prevents textures
   // from appearing smeared or mixed across neighbouring blocks.
   const transparentForFaces = (id: number): boolean => id === 0 || isWaterBlockType(id) ||
-    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85;
+    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85 || id === 151;
   const emitGreedyQuad = (face: number, slice: number, uStart: number, vStart: number, width: number, height: number, type: number) => {
     const gx = startX, gz = startZ;
     let points: Point[];
@@ -205,7 +226,7 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
         else if (face === 2 || face === 3) { x = startX + u; y = slice; z = startZ + v; }
         else { x = startX + u; y = v; z = startZ + slice; }
         const type = getBlockCached(x, y, z);
-        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85) continue;
+        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85 || type === 151 || type === 149 || type === 159) continue;
         let nx = x, ny = y, nz = z;
         if (face === 0) nx++; else if (face === 1) nx--; else if (face === 2) ny++; else if (face === 3) ny--; else if (face === 4) nz++; else nz--;
         if (transparentForFaces(getBlockCached(nx, ny, nz))) mask[v * maskWidth + u] = type;

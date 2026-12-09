@@ -56,7 +56,7 @@ type PlayerView = {
   slots?: number[]; counts?: number[]; selected?: number; hunger?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type AnimalDeathView = { eventId: number; animalId: number; kind: AnimalView['kind']; x: number; y: number; z: number; yaw: number; time: number };
 type CriticalHitView = { eventId: number; x: number; y: number; z: number; time: number };
 type FallingSandView = { x: number; y: number; z: number; progress: number; block?: number };
@@ -142,6 +142,11 @@ const BLOCK_COLORS: Record<number, Color> = {
   102: [0.57,0.37,0.27], 103: [0.75,0.48,0.29], 104: [0.82,0.59,0.64], 105: [0.74,0.66,0.35],
   98: [0.79,0.42,0.39], 99: [0.67,0.53,0.42], 106: [0.70,0.37,0.18], 108: [0.37,0.68,0.84],
   110: [0.52,0.58,0.50], 111: [0.46,0.36,0.26],
+  144: [0.45,0.48,0.44], 145: [0.39,0.42,0.39], 146: [0.36,0.22,0.14], 147: [0.67,0.45,0.29],
+  148: [0.54,0.37,0.29], 149: [0.63,0.43,0.32], 150: [0.47,0.31,0.22], 151: [0.30,0.74,0.55],
+  152: [0.09,0.21,0.24], 153: [0.17,0.34,0.37], 154: [0.78,0.67,0.45], 155: [0.53,0.57,0.56],
+  156: [0.60,0.42,0.30], 157: [0.70,0.18,0.28], 158: [0.55,0.63,0.24], 159: [0.62,0.39,0.86],
+  160: [0.76,0.64,0.43], 161: [0.48,0.43,0.38], 162: [0.20,0.42,0.26],
 };
 
 const FACE_NORMALS: Point[] = [
@@ -171,7 +176,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 }
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 16;
+const ATLAS_ROWS = 21;
 const ATLAS_TILE_SIZE = 64;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
@@ -2030,6 +2035,24 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.24, 0.24, 0.42, 0xd87932, 0, 0.53, 0.57);
       addPart(0.21, 0.20, 0.22, 0xf5ead7, 0, 0.53, 0.83);
       legsFor(0x6d482f, 0.36, 0.11, -0.24, 0.26);
+    } else if (kind === 'wolf') {
+      addPart(0.55, 0.48, 0.82, 0x77736b, 0, 0.62, 0.08);
+      addPart(0.36, 0.35, 0.38, 0x85817a, 0, 0.88, -0.48);
+      addPart(0.25, 0.18, 0.24, 0xd2c6b5, 0, 0.76, -0.73);
+      addPart(0.10, 0.22, 0.10, 0x716c66, -0.12, 1.14, -0.49);
+      addPart(0.10, 0.22, 0.10, 0x716c66, 0.12, 1.14, -0.49);
+      addPart(0.07, 0.07, 0.04, 0x1e2022, -0.09, 0.92, -0.68);
+      addPart(0.07, 0.07, 0.04, 0x1e2022, 0.09, 0.92, -0.68);
+      legsFor(0x57534f, 0.38, 0.12, -0.25, 0.29);
+    } else if (kind === 'deer') {
+      addPart(0.48, 0.70, 0.90, 0x98663d, 0, 0.92, 0.04);
+      addPart(0.25, 0.50, 0.25, 0xa5764b, 0, 1.32, -0.48);
+      addPart(0.28, 0.28, 0.28, 0x9b6f45, 0, 1.56, -0.55);
+      addPart(0.06, 0.38, 0.06, 0xb89b6b, -0.13, 1.92, -0.53);
+      addPart(0.06, 0.38, 0.06, 0xb89b6b, 0.13, 1.92, -0.53);
+      addPart(0.08, 0.07, 0.05, 0x251f1b, -0.08, 1.60, -0.69);
+      addPart(0.08, 0.07, 0.05, 0x251f1b, 0.08, 1.60, -0.69);
+      legsFor(0x77502e, 0.52, 0.10, -0.32, 0.36);
     } else {
       addPart(0.46, 0.44, 0.49, 0xf0eee5, 0, 0.52, 0.02);
       addPart(0.25, 0.25, 0.25, 0xf3f0e8, 0, 0.83, -0.23);
@@ -2349,7 +2372,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         paletteRGBA[offset] = color[0]; paletteRGBA[offset + 1] = color[1];
         paletteRGBA[offset + 2] = color[2]; paletteRGBA[offset + 3] = 1;
       }
-      for (let id = 1; id < 128; id++) {
+      for (let id = 1; id < 168; id++) {
         const offset = id * 4;
         if (paletteRGBA[offset + 3] === 0) {
           paletteRGBA[offset] = 0.48; paletteRGBA[offset + 1] = 0.48; paletteRGBA[offset + 2] = 0.48; paletteRGBA[offset + 3] = 1;

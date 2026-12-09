@@ -1,7 +1,7 @@
 import { ITEMS, itemInfo } from './items.js';
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 16;
+const ATLAS_ROWS = 21;
 const TILE_SIZE = 64;
 const BLOCK_ATLAS_OVERRIDES: Record<number, string> = {
   33: '#765037', // grass block side (top border painted green)
@@ -34,11 +34,12 @@ function pixelNoise(ctx: CanvasRenderingContext2D, id: number, base: [number, nu
   }
 }
 
-const TRANSPARENT_BLOCK_TEXTURES = new Set([19, 20, 29, 30, 45, 81, 83, 84, 85]);
+const TRANSPARENT_BLOCK_TEXTURES = new Set([19, 20, 29, 30, 45, 81, 83, 84, 85, 151, 162]);
 const SOLID_BLOCK_TEXTURES = new Set([
   1,2,3,4,5,6,7,8,9,10,11,17,18,21,33,34,35,40,41,42,43,44,46,47,
   50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,88,89,
-  90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111
+  90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111,144,145,146,
+  147,148,149,150,152,153,154,155,156,159,162
 ]);
 function textureHash(id: number, x: number, y: number): number {
   let n = Math.imul((id + 1) | 0, 0x9e3779b1) ^ Math.imul((x + 17) | 0, 0x85ebca6b) ^ Math.imul((y + 29) | 0, 0xc2b2ae35);
@@ -51,10 +52,10 @@ function textureHash(id: number, x: number, y: number): number {
 function paintFineMaterialDetails(ctx: CanvasRenderingContext2D, id: number, size: number): void {
   if (!SOLID_BLOCK_TEXTURES.has(id) || TRANSPARENT_BLOCK_TEXTURES.has(id) || size < 32) return;
   const step = size >= 64 ? 2 : 1;
-  const wood = [4,35,68,70,90,92,94,9,100,101,102,103,104,105].includes(id);
-  const stone = [3,7,11,17,41,43,44,46,47,50,51,52,53,59,63,75,76,78,97,110].includes(id);
-  const sand = [6,40,61].includes(id);
-  const foliage = [5,69,71,91,93,95,60].includes(id);
+  const wood = [4,35,68,70,90,92,94,146,9,100,101,102,103,104,105,147].includes(id);
+  const stone = [3,7,11,17,41,43,44,46,47,50,51,52,53,59,63,75,76,78,97,110,144,145,148,149,152,153,155,156,159].includes(id);
+  const sand = [6,40,61,154].includes(id);
+  const foliage = [5,69,71,91,93,95,60,150,151,162].includes(id);
   for (let y = step; y < size - step; y += step) {
     for (let x = step; x < size - step; x += step) {
       const h = textureHash(id, x, y) % 1000;
@@ -228,6 +229,52 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
     ctx.fillStyle=bases[id];ctx.fillRect(0,0,size,size);ctx.strokeStyle='#5f4630';ctx.lineWidth=Math.max(1,s);for(let y=s*4;y<size;y+=s*4){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(size,y);ctx.stroke();}
   } else if (id === 110 || id === 111) {
     ctx.fillStyle=id===110?'#9eab9a':'#826b56';ctx.fillRect(0,0,size,size);pixelNoise(ctx,id+231,parseHex(id===110?'#9eab9a':'#826b56'),size,Math.max(2,Math.floor(s)));
+  } else if (id >= 144 && id <= 162) {
+    const baseById: Record<number, string> = {
+      144:'#777d75',145:'#666c64',146:'#70452f',147:'#ac7449',148:'#8a5e4a',149:'#a57557',
+      150:'#79523b',151:'#70bda0',152:'#1a343c',153:'#315760',154:'#d5bd82',155:'#858b8a',
+      156:'#a77756',157:'#9f364c',158:'#8b9d45',159:'#a778de',160:'#c5a879',161:'#82756a',162:'#356c43'
+    };
+    const baseHex = baseById[id] || '#777777';
+    ctx.fillStyle = baseHex; ctx.fillRect(0, 0, size, size);
+    pixelNoise(ctx, id + 701, parseHex(baseHex), size, Math.max(2, Math.floor(s * 0.9)));
+    if (id === 145 || id === 155) {
+      ctx.strokeStyle = id === 145 ? '#494e49' : '#5d6260'; ctx.lineWidth = Math.max(1, s * 0.8);
+      for (let y = s * 4; y < size; y += s * 4) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(size,y); ctx.stroke(); }
+      for (let x = s * 4; x < size; x += s * 4) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,size); ctx.stroke(); }
+    } else if (id === 146 || id === 147) {
+      ctx.strokeStyle = '#4c3023'; ctx.lineWidth = Math.max(1, s);
+      for (let x = s * 2; x < size; x += s * 4) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x + s,size); ctx.stroke(); }
+      if (id === 146) { ctx.strokeStyle = '#c18a59'; ctx.beginPath(); ctx.arc(size/2,size/2,size*0.28,0,Math.PI*2); ctx.stroke(); }
+    } else if (id === 148 || id === 149) {
+      ctx.strokeStyle = '#634332'; ctx.lineWidth = Math.max(1, s);
+      for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.moveTo(i*s*3,0); ctx.lineTo((i*3+2)*s,size); ctx.stroke(); }
+      if (id === 149) { ctx.fillStyle = '#c49a75'; ctx.fillRect(size*0.42,0,size*0.16,size); }
+    } else if (id === 151) {
+      ctx.clearRect(0,0,size,size); ctx.fillStyle = '#46a987';
+      for (let i=0;i<30;i++) ctx.fillRect(((i*13+3)%30)*s/2, ((i*7+5)%30)*s/2, s*1.4, s*0.8);
+      ctx.fillStyle = '#b1f5ce'; for(let i=0;i<8;i++) ctx.fillRect(((i*7+1)%15)*s,((i*11+2)%15)*s,s*1.2,s*1.2);
+    } else if (id === 152 || id === 153) {
+      ctx.strokeStyle = '#397a83'; ctx.lineWidth = Math.max(1, s);
+      for (let i=0;i<7;i++){ctx.beginPath();ctx.moveTo(((i*5+2)%15)*s,0);ctx.lineTo(((i*7+4)%15)*s,size);ctx.stroke();}
+      ctx.fillStyle = '#5fe0c6'; if(id===153) ctx.fillRect(size*0.32,size*0.32,size*0.36,size*0.36);
+    } else if (id === 154) {
+      ctx.strokeStyle = '#b59b69'; ctx.lineWidth = Math.max(1,s);
+      for(let i=0;i<8;i++){ctx.beginPath();ctx.moveTo(0,i*s*2);ctx.lineTo(size,(i*2+1)*s);ctx.stroke();}
+    } else if (id === 156) {
+      ctx.strokeStyle = '#6e4a34'; ctx.lineWidth = Math.max(1,s*1.2);
+      for(let i=0;i<5;i++){ctx.beginPath();ctx.moveTo(i*size/4,0);ctx.lineTo(i*size/4,size);ctx.stroke();ctx.beginPath();ctx.moveTo(0,i*size/4);ctx.lineTo(size,i*size/4);ctx.stroke();}
+    } else if (id === 157) {
+      ctx.clearRect(0,0,size,size); ctx.fillStyle='#3b8a45'; ctx.fillRect(size*0.45,0,size*0.12,size*0.4);
+      ctx.fillStyle='#a83250'; ctx.fillRect(size*0.28,size*0.32,size*0.42,size*0.56); ctx.fillStyle='#d75a70'; ctx.fillRect(size*0.34,size*0.38,size*0.13,size*0.13);
+    } else if (id === 158) {
+      ctx.clearRect(0,0,size,size); ctx.fillStyle='#778b3c'; for(let i=0;i<24;i++) ctx.fillRect(((i*7+3)%30)*s/2,((i*11+2)%30)*s/2,s,s*0.8);
+    } else if (id === 159) {
+      ctx.fillStyle='#bd94f5'; for(let i=0;i<7;i++) ctx.fillRect((4+(i%3)*7)*s,(2+i*2)*s,s*2,s*5); ctx.fillStyle='#f0ddff'; for(let i=0;i<5;i++) ctx.fillRect((5+i*5)*s,(4+(i%3)*4)*s,s,s*2);
+    } else if (id === 162) {
+      ctx.fillStyle='#1d6038'; for(let i=0;i<14;i++) ctx.fillRect(((i*5+1)%15)*s,((i*9+2)%15)*s,s*2,s*2);
+      ctx.fillStyle='#539653'; for(let i=0;i<9;i++) ctx.fillRect(((i*7+2)%14)*s,((i*3+5)%14)*s,s,s*2);
+    }
   } else if (id === 112) {
     // Mushroom stem: pale ivory with subtle vertical beige fibers.
     ctx.fillStyle = '#e8dcc0'; ctx.fillRect(0, 0, size, size);
@@ -347,7 +394,7 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
 function paintItemIconBase(ctx: CanvasRenderingContext2D, id: number, size: number): void {
   const info = itemInfo(id);
   // Block items keep their complete voxel tile. Hand-held/collected items have a transparent background.
-  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85,112,113,114,115]);
+  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85,90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111,144,145,146,147,148,149,150,151,152,153,154,155,156,159,162]);
   if (id === 83 || id === 84) {
     ctx.clearRect(0, 0, size, size);
     const unit = size / 16;
@@ -425,6 +472,19 @@ function paintItemIconBase(ctx: CanvasRenderingContext2D, id: number, size: numb
   }
   if (id === 55) {
     ctx.fillStyle = '#85563b'; ctx.fillRect(7*s, 10*s, 18*s, 14*s); ctx.fillStyle = '#c87949'; ctx.fillRect(9*s, 8*s, 14*s, 13*s); ctx.fillStyle = '#e8a46d'; ctx.fillRect(12*s, 9*s, 6*s, 4*s); return;
+  }
+  if (id === 157 || id === 158) {
+    ctx.clearRect(0, 0, size, size);
+    const s = size / 16;
+    if (id === 157) {
+      ctx.fillStyle = '#6f263b'; ctx.fillRect(4*s, 5*s, 8*s, 8*s); ctx.fillRect(6*s, 3*s, 5*s, 10*s);
+      ctx.fillStyle = '#bd4058'; ctx.fillRect(5*s, 5*s, 5*s, 5*s); ctx.fillRect(7*s, 9*s, 3*s, 3*s);
+      ctx.fillStyle = '#4d9b48'; ctx.fillRect(6*s, 1*s, 2*s, 4*s); ctx.fillRect(8*s, 2*s, 4*s, 2*s);
+    } else {
+      ctx.fillStyle = '#a8b457'; ctx.fillRect(4*s, 4*s, 2*s, 2*s); ctx.fillRect(10*s, 5*s, 2*s, 2*s);
+      ctx.fillRect(7*s, 9*s, 2*s, 2*s); ctx.fillRect(3*s, 11*s, 2*s, 2*s); ctx.fillRect(12*s, 12*s, 2*s, 2*s);
+    }
+    return;
   }
   if (id === 48 || id === 49) {
     const metal = id === 48 ? '#b8b9b4' : '#edc34c';

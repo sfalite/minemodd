@@ -16,7 +16,7 @@ type PlayerView = {
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; breakEvents?: BreakEventView[]; time: number };
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -47,9 +47,14 @@ document.body.appendChild(webGpuStatusPanel);
 try {
   registerVoxolithHost(createVoxolithWebGpuHost(canvas));
   voxolithHostInitialized = true;
-  if (new URLSearchParams(window.location.search).get('webgpu') === '1') {
+  const webGpuPreference = new URLSearchParams(window.location.search).get('webgpu');
+  const canPreferWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator && window.isSecureContext;
+  // Prefer WebGPU on supported secure contexts; the host only hides Three.js after its
+  // visible terrain has been verified. Use ?webgpu=0 to force the stable WebGL path.
+  if (webGpuPreference === '1' || (webGpuPreference !== '0' && canPreferWebGpu)) {
     webGpuTerrainRequested = true;
     webGpuStatusPanel.style.display = 'block';
+    webGpuStatusPanel.textContent = 'Preparing WebGPU primary renderer. Three.js stays visible until textured terrain is validated.';
     setVoxolithEnabled(true);
   }
 } catch (error) {
@@ -401,7 +406,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.55 — full-scene WebGPU compatibility renderer';
+profilerPanel.textContent = 'Moddcraft ALPHA.56 — WebGPU-first Voxolith-compatible renderer';
 // The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
 
 let fps = 0;
@@ -447,7 +452,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `ALPHA.55 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.56 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
