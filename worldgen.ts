@@ -215,13 +215,14 @@ export function isOceanLocation(seed: number, x: number, z: number): boolean {
 function riverField(seed: number, x: number, z: number): number {
   const broad = valueNoise2D(seed, x, z, 54, 82) * 0.70;
   const meander = valueNoise2D(seed, x, z, 19, 83) * 0.30;
+  // Absolute-coordinate value noise keeps the channel continuous across chunk boundaries.
   return Math.abs(broad + meander);
 }
 
 export function isRiverLocation(seed: number, x: number, z: number): boolean {
   if (Math.sqrt(x * x + z * z) < 28 || continentField(seed, x, z) < -0.58) return false;
   const mountainField = mountainFieldAt(seed, x, z);
-  return mountainField < 0.24 && riverField(seed, x, z) < 0.045;
+  return mountainField < 0.24 && riverField(seed, x, z) < 0.052;
 }
 
 export function isLakeLocation(seed: number, x: number, z: number): boolean {
@@ -244,9 +245,17 @@ export function terrainWaterLevel(seed: number, x: number, z: number, height = t
 }
 
 function rawTerrainHeight(seed: number, x: number, z: number): number {
-  const broad = valueNoise2D(seed, x, z, 86, 11) * 5.2 + noise2D(seed, x, z, 96, 111) * 1.65;
-  const hills = valueNoise2D(seed, x, z, 34, 12) * 3.9 + noise2D(seed, x, z, 38, 112) * 1.4;
-  const detail = valueNoise2D(seed, x, z, 10, 13) * 1.22 + noise2D(seed, x, z, 12, 113) * 0.48;
+  // Two deterministic, low-frequency warp fields bend broad hills and the fine relief so
+  // repeated noise cells do not form obvious square/parallel bands. The warp is based only on
+  // absolute world coordinates, so adjacent chunks still meet without seams. Rivers, shorelines,
+  // climate masks and lake basins deliberately keep their unwarped coordinates.
+  const warpX = (valueNoise2D(seed, x, z, 67, 401) * 2 - 1) * 7.5;
+  const warpZ = (valueNoise2D(seed, x, z, 59, 402) * 2 - 1) * 7.5;
+  const terrainX = x + warpX;
+  const terrainZ = z + warpZ;
+  const broad = valueNoise2D(seed, terrainX, terrainZ, 86, 11) * 5.2 + noise2D(seed, terrainX, terrainZ, 96, 111) * 1.65;
+  const hills = valueNoise2D(seed, terrainX, terrainZ, 34, 12) * 3.9 + noise2D(seed, terrainX, terrainZ, 38, 112) * 1.4;
+  const detail = valueNoise2D(seed, terrainX, terrainZ, 10, 13) * 1.22 + noise2D(seed, terrainX, terrainZ, 12, 113) * 0.48;
   // A separate, multi-scale ridge field avoids seed-specific broad noise bias and creates distinct mountain chains.
   const mountainField = mountainFieldAt(seed, x, z);
   const mountains = Math.pow(Math.max(0, mountainField - 0.12), 1.18) * 46;
@@ -313,14 +322,14 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
     const lane = riverField(seed, x, z);
     if (lane < 0.13) {
       const riverBed = 2 + Math.floor(hash01(seed, x, 0, z, 85) * 2);
-      if (lane < 0.045) {
+      if (lane < 0.052) {
         // The channel floor deepens toward the centre, but reaches the waterline at the edge.
         // This keeps the last wet voxel's surface level aligned with the dry bank at y=8.
-        const channelDepth = smooth(lane / 0.045);
+        const channelDepth = smooth(lane / 0.052);
         height = Math.round(riverBed * (1 - channelDepth) + 7 * channelDepth);
       } else {
         // Shore shoulders interpolate from the bank top back to ordinary terrain.
-        const shoulder = smooth((0.13 - lane) / (0.13 - 0.045));
+        const shoulder = smooth((0.13 - lane) / (0.13 - 0.052));
         height = Math.round(landHeight * (1 - shoulder) + 7 * shoulder);
       }
     }

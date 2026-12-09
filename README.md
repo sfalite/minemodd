@@ -1,40 +1,24 @@
-# Moddcraft Alpha 0.1.56 (C56)
+# Moddcraft Alpha 0.1.57 (C57)
 
-## C56: WebGPU camera stability and expanded world content
+## C57 — black-screen handoff guard, Voxolith-style atmosphere, WebGPU post-processing and water/world generation
 
-The WebGPU compatibility renderer now uses the full 8×21 texture atlas with matching UV row calculations, preserves sky frames after terrain validation, and avoids conservative frustum false-negatives at nearly vertical camera angles. On supported secure contexts, WebGPU is preferred after its validation gate; Three.js/WebGL remains the recovery fallback.
+- Fixed a renderer handoff race: WebGL's terrain and opaque sky are disabled only when a new WebGPU frame validates and finishes on the GPU queue. WGSL compilation/pipeline failures, validation errors, stale queue callbacks, or missing visible chunks keep/restore the opaque Three.js fallback.
+- The WebGPU compatibility host now renders into an offscreen scene texture, draws a full-screen atmospheric background from the inverse camera matrix, then composites the scene through a restrained highlight-bloom, contrast and vignette pass.
+- Ported the Voxolith `timeOfDay` / `classicSky` atmosphere vocabulary to the compatibility host: proper day-to-night gradient, directional sun and moon, stars, drifting clouds, and weather-dependent cloud/haze parameters.
+- Improved deterministic terrain shaping with low-frequency domain warping, retaining absolute world coordinates for chunk seams, biome masks, shorelines, lakes and rivers. The generated-chunk IndexedDB namespace is bumped so old pre-C57 terrain is not reused.
+- Improved bounded water flow: faster but capped deterministic pulses, full-height falling columns, horizontal level falloff, duplicate-frontier handling and a hard 128-cell limit to prevent runaway flooding in multiplayer simulation.
+- Fixed WebGPU attachment recreation after device loss; retrying at the same canvas size no longer reuses a cleared resize cache.
 
-Added biome-aware wolf and deer mobs, redwood forest materials, tuff and tuff bricks, dripstone, mangrove roots, glow lichen, sculk, suspicious sand, chiseled stone, copper grate, amethyst clusters, beetroot and seeds. New blocks have custom pixel textures and special silhouettes where useful. This remains Moddcraft's WebGPU compatibility host following the Voxolith bridge protocol; upstream Voxolith renderer sources are not vendored into this package.
+## What is and is not integrated
 
-## C55: full-scene WebGPU compatibility host
+This package still contains Moddcraft's **WebGPU compatibility host** and its Voxolith-style bridge, not the upstream `@voxolith/renderer` raymarcher. The original Voxolith renderer/engine workspace requires a Bun/Vite workspace and raw WESL shader bundling that the current modd.io project package does not provide. The atmosphere behavior has been ported into the host's WGSL passes; that must not be mistaken for the complete official renderer being vendored. Three.js/WebGL remains the fail-safe startup/recovery renderer.
 
-The optional experimental WebGPU canvas now draws textured block chunks, a sky clear, fixed world-space clouds, sun/moon, voxel-style player and mob models, held items, drops, falling sand, hit/death particles, and rain. Three.js remains the default renderer and fallback until the WebGPU path passes visual and multiplayer tests on the actual Modd.io build.
+## Validation limits
 
-Chunk revisions are built into replacement buffers before old buffers are destroyed. The WebGPU canvas remains hidden unless the texture atlas, current frame, entity stream, and at least one non-empty terrain mesh are ready. Water IDs use the worldgen IDs (32, 72, 73, 74), with 75%, 50%, and 25% surface heights for flow blocks. That avoids mistaking the reserved atlas cells 33–35 for fluid blocks.
+- Deterministic world-height checks and generated terrain surface checks passed locally for representative coordinates and two adjacent chunks.
+- The modified TypeScript files were syntax-checked, but a full project typecheck could not complete in the extracted archive because runtime dependencies (including Three.js and the modd.io SDK packages) were not installed there.
+- The official modd.io SDK build, Security Check, WebGPU browser rendering, and live multiplayer test were not run in this environment. Import this ZIP into the modd.io editor and verify Security Check before publishing. If WebGPU still misbehaves, `?webgpu=0` forces the Three.js/WebGL fallback.
 
-**Important:** this bundle contains Moddcraft's own WebGPU compatibility renderer following the Voxolith bridge protocol. The full upstream `@voxolith/renderer` / `@voxolith/engine` sources are not vendored here. Those repositories currently require a Bun/Vite workspace and are not installable as normal published npm packages in this build. Therefore C55 is a fuller WebGPU integration, not a claim that the official Voxolith renderer has been completely migrated.
+## Previous version
 
-## C53 and earlier
-
-## C53: WebGPU textured-terrain fallback
-
-The experimental WebGPU/Voxolith compatibility host now runs in hybrid mode: Three.js remains responsible for visible textured terrain unless a complete upstream host explicitly declares itself the primary renderer. This prevents a WebGPU pass from turning off block color writes and producing a black map.
-
-## C52: WebGPU black-screen guard
-
-The experimental WebGPU/Voxolith-compatible host only becomes the visible terrain renderer after the pixel-art atlas uploads and it draws non-empty terrain chunks intersecting the current camera frustum. If the snapshot is empty, matrices are invalid, the atlas upload fails, or the current camera does not project any non-empty chunk into view, the game leaves the regular Three.js/WebGL terrain enabled rather than making the scene transparent and black. The host status reports visible chunk and vertex counts.
-
-The native WebGPU host remains an experimental compatibility renderer using the Moddcraft snapshot protocol; it is not the complete upstream Voxolith renderer. WebGL remains the default and safe fallback.
-
-## C52 implementation details
-
-- The optional WebGPU terrain host samples the exact generated 8×16 pixel-art atlas used by Three.js, including per-face variations for grass and logs. Flowing-water IDs map to dedicated tile 116, with animated-looking pixel ripples, instead of reserved grass/log tiles.
-- Clouds occupy fixed world coordinates rather than translating with the player. Their positions come from deterministic world-space cloud cells.
-- In WebGPU mode, cloud puffs render in the same depth pass as voxel terrain, so roofs and mountains occlude them. In WebGL mode, terrain writes depth before the cloud layer, which is also depth-tested.
-- Three.js/WebGL remains the default renderer and automatic fallback. Press **F8** or use `?webgpu=1` to try the optional WebGPU path.
-
-The bundled WebGPU host is a compatibility renderer speaking the Moddcraft↔Voxolith bridge protocol; the full upstream Voxolith renderer is not vendored into this package.
-
-## Validation
-
-TypeScript syntax, the isolated bridge/host type check, JSON manifests, and ZIP integrity were checked locally. The official modd.io SDK build, Security Check, visual browser testing, and live multiplayer testing were not run in this environment. Import and verify those in the modd.io editor before publishing.
+C56 added the expanded 8×21 atlas mapping, WebGPU camera-frustum stability, and biome-aware wolf/deer plus additional blocks and items.

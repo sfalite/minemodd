@@ -194,7 +194,7 @@ type Player = {
 type DroppedItem = { id: number; item: number; count: number; body: number; x: number; y: number; z: number; age: number };
 type BlockBreakEvent = { id: number; x: number; y: number; z: number; block: number; time: number };
 type FallingSand = { x: number; y: number; z: number; progress: number; block: number };
-type FlowingWater = { x: number; y: number; z: number; distance: number; level: number };
+type FlowingWater = { x: number; y: number; z: number; distance: number; level: number; falling?: boolean };
 type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer';
 type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; dirX: number; dirZ: number; hp: number; hurtTicks: number; knockbackX: number; knockbackZ: number; nextWanderAt: number; speed: number };
 type AnimalDeathEvent = { eventId: number; animalId: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; time: number };
@@ -999,88 +999,101 @@ function simulateFallingSand(state: ModdcraftState): void {
   state.fallingSand = Array.from(unique.values());
 }
 
-function queueFlowCell(state: ModdcraftState, x: number, y: number, z: number, distance: number, level: number): void {
+const MAX_FLOWING_WATER_CELLS = 128;
+const WATER_FLOW_CELLS_PER_PULSE = 8;
+
+function queueFlowCell(state: ModdcraftState, x: number, y: number, z: number, distance: number, level: number, falling = false): void {
   if (!inside(x, y, z) || distance > 8 || level > 3) return;
   const type = blockAt(state.blocks, x, y, z);
   if (type !== AIR && !isDecorationBlock(type)) return;
   const key = `${x},${y},${z}`;
-  const existing = state.flowingWater.find((entry) => `${entry.x},${entry.y},${entry.z}` === key);
-  if (existing) {
-    if (distance < existing.distance || (distance === existing.distance && level < existing.level)) {
-      state.flowingWater = state.flowingWater.map((entry) => `${entry.x},${entry.y},${entry.z}` === key
-        ? { ...entry, distance: Math.min(entry.distance, distance), level: Math.min(entry.level, level) } : entry);
+  const existingIndex = state.flowingWater.findIndex((entry) => `${entry.x},${entry.y},${entry.z}` === key);
+  if (existingIndex >= 0) {
+    const existing = state.flowingWater[existingIndex];
+    if (distance < existing.distance || (distance === existing.distance && level < existing.level) || (falling && !existing.falling)) {
+      state.flowingWater[existingIndex] = {
+        ...existing,
+        distance: Math.min(existing.distance, distance),
+        level: falling ? 0 : Math.min(existing.level, level),
+        falling: falling || existing.falling,
+      };
     }
     return;
   }
-  state.flowingWater = [...state.flowingWater, { x, y, z, distance, level }];
+  if (state.flowingWater.length >= MAX_FLOWING_WATER_CELLS) return;
+  state.flowingWater.push({ x, y, z, distance, level: falling ? 0 : level, falling });
 }
 
 function scheduleWaterFlow(state: ModdcraftState, x: number, y: number, z: number): void {
-  // Only begin a flow where a freshly opened cell touches real water. A bounded frontier
-  // prevents a single mining action from flooding the entire infinite world.
+  // When a block is opened beside water, let gravity take the first route before surface spread.
+  // The frontier is deliberately bounded: digging beside an ocean must not flood the whole map.
   const type = blockAt(state.blocks, x, y, z);
   if (type !== AIR && !isDecorationBlock(type)) return;
   const offsets = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
   const waterOffsets = offsets.filter(([dx, dy, dz]) => isWaterBlockType(blockAt(state.blocks, x + dx, y + dy, z + dz)));
   if (waterOffsets.length) {
-    const onlyVerticalSource = waterOffsets.some(([dx, dy, dz]) => dx === 0 && dz === 0);
-    queueFlowCell(state, x, y, z, 0, onlyVerticalSource ? 0 : 1);
+    const verticalSource = waterOffsets.some(([dx, dy, dz]) => dx === 0 && dz === 0);
+    queueFlowCell(state, x, y, z, 0, verticalSource ? 0 : 1, verticalSource);
   }
 }
 
 function simulateWaterFlow(state: ModdcraftState): void {
-  // Flow advances in pulses rather than spreading every simulation tick.
-  if (state.flowingWater.length === 0 || state.time % 6 !== 0) return;
+  // Four-tick pulses are responsive enough to read as flowing water while keeping the
+  // authoritative deterministic simulation bounded on busy multiplayer rooms.
+  if (state.flowingWater.length === 0 || state.time % 4 !== 0) return;
   const queued = state.flowingWater.slice().sort((a, b) => a.distance - b.distance || b.y - a.y || a.x - b.x || a.z - b.z);
   const next = new Map<string, FlowingWater>();
   const keep = (entry: FlowingWater) => {
     const key = `${entry.x},${entry.y},${entry.z}`;
     const old = next.get(key);
-    if (!old || entry.distance < old.distance || (entry.distance === old.distance && entry.level < old.level)) next.set(key, entry);
+    if (!old && next.size >= MAX_FLOWING_WATER_CELLS) return;
+    if (!old || entry.distance < old.distance || (entry.distance === old.distance && entry.level < old.level) || (entry.falling && !old.falling)) {
+      next.set(key, entry);
+    }
   };
   let processed = 0;
   for (const cell of queued) {
-    if (processed >= 3) { keep(cell); continue; }
+    if (processed >= WATER_FLOW_CELLS_PER_PULSE || next.size >= MAX_FLOWING_WATER_CELLS) { keep(cell); continue; }
     const type = blockAt(state.blocks, cell.x, cell.y, cell.z);
     if (type !== AIR && !isDecorationBlock(type)) continue;
     const offsets = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
     const touchesWater = offsets.some(([dx, dy, dz]) => isWaterBlockType(blockAt(state.blocks, cell.x + dx, cell.y + dy, cell.z + dz)));
     if (!touchesWater) continue;
-    // Water takes the open downward route first, then spreads along connected air spaces.
-    const effectiveLevel = Math.min(3, Math.max(cell.level, Math.floor(cell.distance / 2)));
+    // Falling columns stay full height. Only water that has landed on a solid surface
+    // loses level as it spreads horizontally, which avoids the old staircase of half-blocks.
+    const effectiveLevel = cell.falling ? 0 : Math.min(3, Math.max(cell.level, Math.floor(cell.distance / 2)));
     const flowType = effectiveLevel <= 0 ? WATER : effectiveLevel === 1 ? FLOWING_WATER_75 : effectiveLevel === 2 ? FLOWING_WATER_50 : FLOWING_WATER_25;
     setWorldBlock(state, cell.x, cell.y, cell.z, flowType);
     processed++;
-    if (cell.distance < 8) {
-      const below = [cell.x, cell.y - 1, cell.z] as [number, number, number];
-      const belowType = blockAt(state.blocks, below[0], below[1], below[2]);
-      if (belowType === AIR || isDecorationBlock(belowType)) {
-        // Falling water keeps its momentum but loses a level at each newly occupied
-        // voxel instead of resetting to a full-height source after every vertical step.
-        keep({ x: below[0], y: below[1], z: below[2], distance: cell.distance + 1, level: Math.min(3, effectiveLevel + 1) });
-      } else {
-        // On a supported surface, spread only one or two stable directions. This makes
-        // surface water form a narrowing runnel instead of instantaneously filling a box.
-        const horizontals: [number, number, number][] = [
-          [cell.x - 1, cell.y, cell.z], [cell.x, cell.y, cell.z - 1],
-          [cell.x, cell.y, cell.z + 1], [cell.x + 1, cell.y, cell.z],
-        ];
-        const start = Math.abs((cell.x * 31 + cell.z * 17 + cell.distance * 13) | 0) % 4;
-        const nextLevel = Math.max(1, effectiveLevel + 1);
-        const choices = nextLevel <= 2 ? 2 : 1;
-        for (let step = 0; step < choices; step++) {
-          const [x, y, z] = horizontals[(start + step) % 4];
-          if (!inside(x, y, z)) continue;
-          const targetType = blockAt(state.blocks, x, y, z);
-          if ((targetType === AIR || isDecorationBlock(targetType)) && nextLevel <= 3) {
-            keep({ x, y, z, distance: cell.distance + 1, level: nextLevel });
-          }
-        }
+    if (cell.distance >= 8) continue;
+    const below: [number, number, number] = [cell.x, cell.y - 1, cell.z];
+    const belowType = blockAt(state.blocks, below[0], below[1], below[2]);
+    if (belowType === AIR || isDecorationBlock(belowType)) {
+      // Downward water carries full-height volume; distance is only a simulation safety bound.
+      keep({ x: below[0], y: below[1], z: below[2], distance: cell.distance + 1, level: 0, falling: true });
+      continue;
+    }
+    // Supported water forms a narrow runnel. Stable coordinate hashing selects directions,
+    // so replay/rollback generates the same result on every peer.
+    const horizontals: [number, number, number][] = [
+      [cell.x - 1, cell.y, cell.z], [cell.x, cell.y, cell.z - 1],
+      [cell.x, cell.y, cell.z + 1], [cell.x + 1, cell.y, cell.z],
+    ];
+    const start = Math.abs((cell.x * 31 + cell.z * 17 + cell.distance * 13) | 0) % 4;
+    const nextLevel = Math.max(1, effectiveLevel + 1);
+    const choices = nextLevel <= 2 ? 2 : 1;
+    for (let step = 0; step < choices; step++) {
+      const [x, y, z] = horizontals[(start + step) % 4];
+      if (!inside(x, y, z)) continue;
+      const targetType = blockAt(state.blocks, x, y, z);
+      if ((targetType === AIR || isDecorationBlock(targetType)) && nextLevel <= 3) {
+        keep({ x, y, z, distance: cell.distance + 1, level: nextLevel, falling: false });
       }
     }
   }
   state.flowingWater = Array.from(next.values())
-    .sort((a, b) => a.distance - b.distance || b.y - a.y || a.x - b.x || a.z - b.z);
+    .sort((a, b) => a.distance - b.distance || b.y - a.y || a.x - b.x || a.z - b.z)
+    .slice(0, MAX_FLOWING_WATER_CELLS);
 }
 
 function solidAt(blocks: TerrainWorld, _x: number, y: number, _z: number): boolean {
