@@ -323,16 +323,66 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   async function initGpu(): Promise<void> {
     if (devicePromise) return devicePromise;
     devicePromise = (async () => {
+      let candidateDevice: any = null;
       try {
         const nav = navigator as Navigator & { gpu?: any };
-        if (!nav.gpu || !window.isSecureContext) throw new Error('WebGPU requires a secure context and navigator.gpu.');
-        const adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' });
-        if (!adapter) throw new Error('No compatible WebGPU adapter was found.');
-        const device = await adapter.requestDevice();
+        if (!window.isSecureContext) {
+          const embedded = window.parent !== window;
+          throw new Error(`WebGPU requires HTTPS or localhost${embedded ? '; this embedded game also depends on the parent frame security policy' : ''}.`);
+        }
+        if (!nav.gpu || typeof nav.gpu.requestAdapter !== 'function') {
+          const embedded = window.parent !== window;
+          throw new Error(`navigator.gpu is not exposed by this browser context${embedded ? ' (the modd.io iframe may not have WebGPU permission)' : ''}. Check WebGPU browser/device support and hardware acceleration; Three.js/WebGL remains available.`);
+        }
+
+        // Some browsers expose WebGPU but return null for a high-performance request
+        // (for example, with a hybrid GPU, power-saving mode or restricted embedded context).
+        // Retry with default/low-power and a fallback adapter before giving up.
+        const adapterAttempts: Array<{ label: string; options?: Record<string, unknown> }> = [
+          { label: 'high-performance adapter', options: { powerPreference: 'high-performance' } },
+          { label: 'default adapter' },
+          { label: 'low-power adapter', options: { powerPreference: 'low-power' } },
+          { label: 'fallback adapter', options: { forceFallbackAdapter: true } },
+        ];
+        const adapterFailures: string[] = [];
+        let adapter: any = null;
+        let device: any = null;
+        for (const attempt of adapterAttempts) {
+          let candidateAdapter: any = null;
+          try {
+            candidateAdapter = attempt.options
+              ? await nav.gpu.requestAdapter(attempt.options)
+              : await nav.gpu.requestAdapter();
+          } catch (error) {
+            adapterFailures.push(`${attempt.label}: ${error instanceof Error ? error.message : String(error)}`);
+            continue;
+          }
+          if (!candidateAdapter) {
+            adapterFailures.push(`${attempt.label}: no adapter returned`);
+            continue;
+          }
+          try {
+            candidateDevice = await candidateAdapter.requestDevice();
+            adapter = candidateAdapter;
+            device = candidateDevice;
+            break;
+          } catch (error) {
+            adapterFailures.push(`${attempt.label} device: ${error instanceof Error ? error.message : String(error)}`);
+            candidateDevice = null;
+          }
+        }
+        if (!adapter || !device) {
+          throw new Error(`No WebGPU adapter/device could be initialized. ${adapterFailures.join(' | ')}`);
+        }
+
         const context = (canvas as any).getContext('webgpu');
-        if (!context) throw new Error('The browser could not create a WebGPU canvas context.');
+        if (!context) throw new Error('The WebGPU canvas context could not be created. The browser may be denying WebGPU to this frame.');
+        if (typeof nav.gpu.getPreferredCanvasFormat !== 'function') throw new Error('The WebGPU implementation does not provide getPreferredCanvasFormat().');
         const format = nav.gpu.getPreferredCanvasFormat();
         context.configure({ device, format, alphaMode: 'opaque' });
+        // Force the browser to validate the configured swap chain before shader/pipeline work.
+        const firstSwapTexture = context.getCurrentTexture();
+        firstSwapTexture.createView();
         const sceneFormat = 'rgba8unorm';
         const shader = device.createShaderModule({ code: SHADER, label: 'Moddcraft Voxolith-compatible voxel shader' });
         const skyShader = device.createShaderModule({ code: SKY_SHADER, label: 'Voxolith classic sky atmosphere (WGSL port)' });
@@ -399,6 +449,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
           const message = event?.error?.message || 'uncaptured WebGPU validation error';
           initMessage = `WebGPU error; restored Three.js/WebGL fallback (${message}).`;
+          console.warn('Moddcraft WebGPU validation error:', message);
           updateCanvasVisibility();
         });
         if (atlasSource) uploadTextureAtlas(atlasSource);
@@ -411,13 +462,24 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         }).catch(() => undefined);
         ready = true;
         failed = false;
-        initMessage = 'WebGPU is ready. Building voxel terrain from Voxolith snapshots.';
+        let adapterSummary = 'adapter ready';
+        // GPUAdapter.info is synchronous where exposed. Do not block renderer startup waiting
+        // for optional adapter-identification APIs, which may be omitted for privacy reasons.
+        try {
+          const info = adapter.info;
+          if (info) adapterSummary = [info.description, info.vendor, info.architecture].filter(Boolean).join(' / ') || adapterSummary;
+        } catch { /* Adapter information is optional and may be privacy-restricted. */ }
+        initMessage = `WebGPU is ready (${adapterSummary}). Building voxel terrain from Voxolith snapshots.`;
         resizeCanvas();
         scheduleBuildPump();
+        candidateDevice = null; // Ownership has transferred only after setup completed.
         updateCanvasVisibility();
       } catch (error) {
+        if (gpu?.device === candidateDevice) gpu = null;
+        try { candidateDevice?.destroy?.(); } catch { /* Best-effort cleanup after partial initialization. */ }
         failed = true; ready = false;
         initMessage = `WebGPU unavailable (${error instanceof Error ? error.message : String(error)}); Three.js/WebGL remains active.`;
+        console.warn('Moddcraft WebGPU initialization failed:', initMessage);
         // A manual F8 retry may succeed after a browser/device transient failure.
         devicePromise = null;
         updateCanvasVisibility();

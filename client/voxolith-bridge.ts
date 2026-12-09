@@ -135,8 +135,15 @@ function currentHost(): VoxolithHost | undefined {
   return (typeof window !== 'undefined' ? window.ModdcraftVoxolith : undefined) || registeredHost || undefined;
 }
 export function getVoxolithBridgeStatus(): VoxolithBridgeStatus {
-  if (typeof navigator === 'undefined' || !('gpu' in navigator)) return { available: false, reason: 'WebGPU is unavailable; the game uses Three.js/WebGL.' };
-  if (typeof window === 'undefined' || !window.isSecureContext) return { available: false, reason: 'Voxolith needs a secure context (HTTPS or localhost); using Three.js/WebGL.' };
+  if (typeof navigator === 'undefined') return { available: false, reason: 'No browser navigator is available; using Three.js/WebGL.' };
+  if (typeof window === 'undefined' || !window.isSecureContext) {
+    const embedded = typeof window !== 'undefined' && window.parent !== window;
+    return { available: false, reason: `WebGPU requires a secure context (HTTPS or localhost)${embedded ? '; this game is embedded and its parent frame may also need to permit WebGPU' : ''}; using Three.js/WebGL.` };
+  }
+  if (!('gpu' in navigator) || !(navigator as Navigator & { gpu?: unknown }).gpu) {
+    const embedded = window.parent !== window;
+    return { available: false, reason: `The browser did not expose navigator.gpu${embedded ? ' inside this embedded game frame' : ''}. This cannot be enabled by a renderer script alone; the browser/device must support WebGPU and, for an iframe, the parent must allow it. Three.js/WebGL remains active.` };
+  }
   const host = currentHost();
   if (!host || typeof host.canRender !== 'function' || typeof host.consumeSnapshot !== 'function') {
     return { available: false, reason: 'Voxolith source packages are not bundled in the Modd.io build; using Three.js/WebGL.' };
