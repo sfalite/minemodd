@@ -416,7 +416,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (!context) throw new Error('The WebGPU canvas context could not be created. The browser may be denying WebGPU to this frame.');
         if (typeof nav.gpu.getPreferredCanvasFormat !== 'function') throw new Error('The WebGPU implementation does not provide getPreferredCanvasFormat().');
         const format = nav.gpu.getPreferredCanvasFormat();
-        context.configure({ device, format, alphaMode: 'opaque' });
+        // Some Dawn/browser compositor paths copy the WebGPU canvas into the presentation
+        // destination. Explicitly include COPY_DST alongside RENDER_ATTACHMENT so the swapchain
+        // destination supports both copying and rendering rather than failing at submit/present.
+        context.configure({ device, format, alphaMode: 'opaque', usage: 0x10 | 0x02 }); // RENDER_ATTACHMENT | COPY_DST
         // Force the browser to validate the configured swap chain before shader/pipeline work.
         const firstSwapTexture = context.getCurrentTexture();
         firstSwapTexture.createView();
@@ -468,7 +471,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         // FrameUniforms is 18 vec4-sized slots (two matrices plus ten vec4 values).
         const uniformBuffer = device.createBuffer({ size: 288, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
         // Until the renderer supplies its exact atlas, show a neutral fallback texture.
-        let atlasTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x04 | 0x02 });
+        let atlasTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST
         device.queue.writeTexture({ texture: atlasTexture }, new Uint8Array([190, 190, 190, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
         const atlasSampler = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
         const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
@@ -563,8 +566,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     gpu.depthTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'depth24plus', usage: 0x10 }); // RENDER_ATTACHMENT
     gpu.sceneColorTexture = gpu.device.createTexture({
       label: 'Moddcraft WebGPU scene colour', size: { width, height, depthOrArrayLayers: 1 },
-      format: gpu.sceneFormat, usage: 0x10 | 0x04,
-    }); // RENDER_ATTACHMENT | TEXTURE_BINDING
+      format: gpu.sceneFormat, usage: 0x10 | 0x04 | 0x02,
+    }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST
     gpu.postBindGroup = gpu.device.createBindGroup({ layout: gpu.postPipeline.getBindGroupLayout(0), entries: [
       { binding: 0, resource: gpu.sceneColorTexture.createView() },
     ] });
@@ -588,7 +591,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       atlasUploaded = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0; updateCanvasVisibility(); return;
     }
     try {
-      const nextTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x04 | 0x02 });
+      const nextTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST; required by Dawn's external-image upload path
       gpu.device.queue.copyExternalImageToTexture({ source: anySource }, { texture: nextTexture }, { width, height, depthOrArrayLayers: 1 });
       const oldTexture = gpu.atlasTexture;
       gpu.atlasTexture = nextTexture;
