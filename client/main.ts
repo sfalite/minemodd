@@ -5,6 +5,7 @@ import { createUI } from './ui.js';
 import { createServerMenu } from './servers.js';
 import { itemInfo } from './items.js';
 import { unlockGameAudio, playSfx, setGameAudioMuted } from './audio.js';
+import { sendScreenEvent } from './screen-machine.js';
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number; hurtTicks: number; dead?: boolean;
@@ -287,11 +288,13 @@ document.addEventListener('keydown', (event) => {
   }
   if (!isTyping && (event.key === 'm' || event.key === 'M') && !event.repeat) {
     event.preventDefault();
+    if (serverMenu.isOpen()) sendScreenEvent('CLOSE_MENU'); else sendScreenEvent('OPEN_MENU');
     serverMenu.toggle();
     return;
   }
   if ((event.key === 'Escape' || event.key === 'Esc') && serverMenu.isOpen()) {
     event.preventDefault();
+    sendScreenEvent('CLOSE_MENU');
     serverMenu.close();
     return;
   }
@@ -306,8 +309,10 @@ document.addEventListener('keydown', (event) => {
     if (!event.repeat) {
       event.preventDefault();
       if (ui.isCraftOpen()) {
+        sendScreenEvent('CLOSE_INVENTORY');
         ui.setCraftOpen(false);
       } else {
+        sendScreenEvent('OPEN_INVENTORY');
         ui.setCraftOpen(true);
         // Ask the authoritative simulation what block the crosshair targets. If it is
         // a crafting table, the same inventory switches to its 3×3 grid on the next state.
@@ -357,7 +362,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.46 — adaptive visual quality and enhanced textures';
+profilerPanel.textContent = 'Moddcraft ALPHA.47 — off-thread chunk meshing and instanced clouds';
 // The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
 
 let fps = 0;
@@ -403,7 +408,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `ALPHA.46 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.47 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -616,11 +621,13 @@ game.onFrame(({ state }) => {
   if (deadNow !== localDead) {
     localDead = deadNow;
     if (localDead) {
+      sendScreenEvent('DIED');
       keyboardDown.clear(); rawMouseDown[0] = false; rawMouseDown[1] = false; rawMouseDown[2] = false;
       touchMine = false; touchPlace = false; touchJump = false; touchJoystickPointers.clear();
       craftAction = 0; renderer.setHandAction(false); ui.setCraftOpen(false);
       if (document.pointerLockElement === canvas) { try { document.exitPointerLock(); } catch { /* Optional. */ } }
     } else {
+      sendScreenEvent('RESPAWNED');
       // Start from a neutral input sample after respawning; stale keys must not move the new life.
       clearHeldInputForFocusLoss();
       lastFootstepPosition = { x: local.x, z: local.z };

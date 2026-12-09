@@ -8,6 +8,9 @@ import { disposeLocalNavigation, navigationHeading, rebuildLocalNavMesh } from '
 import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
 import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
+import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
+import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
+import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, disposeVoxolithBridge } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -29,6 +32,7 @@ function buildChunkRaycastIndex(geometry: THREE.BufferGeometry): void {
 }
 
 function disposeGeometry(geometry: THREE.BufferGeometry): void {
+  geometry.userData.__moddcraftDisposed = true;
   (geometry as BVHBufferGeometry).disposeBoundsTree?.();
   geometry.dispose();
 }
@@ -38,6 +42,8 @@ const CHUNK = TERRAIN_CHUNK_SIZE;
 const RENDER_CHUNK_RADIUS = 8;
 const KEEP_CHUNK_RADIUS = 9;
 const MAX_CHUNK_BUILDS_PER_FRAME = 3;
+const MAX_CHUNK_MESH_JOBS_LOW = 1;
+const MAX_CHUNK_MESH_JOBS_HIGH = 2;
 const FOG_NEAR = 30;
 const FOG_FAR = 62;
 const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
@@ -76,7 +82,7 @@ type AnimalMeshEntry = {
   root: THREE.Group; kind: AnimalView['kind']; materials: THREE.Material[]; geometries: THREE.BufferGeometry[];
   legs: THREE.Object3D[]; baseColors: number[]; navHeading: { x: number; z: number } | null; lastNavAt: number;
   deathStartedAt: number; deathSequenceActive: boolean; deathEffectSpawned: boolean; deathOrigin: THREE.Vector3;
-  deathDirection: number; deathYaw: number; deathEventId: number;
+  deathDirection: number; deathYaw: number; deathEventId: number; behavior: MobBehaviorController;
 };
 type AnimalSteeringAgent = { vehicle: Vehicle; target: YukaVector3; arrive: ArriveBehavior };
 
@@ -687,8 +693,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   moonRoot.frustumCulled = false;
   scene.add(moonRoot);
 
-  // Opaque voxel clouds use shared geometry/material with several silhouettes and sizes.
-  // The group follows the camera horizontally, so the sky remains populated in an infinite world.
+  // Batch all cloud puffs into one InstancedMesh to avoid a large draw-call increase per chunk/scene.
   const cloudRoot = new THREE.Group();
   const cloudGeometry = new THREE.BoxGeometry(1, 1, 1);
   const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: false, opacity: 1, depthWrite: true });
@@ -712,23 +717,44 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     [[0, 0, 0, 2.8, 0.85, 2.7], [-1.2, 0.16, 1.1, 1.9, 1.2, 1.8], [1.5, 0.27, -0.8, 1.8, 1.35, 1.7]],
     [[0, 0, 0, 6.5, 0.8, 2.8], [-3.3, 0.22, 0.2, 2.5, 1.4, 2.5], [2.6, 0.45, 0.1, 3.4, 1.55, 2.6], [0.2, 0.7, 0, 2.6, 1.25, 2.1], [4.8, 0.08, 0.2, 1.7, 0.7, 1.7]],
   ];
+  type CloudAnchor = { x: number; y: number; z: number };
+  type CloudPuffTransform = { anchorIndex: number; ox: number; oy: number; oz: number; sx: number; sy: number; sz: number };
+  const cloudAnchors: CloudAnchor[] = [];
+  const cloudPuffTransforms: CloudPuffTransform[] = [];
   for (let i = 0; i < cloudSeeds.length; i++) {
     const seed = cloudSeeds[i];
-    const cloud = new THREE.Group();
     const heightVariation = cloudVisualNoise(seed[0], seed[2]);
     const sizeVariation = cloudVisualNoise(seed[2] + 37, seed[0] - 19);
-    cloud.position.set(seed[0], seed[1] + heightVariation * 1.35, seed[2]);
+    const anchorIndex = cloudAnchors.length;
+    cloudAnchors.push({ x: seed[0], y: seed[1] + heightVariation * 1.35, z: seed[2] });
     const shapes = cloudShapes[seed[4] % cloudShapes.length];
     const scale = seed[3] * 1.55 * (1 + sizeVariation * 0.06);
-    for (const shape of shapes) {
-      const mesh = new THREE.Mesh(cloudGeometry, cloudMaterial);
-      mesh.position.set(shape[0] * scale, shape[1] * scale, shape[2] * scale);
-      mesh.scale.set(shape[3] * scale, shape[4] * scale, shape[5] * scale);
-      cloud.add(mesh);
-    }
-    cloudRoot.add(cloud);
+    for (const shape of shapes) cloudPuffTransforms.push({
+      anchorIndex, ox: shape[0] * scale, oy: shape[1] * scale, oz: shape[2] * scale,
+      sx: shape[3] * scale, sy: shape[4] * scale, sz: shape[5] * scale,
+    });
   }
+  const cloudInstances = new THREE.InstancedMesh(cloudGeometry, cloudMaterial, cloudPuffTransforms.length);
+  cloudInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  cloudInstances.castShadow = false;
+  cloudInstances.receiveShadow = false;
+  cloudInstances.frustumCulled = false;
+  cloudRoot.add(cloudInstances);
   scene.add(cloudRoot);
+  const cloudDummy = new THREE.Object3D();
+  function updateCloudInstances(): void {
+    for (let i = 0; i < cloudPuffTransforms.length; i++) {
+      const puff = cloudPuffTransforms[i];
+      const anchor = cloudAnchors[puff.anchorIndex];
+      cloudDummy.position.set(anchor.x + puff.ox, anchor.y + puff.oy, anchor.z + puff.oz);
+      cloudDummy.scale.set(puff.sx, puff.sy, puff.sz);
+      cloudDummy.rotation.set(0, 0, 0);
+      cloudDummy.updateMatrix();
+      cloudInstances.setMatrixAt(i, cloudDummy.matrix);
+    }
+    cloudInstances.instanceMatrix.needsUpdate = true;
+  }
+  updateCloudInstances();
 
   const blockAtlasTexture = new THREE.CanvasTexture(createBlockAtlasCanvas());
   blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
@@ -1133,6 +1159,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const baseChunkData = new Map<string, Uint8Array>();
   const generatedChunkPrefetch = new Map<string, Uint8Array>();
   const pendingPrefetch = new Set<string>();
+  const meshJobsInProgress = new Set<string>();
+  let meshJobsInFlight = 0;
+  type ChunkInstallItem = { jobKey: string; item: { key: string; cx: number; cz: number; distance: number; version: number; signature: string; entry: ChunkCache }; state: RenderState; result?: WorkerChunkMeshes; solidGeometry?: THREE.BufferGeometry; waterGeometry?: THREE.BufferGeometry };
+  const pendingChunkInstalls: ChunkInstallItem[] = [];
+  const pendingChunkInstallKeys = new Set<string>();
+  let currentRenderState: RenderState | null = null;
+  const voxolithBridgeStatus = getVoxolithBridgeStatus();
+  let lastVoxolithSnapshotAt = -10000;
   const chunkSignatureCache = new WeakMap<object, Map<string, string>>();
   function chunkEditSignature(state: RenderState, key: string): string {
     const owner = state.modifiedChunks && typeof state.modifiedChunks === 'object' ? state.modifiedChunks : {};
@@ -1291,6 +1325,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return blocks[getLocalIndex(x, y, z)] || 0;
   }
 
+  function getCachedWorldBlock(state: RenderState, x: number, y: number, z: number): number {
+    if (y < 0 || y >= WORLD_H) return 0;
+    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), key = terrainChunkKey(cx, cz);
+    if (!chunkData.has(key) && !baseChunkData.has(key) && !generatedChunkPrefetch.has(key)) return 0;
+    return getChunkData(state, cx, cz)[getLocalIndex(x, y, z)] || 0;
+  }
+
   function createChunkBlockSampler(state: RenderState, chunkX: number, chunkZ: number): (x: number, y: number, z: number) => number {
     // A chunk mesh only queries the chunk itself and its six face-neighbour borders.
     // Load those five chunk arrays once, then copy a one-voxel shell into a compact volume.
@@ -1350,6 +1391,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (navBuildPending || now - navLastSignatureCheckAt < 500) return;
     navLastSignatureCheckAt = now;
     const centerX = Math.floor(focusX / CHUNK), centerZ = Math.floor(focusZ / CHUNK);
+    // Don't force procedural generation on the render thread just to create a cosmetic navmesh.
+    // Wait until nearby chunks have already been generated by worker meshing/prefetch.
+    for (let cz = centerZ - 2; cz <= centerZ + 2; cz++) for (let cx = centerX - 2; cx <= centerX + 2; cx++) {
+      const key = terrainChunkKey(cx, cz);
+      if (!chunkData.has(key) && !baseChunkData.has(key) && !generatedChunkPrefetch.has(key)) return;
+    }
     let signature = `${state.worldSeed}:${centerX}:${centerZ}`;
     for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
       const key = `${centerX + dx},${centerZ + dz}`;
@@ -1412,10 +1459,142 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
+  function relevantChunkEdits(state: RenderState, cx: number, cz: number): TerrainModifications {
+    const edits: TerrainModifications = {};
+    for (const [x, z] of [[cx, cz], [cx - 1, cz], [cx + 1, cz], [cx, cz - 1], [cx, cz + 1]]) {
+      const key = terrainChunkKey(x, z);
+      const value = state.modifiedChunks?.[key];
+      if (value) edits[key] = { ...value };
+    }
+    return edits;
+  }
+  function createGeometryFromData(data: WorkerChunkMeshes['solid']): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+  function deferRaycastIndex(geometry: THREE.BufferGeometry): void {
+    const run = () => { if (geometry.userData.__moddcraftDisposed || !geometry.getAttribute('position')?.count) return; try { buildChunkRaycastIndex(geometry); } catch { /* Standard Three.js raycast remains a fallback. */ } };
+    const idle = (window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
+    if (idle) idle(run, { timeout: 1200 }); else window.setTimeout(run, 0);
+  }
+  function installChunkGeometry(
+    item: { key: string; cx: number; cz: number; version: number; signature: string; entry: ChunkCache },
+    solidGeometry: THREE.BufferGeometry,
+    waterGeometry: THREE.BufferGeometry,
+    state: RenderState,
+    baseTerrain?: WorkerChunkMeshes['baseTerrain'],
+  ): void {
+    const latest = currentRenderState || state;
+    const valid = activeWorldSeed === state.worldSeed && latest.worldSeed === state.worldSeed && chunks.get(item.key) === item.entry &&
+      Math.round(latest.chunkVersions?.[item.key] || 0) === item.version && chunkEditSignature(latest, item.key) === item.signature;
+    if (!valid) { disposeGeometry(solidGeometry); waterGeometry.dispose(); return; }
+    for (const chunk of baseTerrain || []) {
+      const cacheKey = terrainChunkKey(chunk.cx, chunk.cz);
+      if (!baseChunkData.has(cacheKey)) {
+        baseChunkData.set(cacheKey, chunk.blocks);
+        void putCachedTerrainChunk(state.worldSeed, chunk.cx, chunk.cz, chunk.blocks);
+      }
+    }
+    const mesh = new THREE.Mesh(solidGeometry, blockMaterial);
+    mesh.frustumCulled = true; mesh.castShadow = true; mesh.receiveShadow = true;
+    item.entry.mesh = mesh;
+    if (solidGeometry.getAttribute('position')?.count > 0) {
+      scene.add(mesh);
+      sun.shadow.needsUpdate = true;
+      deferRaycastIndex(solidGeometry);
+    }
+    if (waterGeometry.getAttribute('position')?.count > 0) {
+      const waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
+      waterMesh.frustumCulled = true; waterMesh.castShadow = false; waterMesh.receiveShadow = false; waterMesh.renderOrder = 1;
+      item.entry.waterMesh = waterMesh;
+      scene.add(waterMesh);
+    } else { waterGeometry.dispose(); item.entry.waterMesh = null; }
+    item.entry.version = item.version;
+    item.entry.signature = item.signature;
+  }
+  function isChunkInstallCurrent(job: ChunkInstallItem): boolean {
+    const latest = currentRenderState || job.state;
+    return activeWorldSeed === job.state.worldSeed && latest.worldSeed === job.state.worldSeed &&
+      chunks.get(job.item.key) === job.item.entry &&
+      Math.round(latest.chunkVersions?.[job.item.key] || 0) === job.item.version &&
+      chunkEditSignature(latest, job.item.key) === job.item.signature;
+  }
+  function enqueueChunkInstall(job: ChunkInstallItem): boolean {
+    if (!isChunkInstallCurrent(job) || pendingChunkInstallKeys.has(job.jobKey)) return false;
+    // Bound waiting vertex buffers if a player moves through chunks faster than the GPU can upload.
+    if (pendingChunkInstalls.length >= 6) return false;
+    pendingChunkInstalls.push(job);
+    pendingChunkInstallKeys.add(job.jobKey);
+    return true;
+  }
+  function drainChunkInstalls(): void {
+    // GPU uploads and shadow invalidation are still main-thread work. Pace them rather than
+    // allowing all completed worker promises to upload meshes in the same display frame.
+    const limit = activeQualityTier === 2 ? 2 : 1;
+    for (let i = 0; i < limit && pendingChunkInstalls.length; i++) {
+      const job = pendingChunkInstalls.shift()!;
+      pendingChunkInstallKeys.delete(job.jobKey);
+      if (!isChunkInstallCurrent(job)) {
+        if (job.solidGeometry) disposeGeometry(job.solidGeometry);
+        if (job.waterGeometry) job.waterGeometry.dispose();
+        continue;
+      }
+      const solidGeometry = job.solidGeometry || (job.result ? createGeometryFromData(job.result.solid) : null);
+      const waterGeometry = job.waterGeometry || (job.result ? createGeometryFromData(job.result.water) : null);
+      if (!solidGeometry || !waterGeometry) continue;
+      installChunkGeometry(job.item, solidGeometry, waterGeometry, currentRenderState || job.state, job.result?.baseTerrain);
+    }
+  }
+  function scheduleChunkMesh(state: RenderState, item: { key: string; cx: number; cz: number; distance: number; version: number; signature: string; entry: ChunkCache }): void {
+    const jobKey = `${state.worldSeed}:${item.key}`;
+    if (meshJobsInProgress.has(jobKey) || pendingChunkInstallKeys.has(jobKey)) return;
+    meshJobsInProgress.add(jobKey); meshJobsInFlight++;
+    const seed = state.worldSeed;
+    const edits = relevantChunkEdits(state, item.cx, item.cz);
+    void (async () => {
+      let completed = false;
+      try {
+        const result = await buildChunkMeshesOffThread(seed, item.cx, item.cz, edits);
+        const job: ChunkInstallItem = { jobKey, item, state, result: result || undefined };
+        if (!isChunkInstallCurrent(job)) return;
+        if (result) {
+          completed = enqueueChunkInstall(job);
+          return;
+        }
+        // Compatibility fallback for editors that block module workers. Only this chunk
+        // is generated synchronously, and the GPU upload is still queued/paced separately.
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        const fallbackState = currentRenderState || state;
+        const fallbackJob = { ...job, state: fallbackState };
+        if (!isChunkInstallCurrent(fallbackJob)) return;
+        const sampler = createChunkBlockSampler(fallbackState, item.cx, item.cz);
+        fallbackJob.solidGeometry = makeChunkGeometry(sampler, item.cx, item.cz);
+        fallbackJob.waterGeometry = makeWaterGeometry(sampler, item.cx, item.cz);
+        fallbackJob.result = undefined;
+        completed = enqueueChunkInstall(fallbackJob);
+        if (!completed) {
+          disposeGeometry(fallbackJob.solidGeometry);
+          fallbackJob.waterGeometry.dispose();
+        }
+      } catch {
+        // Worker exception is non-fatal; the current chunk is retried on the next render pass.
+      } finally {
+        meshJobsInProgress.delete(jobKey);
+        meshJobsInFlight = Math.max(0, meshJobsInFlight - 1);
+      }
+    })();
+  }
+
   const desiredChunkKeys = new Set<string>();
   const pendingChunkBuilds: { key: string; cx: number; cz: number; distance: number; version: number; signature: string; entry: ChunkCache }[] = [];
   let activeWorldSeed: number | null = null;
   function syncChunks(state: RenderState, focusX: number, focusZ: number) {
+    currentRenderState = state;
     // A renderer can survive a room/seed change. Never reuse meshes or voxel buffers from
     // the previous world, and dispose GPU resources before loading the new seed.
     if (activeWorldSeed !== state.worldSeed) {
@@ -1428,6 +1607,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       pendingPrefetch.clear();
       desiredChunkKeys.clear();
       pendingChunkBuilds.length = 0;
+      for (const job of pendingChunkInstalls) {
+        if (job.solidGeometry) disposeGeometry(job.solidGeometry);
+        if (job.waterGeometry) job.waterGeometry.dispose();
+      }
+      pendingChunkInstalls.length = 0;
+      pendingChunkInstallKeys.clear();
     }
     const centerX = Math.floor(focusX / CHUNK);
     const centerZ = Math.floor(focusZ / CHUNK);
@@ -1487,50 +1672,24 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
     }
 
-    // Build only a few meshes per display frame. This avoids freezing the tab when a new
-    // biome region streams in and prioritizes the chunks nearest the camera.
+    // Finish previously-built chunks first, with a strict per-frame upload budget.
+    drainChunkInstalls();
+    // Chunk voxel sampling + solid/water meshing run in a module worker. Installation stays
+    // capped so GPU buffer upload and shadow refreshes cannot all land in one frame.
     const pending = pendingChunkBuilds;
     pending.length = 0;
     for (const key of desired) {
       const entry = chunks.get(key);
       if (!entry || entry.mesh) continue;
       const [cx, cz] = key.split(',').map(Number);
+      const jobKey = `${state.worldSeed}:${key}`;
+      if (meshJobsInProgress.has(jobKey)) continue;
       pending.push({ key, cx, cz, distance: (cx - centerX) ** 2 + (cz - centerZ) ** 2, version: Math.round(state.chunkVersions?.[key] || 0), signature: chunkEditSignature(state, key), entry });
     }
     pending.sort((a, b) => a.distance - b.distance || a.key.localeCompare(b.key));
-    const maxBuilds = activeQualityTier === 0 ? 1 : activeQualityTier === 1 ? 2 : MAX_CHUNK_BUILDS_PER_FRAME;
-    for (let buildIndex = 0; buildIndex < Math.min(pending.length, maxBuilds); buildIndex++) {
-      const item = pending[buildIndex];
-      const getBlockAt = createChunkBlockSampler(state, item.cx, item.cz);
-      const geometry = makeChunkGeometry(getBlockAt, item.cx, item.cz);
-      buildChunkRaycastIndex(geometry);
-      const mesh = new THREE.Mesh(geometry, blockMaterial);
-      mesh.frustumCulled = true;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      item.entry.mesh = mesh;
-      if (geometry.getAttribute('position').count > 0) {
-        scene.add(mesh);
-        // Newly loaded terrain participates immediately in the directional shadow map.
-        sun.shadow.needsUpdate = true;
-      }
-
-      const waterGeometry = makeWaterGeometry(getBlockAt, item.cx, item.cz);
-      if (waterGeometry.getAttribute('position').count > 0) {
-        const waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
-        waterMesh.frustumCulled = true;
-        waterMesh.castShadow = false;
-        waterMesh.receiveShadow = false;
-        waterMesh.renderOrder = 1;
-        item.entry.waterMesh = waterMesh;
-        scene.add(waterMesh);
-      } else {
-        waterGeometry.dispose();
-        item.entry.waterMesh = null;
-      }
-      item.entry.version = item.version;
-      item.entry.signature = item.signature;
-    }
+    const maxJobs = activeQualityTier === 0 ? MAX_CHUNK_MESH_JOBS_LOW : MAX_CHUNK_MESH_JOBS_HIGH;
+    const available = Math.max(0, Math.min(maxJobs - meshJobsInFlight, 6 - meshJobsInFlight - pendingChunkInstalls.length));
+    for (let buildIndex = 0; buildIndex < Math.min(pending.length, available); buildIndex++) scheduleChunkMesh(state, pending[buildIndex]);
   }
 
   function textureForDrop(itemId: number): THREE.CanvasTexture {
@@ -1742,7 +1901,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return {
       root, kind, materials, geometries, legs,
       baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()),
-      navHeading: null, lastNavAt: -10000,
+      navHeading: null, lastNavAt: -10000, behavior: createMobBehaviorController(),
       deathStartedAt: -1, deathSequenceActive: false, deathEffectSpawned: false,
       deathOrigin: new THREE.Vector3(), deathDirection: 1, deathYaw: 0, deathEventId: -1,
     };
@@ -1894,8 +2053,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
       const hurt = (animal.hurtTicks || 0) > 0;
       for (let i = 0; i < entry.materials.length; i++) (entry.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : entry.baseColors[i]);
-      const moving = animal.speed > 0.05;
-      const stride = moving ? Math.sin(animationTime + animal.id) * 0.36 : 0;
+      const visualIntent = entry.behavior.update(animal.hurtTicks || 0, animal.speed);
+      const moving = visualIntent !== 'idle';
+      const stride = moving ? Math.sin(animationTime + animal.id) * (visualIntent === 'flee' ? 0.48 : 0.36) : 0;
       for (let i = 0; i < entry.legs.length; i++) entry.legs[i].rotation.x = stride * ((i === 0 || i === 3) ? 1 : -1);
     }
     for (const [id, entry] of animalMeshes) {
@@ -2020,6 +2180,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     syncChunks(state, self.x, self.z);
 
     const now = performance.now();
+    if (voxolithBridgeStatus.available && now - lastVoxolithSnapshotAt > 1200) {
+      lastVoxolithSnapshotAt = now;
+      const centerCx = Math.floor(self.x / CHUNK), centerCz = Math.floor(self.z / CHUNK);
+      const snapshotChunks: Array<{ cx: number; cz: number; blocks: Uint8Array }> = [];
+      for (const [key, entry] of chunkData) {
+        const [cx, cz] = key.split(',').map(Number);
+        if (Math.abs(cx - centerCx) <= 2 && Math.abs(cz - centerCz) <= 2) snapshotChunks.push({ cx, cz, blocks: entry.blocks.slice() });
+      }
+      forwardVoxolithSnapshot({ seed: state.worldSeed, focus: { x: self.x, y: self.y, z: self.z }, timeOfDay: state.time / DAY_TICKS, chunks: snapshotChunks });
+    }
     updateLocalNavigation(state, self.x, self.z, now);
     if ((lastLocalHealth >= 0 && self.health < lastLocalHealth) || (self.hurtTicks || 0) > lastLocalHurtTicks) cameraShakeUntil = now + 260;
     lastLocalHealth = self.health;
@@ -2185,7 +2355,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           // Sweep from the last collision sample (not last render frame) to avoid tunnelling
           // while halving the number of terrain lookups required by the rain field.
           for (let by = highCell; by >= lowCell; by--) {
-            if (getWorldBlock(state, bx, by, bz) !== 0) { hitY = by; break; }
+            if (getCachedWorldBlock(state, bx, by, bz) !== 0) { hitY = by; break; }
           }
           rainLastY[i] = wy;
           if (hitY >= 0) {
@@ -2249,10 +2419,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     waterTexture.offset.x = (state.time * 0.0035) % 1;
     waterTexture.offset.y = (state.time * 0.005) % 1;
     cloudRoot.position.set(camera.position.x, 0, camera.position.z);
-    for (const cloud of cloudRoot.children) {
-      cloud.position.x += dt * 0.38;
-      if (cloud.position.x > 90) cloud.position.x = -90;
+    for (const cloud of cloudAnchors) {
+      cloud.x += dt * 0.38;
+      if (cloud.x > 90) cloud.x = -90;
     }
+    updateCloudInstances();
 
     updateTargetOutline(state, self);
     syncAvatars(state.players, localPlayerId, dt, now, thirdPerson);
@@ -2318,8 +2489,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     animalSteering.clear();
     scene.remove(targetOutline); targetOutlineGeometry.dispose(); targetOutlineMaterial.dispose();
+    scene.remove(cloudRoot);
     cloudGeometry.dispose();
     cloudMaterial.dispose();
+    disposeChunkMeshWorker();
+    disposeVoxolithBridge();
     scene.remove(rainDrops); rainGeometry.dispose(); rainMaterial.dispose(); rainDropletTexture.dispose();
     scene.remove(breakPoints); breakGeometry.dispose(); breakMaterial.dispose(); breakParticles.length = 0; seenBreakEvents.clear();
     scene.remove(crackMesh); crackMesh.geometry.dispose(); crackMaterial.dispose(); crackTexture.dispose();
