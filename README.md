@@ -1,13 +1,12 @@
-# Moddcraft Alpha 0.1.57 (C57)
+# Moddcraft Alpha 0.1.58 (C58)
 
-## C57 — black-screen handoff guard, Voxolith-style atmosphere, WebGPU post-processing and water/world generation
+## C58 — WebGPU adapter recovery, clearer capability diagnostics and advanced terrain
 
-- Fixed a renderer handoff race: WebGL's terrain and opaque sky are disabled only when a new WebGPU frame validates and finishes on the GPU queue. WGSL compilation/pipeline failures, validation errors, stale queue callbacks, or missing visible chunks keep/restore the opaque Three.js fallback.
-- The WebGPU compatibility host now renders into an offscreen scene texture, draws a full-screen atmospheric background from the inverse camera matrix, then composites the scene through a restrained highlight-bloom, contrast and vignette pass.
-- Ported the Voxolith `timeOfDay` / `classicSky` atmosphere vocabulary to the compatibility host: proper day-to-night gradient, directional sun and moon, stars, drifting clouds, and weather-dependent cloud/haze parameters.
-- Improved deterministic terrain shaping with low-frequency domain warping, retaining absolute world coordinates for chunk seams, biome masks, shorelines, lakes and rivers. The generated-chunk IndexedDB namespace is bumped so old pre-C57 terrain is not reused.
-- Improved bounded water flow: faster but capped deterministic pulses, full-height falling columns, horizontal level falloff, duplicate-frontier handling and a hard 128-cell limit to prevent runaway flooding in multiplayer simulation.
-- Fixed WebGPU attachment recreation after device loss; retrying at the same canvas size no longer reuses a cleared resize cache.
+- WebGPU is attempted automatically unless the URL includes `?webgpu=0`; the status panel now reports why it failed instead of silently leaving the optional renderer dormant.
+- Initialization retries high-performance, default, low-power, then fallback adapters before declaring failure. It checks the first swapchain texture and reports adapter/pipeline failures while leaving Three.js/WebGL visible.
+- Missing `navigator.gpu`, an insecure context, or a blocked embedded frame now get specific diagnostics. A game script cannot override a browser or parent-iframe policy that hides WebGPU; WebGL remains the safe fallback.
+- Terrain generation now uses continuous multi-scale ridged mountain spines, softer foothills, more broken peaks, wind-shaped arid landforms, variable ocean shelves and wider alluvial valleys around rivers. All fields remain deterministic and world-coordinate-based across chunk boundaries.
+- The IndexedDB terrain cache namespace is bumped to C58 so older generated terrain does not mask the updated generator.
 
 ## What is and is not integrated
 
@@ -16,9 +15,8 @@ This package still contains Moddcraft's **WebGPU compatibility host** and its Vo
 ## Validation limits
 
 - Deterministic world-height checks and generated terrain surface checks passed locally for representative coordinates and two adjacent chunks.
-- The modified TypeScript files were syntax-checked, but a full project typecheck could not complete in the extracted archive because runtime dependencies (including Three.js and the modd.io SDK packages) were not installed there.
-- The official modd.io SDK build, Security Check, WebGPU browser rendering, and live multiplayer test were not run in this environment. Import this ZIP into the modd.io editor and verify Security Check before publishing. If WebGPU still misbehaves, `?webgpu=0` forces the Three.js/WebGL fallback.
+- The WebGPU browser runtime, official modd.io SDK build, Security Check and multiplayer rendering were not available in this local environment. Import this ZIP into the modd.io editor and run the Security Check before publishing; this ZIP has not been verified in a live game. Use `?webgpu=0` to force the Three.js/WebGL fallback.
 
 ## Previous version
 
-C56 added the expanded 8×21 atlas mapping, WebGPU camera-frustum stability, and biome-aware wolf/deer plus additional blocks and items.
+C57 added the safer WebGPU black-screen handoff, atmosphere/post-processing and bounded water simulation.

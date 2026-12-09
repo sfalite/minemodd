@@ -207,6 +207,17 @@ function mountainFieldAt(seed: number, x: number, z: number): number {
   return noise2D(seed, x, z, 160, 70) * 0.72 + noise2D(seed, x, z, 64, 71) * 0.28;
 }
 
+/**
+ * Ridged multifrequency noise makes long mountain spines with smaller fractured crests.
+ * Unlike a raw absolute-noise threshold, it is continuous in absolute world coordinates,
+ * so the same ridge crosses chunk borders without seams.
+ */
+function mountainRidgeField(seed: number, x: number, z: number): number {
+  const primary = 1 - Math.abs(noise2D(seed, x, z, 47, 404) * 0.72 + noise2D(seed, x, z, 23, 405) * 0.28);
+  const detail = 1 - Math.abs(valueNoise2D(seed, x, z, 16, 406) * 0.68 + noise2D(seed, x, z, 8, 407) * 0.32);
+  return Math.max(0, Math.min(1, primary * 0.76 + detail * 0.24));
+}
+
 export function isOceanLocation(seed: number, x: number, z: number): boolean {
   if (Math.sqrt(x * x + z * z) < 22) return false;
   return continentField(seed, x, z) < -0.58;
@@ -253,16 +264,24 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const warpZ = (valueNoise2D(seed, x, z, 59, 402) * 2 - 1) * 7.5;
   const terrainX = x + warpX;
   const terrainZ = z + warpZ;
-  const broad = valueNoise2D(seed, terrainX, terrainZ, 86, 11) * 5.2 + noise2D(seed, terrainX, terrainZ, 96, 111) * 1.65;
-  const hills = valueNoise2D(seed, terrainX, terrainZ, 34, 12) * 3.9 + noise2D(seed, terrainX, terrainZ, 38, 112) * 1.4;
-  const detail = valueNoise2D(seed, terrainX, terrainZ, 10, 13) * 1.22 + noise2D(seed, terrainX, terrainZ, 12, 113) * 0.48;
-  // A separate, multi-scale ridge field avoids seed-specific broad noise bias and creates distinct mountain chains.
+  const broad = valueNoise2D(seed, terrainX, terrainZ, 96, 11) * 5.6 + noise2D(seed, terrainX, terrainZ, 104, 111) * 1.8;
+  const hills = valueNoise2D(seed, terrainX, terrainZ, 37, 12) * 4.1 + noise2D(seed, terrainX, terrainZ, 41, 112) * 1.55;
+  const detail = valueNoise2D(seed, terrainX, terrainZ, 11, 13) * 1.32 + noise2D(seed, terrainX, terrainZ, 13, 113) * 0.55;
+  // Separate continental relief from the ridged mountain spine field. The broad mask makes
+  // foothills rise gradually; the ridged FBM creates sharper peaks and broken high crests.
   const mountainField = mountainFieldAt(seed, x, z);
-  const mountains = Math.pow(Math.max(0, mountainField - 0.12), 1.18) * 46;
-  const ridgeDetail = valueNoise2D(seed, x, z, 19, 15) * 1.1;
-  const valleyCarve = Math.max(0, 0.2 - valueNoise2D(seed, x, z, 88, 16)) * 3.8;
-  const ravineField = Math.abs(valueNoise2D(seed, x, z, 39, 250) * 0.72 + noise2D(seed, x, z, 15, 251) * 0.28);
-  const ravineCut = ravineField < 0.042 ? (1 - smooth(ravineField / 0.042)) * (6 + hash01(seed, x, 0, z, 252) * 6) : 0;
+  const mountainMask = smooth((mountainField + 0.10) / 0.55);
+  const ridgeShape = mountainRidgeField(seed, terrainX, terrainZ);
+  const foothills = mountainMask * 3.2;
+  const mountainMass = Math.pow(Math.max(0, mountainField - 0.07), 1.10) * 31;
+  const mountainSpines = Math.pow(Math.max(0, ridgeShape - 0.18), 1.22) * 19 * mountainMask;
+  const mountains = foothills + mountainMass + mountainSpines;
+  const ridgeDetail = valueNoise2D(seed, terrainX, terrainZ, 21, 15) * 1.25;
+  // Long valley forms and a small amount of high-frequency rock breakup keep slopes from
+  // reading as simple stacked-noise hills while preserving the one-block voxel silhouette.
+  const valleyCarve = Math.max(0, 0.22 - valueNoise2D(seed, terrainX, terrainZ, 82, 16)) * 4.2;
+  const ravineField = Math.abs(valueNoise2D(seed, terrainX, terrainZ, 42, 250) * 0.72 + noise2D(seed, terrainX, terrainZ, 17, 251) * 0.28);
+  const ravineCut = ravineField < 0.038 ? (1 - smooth(ravineField / 0.038)) * (5 + hash01(seed, x, 0, z, 252) * 7) : 0;
   let landHeight = Math.max(4, Math.min(TERRAIN_WORLD_HEIGHT - 4, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve - ravineCut)));
   const continental = continentField(seed, x, z);
   const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, landHeight - 13) * 0.035;
@@ -270,11 +289,16 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const volcanicField = noise2D(seed, x, z, 76, 208) * 0.62 + noise2D(seed, x, z, 27, 209) * 0.38;
   const badlandsField = noise2D(seed, x, z, 97, 210) * 0.7 + noise2D(seed, x, z, 35, 211) * 0.3;
   const saltField = noise2D(seed, x, z, 43, 231) * 0.62 + noise2D(seed, x, z, 17, 232) * 0.38;
-  // Distinct biome-specific landforms: humid lowlands, stepped arid mesas and volcanic ridges.
+  // Distinct biome-specific landforms: wet floodplains, wind-shaped dunes, stepped mesas
+  // and volcanic uplifts, each faded by its climate mask to avoid abrupt biome borders.
   const swampMask = smooth((moisture - 0.30) / 0.24) * smooth((temperature + 0.12) / 0.30) * smooth((16 - landHeight) / 4);
-  if (swampMask > 0) landHeight = Math.round(lerp(landHeight, 9 + valueNoise2D(seed, x, z, 18, 212) * 1.4, swampMask * 0.72));
+  if (swampMask > 0) landHeight = Math.round(lerp(landHeight, 8.5 + valueNoise2D(seed, x, z, 21, 212) * 1.8, swampMask * 0.78));
+  const dryMask = smooth((temperature - 0.08) / 0.34) * smooth((-moisture - 0.02) / 0.30);
+  const duneShape = 1 - Math.abs(noise2D(seed, terrainX, terrainZ, 33, 412) * 0.68 + valueNoise2D(seed, terrainX, terrainZ, 14, 413) * 0.32);
+  const duneMask = dryMask * (1 - smooth((badlandsField - 0.00) / 0.18)) * (1 - smooth((saltField - 0.42) / 0.16));
+  landHeight += Math.round((duneShape - 0.43) * 4.2 * duneMask);
   if (temperature > 0.14 && moisture < -0.12 && badlandsField > 0.04) landHeight = Math.round(landHeight / 2) * 2;
-  if (temperature > 0.05 && volcanicField > 0.52 && landHeight > 12) landHeight = Math.min(28, landHeight + Math.round((volcanicField - 0.52) * 28));
+  if (temperature > 0.05 && volcanicField > 0.52 && landHeight > 12) landHeight = Math.min(32, landHeight + Math.round((volcanicField - 0.52) * 31));
   if (temperature > 0.18 && moisture < -0.12 && saltField > 0.45 && landHeight < 14) landHeight = Math.min(11, Math.max(7, Math.round(landHeight * 0.72)));
   let height = landHeight;
 
@@ -287,7 +311,10 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
       const crest = valueNoise2D(seed, x, z, 12, 99) * 1.2;
       height = Math.max(8, Math.min(15, Math.round(8 + (island - 0.55) * 28 + crest)));
     } else {
-      height = Math.max(2, Math.min(3, Math.round(2.5 + valueNoise2D(seed, x, z, 35, 53) * 0.45))); // deeper ocean bed
+      // Broad shelf variation gives the seabed shallow banks and deeper troughs instead of
+      // a perfectly uniform flat plane, while still leaving enough room for an ocean column.
+      const oceanDepth = 3.2 + Math.max(0, -continental - 0.68) * 3.8 + valueNoise2D(seed, x, z, 39, 53) * 0.8;
+      height = Math.max(2, Math.min(6, Math.round(oceanDepth)));
     }
   } else if (continental < -0.58) {
     const coast = smooth((continental + 0.68) / 0.10);
@@ -320,6 +347,11 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   // and the central spawn. The same world-coordinate field is used across chunk borders.
   if (spawnDistance >= 28 && continental >= -0.58 && mountainField < 0.24) {
     const lane = riverField(seed, x, z);
+    // A wider alluvial valley lowers nearby terrain gradually, then the narrow channel
+    // carves down to the water plane. This makes rivers read as drainage systems rather
+    // than isolated blue lines cut into otherwise level terrain.
+    const valleyMask = smooth((0.19 - lane) / 0.19);
+    if (valleyMask > 0) height = Math.max(4, height - Math.round(valleyMask * 2.4));
     if (lane < 0.13) {
       const riverBed = 2 + Math.floor(hash01(seed, x, 0, z, 85) * 2);
       if (lane < 0.052) {

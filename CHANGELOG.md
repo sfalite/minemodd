@@ -1,11 +1,18 @@
-Moddcraft Alpha 0.1.57 (C57) — black-screen handoff fix, atmosphere and bounded water flow
+Moddcraft Alpha 0.1.58 (C58) — WebGPU adapter retries and advanced terrain generation
 
-- WebGPU-to-WebGL renderer promotion is revalidated after the current GPU frame submission; invalid WGSL/pipelines, validation-scope errors, stale queue completions or missing visible chunks retain/restore the Three.js terrain and opaque sky. Promotion waits for consecutive completed queue frames, not just queue.submit().
-- Added a WebGPU offscreen scene target, a full-screen Voxolith-style atmosphere pass (inverse-view-projection sky rays, time-of-day gradient, sun/moon, stars, clouds and weather haze), and a fullscreen highlight-bloom/contrast/vignette composite.
-- Recreates depth and scene-color attachments after GPU loss even when viewport dimensions have not changed.
-- Adds deterministic low-frequency domain warping to terrain heights and widens/softens river channels while keeping coordinate-based chunk continuity; bumps the IndexedDB terrain cache namespace to invalidate pre-C57 generated chunks.
-- Water now falls in full-height columns and loses level horizontally, advances in bounded four-tick pulses (eight cells per pulse), and caps the frontier to 128 cells to limit runaway floods and multiplayer cost.
-- Atmosphere shader is a WGSL adaptation of the Voxolith engine's `classicSky` behavior; the upstream raymarch renderer remains not vendored into this Modd.io package.
+- Starts a WebGPU capability attempt by default (except `?webgpu=0`) so unsupported iframe/context states show a real diagnostic rather than remaining dormant.
+- Tries high-performance, default, low-power and fallback adapters; validates the initial swapchain texture before building pipelines; logs precise initialization failures while preserving the WebGL fallback.
+- Clarifies cases where `navigator.gpu` is missing or the context is insecure. If the modd.io parent frame blocks WebGPU, a child game script cannot grant its own permission.
+- Creates more organic mountain chains and broken peaks with ridged multi-scale noise, gradual foothills, arid dunes, varied shallow ocean shelves and broader river valleys.
+- Bumps the generated-world cache namespace to C58 to prevent old terrain data from masking the changes.
+
+Moddcraft Alpha 0.1.57 (C57) — black-screen handoff, atmosphere and bounded water
+
+- WebGPU promotion waits for multiple consecutive completed frames that contain valid visible terrain; a failed/stale frame restores the opaque Three.js fallback.
+- Added the offscreen WebGPU scene, Voxolith-style directional sky/atmosphere and restrained post-processing.
+- Recreates depth/color attachments after device loss and keeps the water frontier bounded to limit runaway simulation work.
+- Added deterministic domain warping and improved channel shaping; changed terrain cache version to avoid stale generated chunks.
+- The official Voxolith raymarcher remains outside this modd.io package; atmosphere behavior is an adaptation in the local compatibility host.
 
 Moddcraft Alpha 0.1.56 (C56) — WebGPU camera stability, expanded block atlas and new world content
 
