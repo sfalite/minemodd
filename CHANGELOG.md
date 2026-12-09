@@ -1,3 +1,15 @@
+Moddcraft Alpha 0.1.54 (C54) — experimental full-scene WebGPU compatibility renderer
+
+- Added WebGPU scene geometry for players, mobs, held items, drops, falling sand, rain, sun/moon, critical-hit, block-break, and death particles.
+- Streams dynamic entity state each frame, separate from lower-frequency revisioned chunk snapshots.
+- Reuses the existing pixel-art atlas for voxel surfaces and item blocks.
+- Keeps the sky visible in the WebGPU canvas and draws clouds with the same depth buffer as voxel geometry.
+- Only promotes the WebGPU host to the primary scene when the atlas, current frame, entity stream, and non-empty terrain meshes are ready.
+- Rebuilds changed GPU chunks before swapping buffers, retaining the last valid mesh while a replacement is prepared.
+- Uses the actual world fluid IDs (32/72/73/74) and partial voxel heights for flowing water rather than confusing reserved atlas cells 33–35 with water.
+- Preserves Three.js/WebGL as default and fallback.
+- Honest limitation: this is the bundled WebGPU compatibility host, not the full upstream Voxolith renderer source.
+
 Moddcraft Alpha 0.1.53 (C53) — safe hybrid WebGPU/Voxolith and textured terrain fallback
 
 - Fixed black/untextured map when the experimental WebGPU host is enabled.
