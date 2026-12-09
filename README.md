@@ -1,56 +1,112 @@
-# Moddcraft Alpha 0.1.62 (C62)
+Moddcraft Alpha 0.1.63 (C63) — WebGPU destination usage and smoother terrain
 
-## C62 — denser, higher cloud deck
+- Configures the WebGPU canvas with both COPY_DST and RENDER_ATTACHMENT usage to address Dawn's reported destination texture validation error; the offscreen scene texture also includes COPY_DST for copy-compatible presentation paths.
+- Applies a deterministic weighted 5x5 height-field smoother to terrain while preserving the spawn platform and keeping wet columns below their water plane, reducing one-column spikes and abrupt joins without chunk seams.
+- Reduces high-frequency height noise, sharp ravine depth, dune amplitude and ridge spikes; smooths volcanic/lake transitions and makes river/lake bed variation spatially coherent.
+- Separates the base-height and smoothed-height caches and bumps the persisted terrain cache namespace to C63.
 
-- Increased the streamed cloud field from a 17x17 grid of 96-block cells to a 19x19 grid of 72-block cells, and raised per-cell occupancy from about 58% to about 73%.
-- Raised the 3D cloud layer to Y=98–122 (with persistent spawn landmarks moved upward too); clouds remain streamed at absolute world-grid positions and deterministic between rebuilds.
-- Expanded the camera far plane to 190 so the raised cloud deck is not clipped as aggressively. Clouds remain batched in one InstancedMesh, with a 1,650-puff cap to bound cost.
-- Increased the WebGPU/Voxolith-style sky cloud coverage in clear, rainy and storm weather, and adjusted the projected atmosphere layer to complement the raised 3D cloud meshes.
+Moddcraft Alpha 0.1.62 (C62) — denser, higher cloud deck
 
-## C61 — WGSL fix and integrated procedural generation
+- Streams a denser 19x19 cloud field with 72-block cell spacing and approximately 73% occupied cells, keeping clouds deterministic from absolute world coordinates.
+- Raises the 3D cloud layer to Y=98–122, including persistent clouds around the spawn area, and increases the camera far plane to 190 so elevated cloud geometry can remain visible.
+- Keeps cloud puffs batched in a single instanced mesh with a fixed 1,650-puff cap to limit draw calls and memory pressure.
+- Increases clear-sky, rain and storm cloud coverage in the WebGPU/Voxolith-style atmosphere shader and adjusts projected sky-cloud placement.
 
-- The WebGPU voxel fragment shader now samples the atlas unconditionally with `textureSampleLevel(..., 0.0)` and selects the result afterward. This fixes the reported WGSL validation error about `textureSample` inside non-uniform fragment control flow.
-- Terrain generation now combines seeded FastNoiseLite OpenSimplex2 fields with a tectonic-plate relief field, climate/windward fields, stream-power erosion/deposition, and heightfield-inspired surface classification.
-- The voxel generator uses those fields for rocky cliffs, shore sand, wet floodplains, and biome-specific material transitions. A sampled border around each chunk keeps slope classification consistent across chunk boundaries.
-- Adds deterministic low boulders, shrubs, dense grass patches, rare compact ruins, and fauna weighted by biome.
-- All features remain in the existing voxel/chunk simulation and do not depend on WebGPU. The generator uses seeded absolute world coordinates, and the cache has been bumped to C61.
-- Integration approach: FastNoiseLite is used as a real dependency; erosion, tectonics, climate, and surface classification are ported as CPU generation modules; Voxolith's terrain/prop/creature roles are adapted to Moddcraft block IDs. ProceduralTerrains' surface-mesh renderer and the standalone generation demos are not installed as competing engines because their output does not directly represent Moddcraft's destroyable voxel blocks.
+Moddcraft Alpha 0.1.61 (C61) — WGSL shader fix and integrated procedural-generation pipeline
 
-## C60 — WebGPU iframe policy diagnosis and recovery
+- Fixed the reported WGSL validation error by replacing divergent fragment-level `textureSample` calls with unconditional `textureSampleLevel` and selecting the sample only after the call. Explicit LOD does not require implicit derivative control flow.
+- Integrated FastNoiseLite OpenSimplex2 into the shared deterministic terrain noise fields; the field cache is bounded and each field uses a seed/scale/salt-derived configuration.
+- Added a deterministic tectonic-plate relief layer, climate fields (temperature, moisture, precipitation, aridity and windward/rain-shadow bias), and a stream-power hydraulic-erosion approximation with valley incision and alluvial deposition.
+- Adapted heightfield surface classification to voxel columns for shorelines, submerged terrain, floodplains and rocky slopes, using a one-cell border so classification is continuous across chunk edges.
+- Adapted Voxolith generator roles to existing voxel block IDs: biome-aware rocks and shrubs, clustered grass patches, rare compact stone ruins, and weighted wildlife species by biome.
+- Applied the ProceduralTerrains-style slope/shoreline classification to actual block materials rather than adding an incompatible surface-only renderer. The original voxel/chunk system remains authoritative and destructible.
+- Bumped the chunk cache namespace to C61 so previously generated terrain cannot mask the new generator.
+- The upstream hydraulic erosion demo, TypeScript procedural-world app, ProceduralTerrains renderer and Voxolith role generators were not blindly bundled as standalone apps; their relevant generation ideas are adapted into the existing deterministic chunk pipeline to avoid replacing voxel simulation or adding competing renderers.
 
-- Adds diagnostics for Permissions Policy denials that can cause embedded WebGPU adapter requests to return `null`. If the modd.io parent iframe does not grant `allow="webgpu"`, the game source cannot grant that permission to itself.
-- Tries core and compatibility-mode WebGPU adapters and provides a visible retry button for a fresh user-initiated attempt.
-- Sends camera/chunk snapshots while GPU initialization is pending; the experimental canvas is still hidden until validated GPU frames contain terrain.
-- Keeps Three.js/WebGL active whenever WebGPU cannot initialize or render safely.
+Moddcraft Alpha 0.1.60 (C60) — WebGPU iframe policy diagnosis and retry
 
-## C59 — expanded vertical world and deeper geology
+- Audited the full project path from entry-point setup through the bridge, adapter/device acquisition, shaders, canvas context, and primary-renderer promotion.
+- Added Permissions Policy inspection; when the embedding frame explicitly denies WebGPU, the in-game status now explains the required parent-iframe permission instead of making shader/terrain changes look like a fix.
+- Added WebGPU Compatibility Mode adapter attempts in addition to default/high-performance/low-power options, with each failure retained in the error report.
+- Allows snapshot and camera data to reach the host while GPU initialization is pending; visibility still requires completed, validated frames and real terrain.
+- Added a clickable retry action that restarts failed GPU initialization from a user gesture while preserving the WebGL fallback.
 
-- Expands the world’s vertical block range from 40 to 96 levels and moves the original landform band up by 24 blocks. This adds both substantially more space above high terrain and more mineable depth below the surface while keeping the engine’s non-negative Y coordinate model.
-- Raises sea/lake level with the landform band, so coastlines, rivers and lakes remain aligned instead of being left at the old altitude.
-- Keeps biome classification tied to the original local surface altitude, shifts the established ore strata upward with the terrain, and adds a sparse deep-rock band with rare diamond/crystal deposits, tuff and volcanic magma pockets.
-- Moves the central spawn platform to the raised terrain and bumps the IndexedDB cache namespace to C59 so chunks generated with the old vertical layout are not reused.
+Moddcraft Alpha 0.1.59 (C59) — extended vertical build and mining range
 
-## Previous version: C58
+- Expands terrain world height from 40 to 96 voxel levels and elevates the original surface band by 24 blocks, increasing the space above hills/mountains and the depth down to bedrock.
+- Lifts sea/lake levels and the historic ore layers alongside the landform band, preserving relative terrain/water/geology behavior.
+- Normalizes biome thresholds after the elevation shift and adds sparse deep-stratum resources and volcanic pockets.
+- Relocates the spawn platform/clearance to the new altitude and uses a C59 terrain cache namespace.
 
-### C58 — WebGPU adapter recovery, clearer capability diagnostics and advanced terrain
+Moddcraft Alpha 0.1.58 (C58) — WebGPU adapter retries and advanced terrain generation
 
-- WebGPU is attempted automatically unless the URL includes `?webgpu=0`; the status panel now reports why it failed instead of silently leaving the optional renderer dormant.
-- Initialization retries high-performance, default, low-power, then fallback adapters before declaring failure. It checks the first swapchain texture and reports adapter/pipeline failures while leaving Three.js/WebGL visible.
-- Missing `navigator.gpu`, an insecure context, or a blocked embedded frame now get specific diagnostics. A game script cannot override a browser or parent-iframe policy that hides WebGPU; WebGL remains the safe fallback.
-- Terrain generation now uses continuous multi-scale ridged mountain spines, softer foothills, more broken peaks, wind-shaped arid landforms, variable ocean shelves and wider alluvial valleys around rivers. All fields remain deterministic and world-coordinate-based across chunk boundaries.
-- The IndexedDB terrain cache namespace is bumped to C58 so older generated terrain does not mask the updated generator.
+- Starts a WebGPU capability attempt by default (except `?webgpu=0`) so unsupported iframe/context states show a real diagnostic rather than remaining dormant.
+- Tries high-performance, default, low-power and fallback adapters; validates the initial swapchain texture before building pipelines; logs precise initialization failures while preserving the WebGL fallback.
+- Clarifies cases where `navigator.gpu` is missing or the context is insecure. If the modd.io parent frame blocks WebGPU, a child game script cannot grant its own permission.
+- Creates more organic mountain chains and broken peaks with ridged multi-scale noise, gradual foothills, arid dunes, varied shallow ocean shelves and broader river valleys.
+- Bumps the generated-world cache namespace to C58 to prevent old terrain data from masking the changes.
 
-## What is and is not integrated
+Moddcraft Alpha 0.1.57 (C57) — black-screen handoff, atmosphere and bounded water
 
-This package still contains Moddcraft's **WebGPU compatibility host** and its Voxolith-style bridge, not the upstream `@voxolith/renderer` raymarcher. The original Voxolith renderer/engine workspace requires a Bun/Vite workspace and raw WESL shader bundling that the current modd.io project package does not provide. The atmosphere behavior has been ported into the host's WGSL passes; that must not be mistaken for the complete official renderer being vendored. Three.js/WebGL remains the fail-safe startup/recovery renderer.
+- WebGPU promotion waits for multiple consecutive completed frames that contain valid visible terrain; a failed/stale frame restores the opaque Three.js fallback.
+- Added the offscreen WebGPU scene, Voxolith-style directional sky/atmosphere and restrained post-processing.
+- Recreates depth/color attachments after device loss and keeps the water frontier bounded to limit runaway simulation work.
+- Added deterministic domain warping and improved channel shaping; changed terrain cache version to avoid stale generated chunks.
+- The official Voxolith raymarcher remains outside this modd.io package; atmosphere behavior is an adaptation in the local compatibility host.
 
-## Validation limits
+Moddcraft Alpha 0.1.56 (C56) — WebGPU camera stability, expanded block atlas and new world content
 
-- The strict TypeScript check passed for `worldgen.ts` and the new geology, erosion, climate, surface and voxel-prop modules; all 28 TypeScript source files passed the syntax/transpilation scan.
-- Determinism and chunk invariants passed for 8 chunks (49,152 voxels) and 4,225 sampled coordinates. That local test used a deterministic test implementation of the FastNoiseLite API because the actual npm tarball could not be fetched in this environment, so it validates the generator's logic and chunk invariants but not the final terrain appearance produced by the real noise library.
-- Static shader review confirms the voxel WGSL no longer calls implicit-derivative `textureSample`; it uses explicit `textureSampleLevel` outside fragment-dependent branches. A real browser/GPU shader compilation was not available here.
-- The official modd.io SDK build, Security Check, live game, and multiplayer rendering were not available in this local environment. Import the ZIP into the modd.io editor and run the Security Check before publishing. Use `?webgpu=0` to force the Three.js/WebGL fallback.
+- WebGPU compatibility renderer uses the same 8×21 atlas as Three.js, including corrected UV row mapping for added blocks/items.
+- Avoids false-negative culling when the camera looks sharply upward/downward; after a valid terrain frame, sky-only views remain visible instead of blanking the scene.
+- Keeps the current chunk mesh visible while replacements are built; terrain, water, and entity streams remain separate and revisioned.
+- Adds biome-aware wolf and deer mobs, redwood forest material, tuff/tuff bricks, dripstone, mangrove roots, glow lichen, sculk, suspicious sand, chiseled stone, copper grate, amethyst clusters, beetroot and seeds.
+- Three.js/WebGL remains the recovery fallback. This is a Moddcraft WebGPU compatibility host following the Voxolith bridge protocol; upstream Voxolith source packages are not vendored into this bundle.
 
-## Previous version
+Moddcraft Alpha 0.1.56 (C56) — WebGPU camera stability, expanded block atlas and new world content
 
-C57 added the safer WebGPU black-screen handoff, atmosphere/post-processing and bounded water simulation.
+- WebGPU compatibility renderer uses the same 8×21 atlas as Three.js, including corrected UV row mapping for added blocks/items.
+- Avoids false-negative culling when the camera looks sharply upward/downward; after a valid terrain frame, sky-only views remain visible instead of blanking the scene.
+- Keeps the current chunk mesh visible while replacements are built; terrain, water, and entity streams remain separate and revisioned.
+- Adds biome-aware wolf and deer mobs, redwood forest material, tuff/tuff bricks, dripstone, mangrove roots, glow lichen, sculk, suspicious sand, chiseled stone, copper grate, amethyst clusters, beetroot and seeds.
+- Uses distinctive procedural pixel textures and special silhouettes for lichen, pointed dripstone, amethyst clusters, and the new redwood/tuff materials.
+- Three.js/WebGL remains the recovery fallback. This is a Moddcraft WebGPU compatibility host following the Voxolith bridge protocol; upstream Voxolith source packages are not vendored into this bundle.
+
+Moddcraft Alpha 0.1.53 (C53) — safe hybrid WebGPU/Voxolith and textured terrain fallback
+
+- Fixed black/untextured map when the experimental WebGPU host is enabled.
+- Added an explicit `isPrimaryRenderer()` contract; compatibility hosts cannot hide Three.js terrain.
+- Kept Three.js block textures active while WebGPU supplies the underlay sky/cloud pass.
+- Kept WebGPU/Voxolith chunks, palette, texture atlas, camera/frustum, clouds and environment snapshots integrated.
+- Official Voxolith source package is still not fully embedded; do not describe the compatibility host as the upstream renderer.
+
+Moddcraft Alpha 0.1.52 (C52) — WebGPU terrain visibility guard and black-screen fallback
+
+- WebGPU no longer replaces Three.js terrain until a valid atlas and non-empty visible chunk geometry have been submitted.
+- Empty, stale, invalid-camera, or out-of-frustum WebGPU frames leave Three.js/WebGL rendering terrain normally.
+- The WebGPU status now reports visible chunk and vertex counts.
+- Atlas upload failures do not blank the game.
+- Frustum planes for the WebGPU host are refreshed from the current camera matrix every frame.
+- The compatibility host remains opt-in; this does not claim to vendor the full upstream Voxolith renderer.
+
+Moddcraft Alpha 0.1.52 (C52) — textured WebGPU terrain and fixed-world clouds
+
+- WebGPU terrain now samples the same block atlas generated for Three.js using face-specific UVs, with special atlas mapping for grass tops/sides/bottoms, log ends, and flowing water.
+- Added a bridge API to copy the block atlas to a WebGPU texture and provide the fixed-world cloud transforms to the optional WebGPU host.
+- WebGPU clouds draw after terrain in the same depth pass, so solid blocks occlude clouds.
+- Three.js clouds are anchored in absolute world coordinates and no longer translate or drift with the player. The clouds are also drawn after terrain with depth testing in WebGL mode.
+- Three.js/WebGL remains the default and fallback. The experimental host remains WebGPU-compatible, but is not the complete upstream Voxolith renderer distribution.
+
+Moddcraft Alpha 0.1.50 (C50) — stable chunk replacement and Voxolith/WebGPU bridge
+- Preserved old chunk meshes until replacement geometry is prepared; swaps solid and water meshes atomically to avoid visual holes/flicker.
+- Extended the Voxolith snapshot with entity movement, inventory item counts, falling sand, combat/death events, live camera matrix and frustum planes.
+- Added an opt-in native WebGPU terrain compatibility host, with Three.js/WebGL fallback.
+
+Moddcraft Alpha 0.1.49 (C49) — chunk culling and paced mesh installation
+- Added camera frustum checks for chunk bounds, visible chunk job prioritization, paced mesh installation, delayed shadow refresh, adaptive render distance and exclusion of hidden chunks from targeting raycasts.
+
+Moddcraft Alpha 0.1.48 (C48) — textures, entity shadows and adaptive rendering
+- Improved atlas and item textures, adaptive graphics quality and shadow-map settings.
+- Improved G drops and death-drop scattering.
+
+Moddcraft Alpha 0.1.47 (C47) — workers and additional tooling
+- Added worker-based chunk mesh generation, UI state management and instanced clouds.

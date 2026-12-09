@@ -1,3 +1,10 @@
+Moddcraft Alpha 0.1.63 (C63) — WebGPU destination usage and smoother terrain
+
+- Fixed the reported Dawn error at its actual source: the atlas destination texture used by `copyExternalImageToTexture()` now has COPY_DST, TEXTURE_BINDING, and RENDER_ATTACHMENT; the placeholder atlas shares those compatible usages. The canvas and offscreen scene also declare COPY_DST for copy-compatible paths.
+- Applies a deterministic weighted 5x5 height-field smoother to terrain while preserving the spawn platform and keeping wet columns below their water plane, reducing one-column spikes and abrupt joins without chunk seams.
+- Reduces high-frequency height noise, sharp ravine depth, dune amplitude and ridge spikes; smooths volcanic/lake transitions and makes river/lake bed variation spatially coherent.
+- Separates the base-height and smoothed-height caches and bumps the persisted terrain cache namespace to C63.
+
 Moddcraft Alpha 0.1.62 (C62) — denser, higher cloud deck
 
 - Streams a denser 19x19 cloud field with 72-block cell spacing and approximately 73% occupied cells, keeping clouds deterministic from absolute world coordinates.

@@ -128,6 +128,7 @@ const fastNoiseFields = new Map<string, FastNoiseLite>();
 const MAX_FAST_NOISE_FIELDS = 384;
 // Height fields are immutable for a given seed and absolute coordinate. Bounded caches matter
 // more now that tectonic/climate/erosion fields compose several noise samples per raw height.
+const rawTerrainHeightBaseCache = new Map<string, number>();
 const rawTerrainHeightCache = new Map<string, number>();
 const terrainHeightCache = new Map<string, number>();
 const MAX_TERRAIN_HEIGHT_CACHE = 16_384;
@@ -300,9 +301,9 @@ export function terrainWaterLevel(seed: number, x: number, z: number, height = t
   return 0;
 }
 
-function rawTerrainHeight(seed: number, x: number, z: number): number {
+function rawTerrainHeightBase(seed: number, x: number, z: number): number {
   const key = terrainSampleKey(seed, x, z);
-  const cachedHeight = rawTerrainHeightCache.get(key);
+  const cachedHeight = rawTerrainHeightBaseCache.get(key);
   if (cachedHeight !== undefined) return cachedHeight;
   // Two deterministic, low-frequency warp fields bend broad hills and the fine relief so
   // repeated noise cells do not form obvious square/parallel bands. The warp is based only on
@@ -314,23 +315,23 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const terrainZ = z + warpZ;
   const broad = valueNoise2D(seed, terrainX, terrainZ, 96, 11) * 5.6 + noise2D(seed, terrainX, terrainZ, 104, 111) * 1.8;
   const hills = valueNoise2D(seed, terrainX, terrainZ, 37, 12) * 4.1 + noise2D(seed, terrainX, terrainZ, 41, 112) * 1.55;
-  const detail = valueNoise2D(seed, terrainX, terrainZ, 11, 13) * 1.32 + noise2D(seed, terrainX, terrainZ, 13, 113) * 0.55;
+  const detail = valueNoise2D(seed, terrainX, terrainZ, 11, 13) * 0.92 + noise2D(seed, terrainX, terrainZ, 13, 113) * 0.34;
   // Separate continental relief from the ridged mountain spine field. The broad mask makes
   // foothills rise gradually; the ridged FBM creates sharper peaks and broken high crests.
   const mountainField = mountainFieldAt(seed, x, z);
   const mountainMask = smooth((mountainField + 0.10) / 0.55);
   const ridgeShape = mountainRidgeField(seed, terrainX, terrainZ);
   const foothills = mountainMask * 3.2;
-  const mountainMass = Math.pow(Math.max(0, mountainField - 0.07), 1.10) * 31;
-  const mountainSpines = Math.pow(Math.max(0, ridgeShape - 0.18), 1.22) * 19 * mountainMask;
+  const mountainMass = Math.pow(Math.max(0, mountainField - 0.07), 1.10) * 28;
+  const mountainSpines = Math.pow(Math.max(0, ridgeShape - 0.18), 1.22) * 16 * mountainMask;
   const tectonics = sampleTectonicRelief(seed, x, z, noise2D, hash01);
   const mountains = foothills + mountainMass + mountainSpines + tectonics.uplift - tectonics.rift;
-  const ridgeDetail = valueNoise2D(seed, terrainX, terrainZ, 21, 15) * 1.25;
+  const ridgeDetail = valueNoise2D(seed, terrainX, terrainZ, 21, 15) * 0.82;
   // Long valley forms and a small amount of high-frequency rock breakup keep slopes from
   // reading as simple stacked-noise hills while preserving the one-block voxel silhouette.
   const valleyCarve = Math.max(0, 0.22 - valueNoise2D(seed, terrainX, terrainZ, 82, 16)) * 4.2;
   const ravineField = Math.abs(valueNoise2D(seed, terrainX, terrainZ, 42, 250) * 0.72 + noise2D(seed, terrainX, terrainZ, 17, 251) * 0.28);
-  const ravineCut = ravineField < 0.038 ? (1 - smooth(ravineField / 0.038)) * (5 + hash01(seed, x, 0, z, 252) * 7) : 0;
+  const ravineCut = ravineField < 0.034 ? (1 - smooth(ravineField / 0.034)) * (3 + hash01(seed, x, 0, z, 252) * 4) : 0;
   let landHeight = Math.max(4, Math.min(LEGACY_TERRAIN_HEIGHT - 4, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve - ravineCut)));
   const continental = continentField(seed, x, z);
   const climate = sampleClimate(seed, x, z, landHeight, noise2D, valueNoise2D);
@@ -351,9 +352,17 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const dryMask = smooth((temperature - 0.08) / 0.34) * smooth((-moisture - 0.02) / 0.30) * (0.72 + climate.aridity * 0.28);
   const duneShape = 1 - Math.abs(noise2D(seed, terrainX, terrainZ, 33, 412) * 0.68 + valueNoise2D(seed, terrainX, terrainZ, 14, 413) * 0.32);
   const duneMask = dryMask * (1 - smooth((badlandsField - 0.00) / 0.18)) * (1 - smooth((saltField - 0.42) / 0.16));
-  landHeight += Math.round((duneShape - 0.43) * 4.2 * duneMask);
-  if (temperature > 0.14 && moisture < -0.12 && badlandsField > 0.04) landHeight = Math.round(landHeight / 2) * 2;
-  if (temperature > 0.05 && volcanicField > 0.52 && landHeight > 12) landHeight = Math.min(32, landHeight + Math.round((volcanicField - 0.52) * 31));
+  landHeight += Math.round((duneShape - 0.43) * 3.0 * duneMask);
+  // Badlands keep broad mesa silhouettes without forcing every column into hard two-block steps.
+  if (temperature > 0.14 && moisture < -0.12 && badlandsField > 0.04) {
+    const terrace = Math.round(landHeight / 2) * 2;
+    landHeight = Math.round(lerp(landHeight, terrace, 0.30));
+  }
+  if (temperature > 0.05 && landHeight > 12) {
+    const volcanicMask = smooth((volcanicField - 0.46) / 0.24);
+    const volcanicLift = Math.max(0, volcanicField - 0.46) * 21 * volcanicMask;
+    landHeight = Math.min(32, landHeight + Math.round(volcanicLift));
+  }
   if (temperature > 0.18 && moisture < -0.12 && saltField > 0.45 && landHeight < 14) landHeight = Math.min(11, Math.max(7, Math.round(landHeight * 0.72)));
   let height = landHeight;
 
@@ -383,14 +392,15 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
     const lake = lakeField(seed, x, z);
     // Fully carve the lake only in lowlands; fade the terrain effect at the mountain edge
     // instead of abruptly turning the whole basin on/off at one noise threshold.
-    const lakeTerrainMask = smooth((0.34 - mountainField) / 0.02);
+    const lakeTerrainMask = smooth((0.36 - mountainField) / 0.08);
     if (lake > 0.30 && lakeTerrainMask > 0) {
       let lakeTarget: number;
       if (lake <= 0.43) {
         const shore = smooth((lake - 0.30) / 0.13);
         lakeTarget = landHeight * (1 - shore) + 8 * shore;
       } else {
-        const lakeFloor = 2 + Math.floor(hash01(seed, x, 0, z, 72) * 2);
+        const lakeFloorNoise = valueNoise2D(seed, x, z, 13, 72) * 0.5 + 0.5;
+        const lakeFloor = 2 + Math.round(lakeFloorNoise);
         const basin = smooth((lake - 0.43) / 0.20);
         lakeTarget = 8 * (1 - basin) + lakeFloor * basin;
       }
@@ -408,7 +418,8 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
     const valleyMask = smooth((0.19 - lane) / 0.19);
     if (valleyMask > 0) height = Math.max(4, height - Math.round(valleyMask * 2.4));
     if (lane < 0.13) {
-      const riverBed = 2 + Math.floor(hash01(seed, x, 0, z, 85) * 2);
+      const riverBedNoise = valueNoise2D(seed, x, z, 11, 85) * 0.5 + 0.5;
+      const riverBed = 2 + Math.round(riverBedNoise);
       if (lane < 0.052) {
         // The channel floor deepens toward the centre, but reaches the waterline at the edge.
         // In the legacy local band the bank top is y=8; the exported world level is SEA_LEVEL after the +24 offset.
@@ -430,7 +441,44 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   }
   // Keep all the original noise/biome/river math in its legacy vertical band, then lift it
   // into the expanded world. That creates extra mineable depth without clipping peaks.
-  return cacheHeightSample(rawTerrainHeightCache, key, Math.max(2, Math.min(LEGACY_TERRAIN_HEIGHT - 4, height)) + TERRAIN_VERTICAL_OFFSET);
+  return cacheHeightSample(rawTerrainHeightBaseCache, key, Math.max(2, Math.min(LEGACY_TERRAIN_HEIGHT - 4, height)) + TERRAIN_VERTICAL_OFFSET);
+}
+
+/**
+ * Low-pass the final landform field to reduce isolated spikes, one-column cliffs, and abrupt
+ * biome-feature joins. This only samples the unsmoothed base field at absolute world coordinates,
+ * so neighbouring chunks use precisely the same 5x5 neighborhood and cannot develop seams.
+ * The small spawn platform remains exact, and wet columns are kept below their water plane.
+ */
+function rawTerrainHeight(seed: number, x: number, z: number): number {
+  const key = terrainSampleKey(seed, x, z);
+  const cachedHeight = rawTerrainHeightCache.get(key);
+  if (cachedHeight !== undefined) return cachedHeight;
+  const center = rawTerrainHeightBase(seed, x, z);
+  const spawnDistance = Math.sqrt(x * x + z * z);
+  if (spawnDistance <= 5) return cacheHeightSample(rawTerrainHeightCache, key, center);
+  const wetCoreLevel = terrainWaterLevel(seed, x, z, center);
+  // A separable triangular 5x5 kernel dampens single-column peaks and cliff-like biome joins
+  // across a few blocks, but keeps broad mountain ranges intact. Samples use absolute world coords.
+  const kernel = [1, 2, 3, 2, 1];
+  let weightedHeight = center * 9;
+  let totalWeight = 9;
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx === 0 && dz === 0) continue;
+      const weight = kernel[dx + 2] * kernel[dz + 2];
+      weightedHeight += rawTerrainHeightBase(seed, x + dx, z + dz) * weight;
+      totalWeight += weight;
+    }
+  }
+  const neighborhoodAverage = weightedHeight / totalWeight;
+  // Preserve the broad shape while allowing up to eight blocks of smoothing at abrupt joins.
+  // Real wet columns stay at least one voxel below their water plane, preventing raised seabeds.
+  const blendedHeight = center + (neighborhoodAverage - center) * 0.90;
+  const limitedHeight = center + Math.max(-8, Math.min(8, blendedHeight - center));
+  let smoothedHeight = Math.round(limitedHeight);
+  if (wetCoreLevel > center) smoothedHeight = Math.min(smoothedHeight, wetCoreLevel - 1);
+  return cacheHeightSample(rawTerrainHeightCache, key, smoothedHeight);
 }
 
 /**
