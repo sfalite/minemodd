@@ -1617,12 +1617,27 @@ function removeRigidBody(world: RapierWorld, handle: number): void {
   if (body) world.removeRigidBody(body);
 }
 
-function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: number, y: number, z: number, rng: () => number, count = 1): void {
+type DropSpawnOptions = {
+  /** true when x/y/z are exact world coordinates rather than block coordinates */
+  worldPosition?: boolean;
+  /** Optional deterministic throw velocity, used for player drops */
+  velocity?: { x: number; y: number; z: number };
+};
+
+function spawnDrop(
+  state: ModdcraftState, world: RapierWorld, item: number, x: number, y: number, z: number,
+  rng: () => number, count = 1, options: DropSpawnOptions = {},
+): void {
   // Rapier supplies the physical motion; bitECS tracks identity, item type,
   // body handle, position and age so dropped-item updates use an ECS query.
+  // Ordinary block drops use the center of the broken voxel. Thrown/death drops
+  // may provide exact positions so they are placed outside the player hitbox.
+  const px = options.worldPosition ? x : x + 0.5;
+  const py = options.worldPosition ? y : y + 0.56;
+  const pz = options.worldPosition ? z : z + 0.5;
   const body = world.createRigidBody(
     RAPIER.RigidBodyDesc.dynamic()
-      .setTranslation(x + 0.5, y + 0.56, z + 0.5)
+      .setTranslation(px, py, pz)
       .setLinearDamping(0.25)
       .setAngularDamping(1.2)
       .setCcdEnabled(true)
@@ -1636,11 +1651,12 @@ function spawnDrop(state: ModdcraftState, world: RapierWorld, item: number, x: n
       .setCollisionGroups(DROP_GROUPS),
     body,
   );
-  body.setLinvel({ x: (rng() - 0.5) * 2.0, y: 2.6 + rng() * 0.7, z: (rng() - 0.5) * 2.0 }, true);
+  const initialVelocity = options.velocity ?? { x: (rng() - 0.5) * 2.0, y: 2.6 + rng() * 0.7, z: (rng() - 0.5) * 2.0 };
+  body.setLinvel(initialVelocity, true);
   body.setAngvel({ x: (rng() - 0.5) * 4, y: (rng() - 0.5) * 4, z: (rng() - 0.5) * 4 }, true);
   const drop: DroppedItem = {
     id: state.nextDropId++, item, count: Math.max(1, Math.floor(count || 1)), body: body.handle,
-    x: x + 0.5, y: y + 0.56, z: z + 0.5, age: 0,
+    x: px, y: py, z: pz, age: 0,
   };
   state.drops.push(drop);
   const dropEcs = ensureDropEcs(state);
@@ -1861,19 +1877,31 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
 }
 
 function dropPlayerInventory(state: ModdcraftState, world: RapierWorld, p: Player, rng: () => number): void {
-  const dropX = Math.floor(p.x);
-  const dropY = Math.max(1, Math.min(WORLD_H - 2, Math.floor(p.y + 0.35)));
-  const dropZ = Math.floor(p.z);
+  // Scatter all inventory stacks around the death location and kick them outward.
+  // A golden-angle layout avoids the old pile of drops spawning on the exact same
+  // coordinates, while randomized impulses stay deterministic through ctx.rng().
+  let stackIndex = 0;
+  const dropStack = (item: number, count: number): void => {
+    if (item <= AIR || count <= 0) return;
+    const angle = stackIndex * 2.399963229728653 + (rng() - 0.5) * 0.22;
+    const radius = 0.78 + rng() * 0.55;
+    const dx = Math.cos(angle), dz = Math.sin(angle);
+    const x = p.x + dx * radius;
+    const y = Math.max(1.2, Math.min(WORLD_H - 1.2, p.y + 0.86));
+    const z = p.z + dz * radius;
+    const speed = 1.15 + rng() * 1.1;
+    spawnDrop(state, world, item, x, y, z, rng, count, {
+      worldPosition: true,
+      velocity: { x: dx * speed, y: 2.2 + rng() * 0.45, z: dz * speed },
+    });
+    stackIndex++;
+  };
   for (let i = 0; i < p.slots.length; i++) {
-    const item = p.slots[i] || AIR;
-    const count = Math.max(0, Math.floor(p.counts[i] || 0));
-    if (item > AIR && count > 0) spawnDrop(state, world, item, dropX, dropY, dropZ, rng, count);
+    dropStack(p.slots[i] || AIR, Math.max(0, Math.floor(p.counts[i] || 0)));
   }
   // The crafting grid is part of the player's inventory too; never silently discard ingredients.
   for (let i = 0; i < p.craftSlots.length; i++) {
-    const item = p.craftSlots[i] || AIR;
-    const count = Math.max(0, Math.floor(p.craftCounts[i] || 0));
-    if (item > AIR && count > 0) spawnDrop(state, world, item, dropX, dropY, dropZ, rng, count);
+    dropStack(p.craftSlots[i] || AIR, Math.max(0, Math.floor(p.craftCounts[i] || 0)));
   }
   p.slots.fill(AIR); p.counts.fill(0);
   p.craftSlots.fill(AIR); p.craftCounts.fill(0);
@@ -2112,10 +2140,41 @@ export default defineSim({
             const amount = wholeStack ? count : 1;
             const forwardX = Math.sin(p.yaw);
             const forwardZ = -Math.cos(p.yaw);
-            const dropX = Math.floor(p.x + forwardX * 0.85);
-            const dropY = Math.max(1, Math.min(WORLD_H - 2, Math.floor(p.y + 0.25)));
-            const dropZ = Math.floor(p.z + forwardZ * 0.85);
-            spawnDrop(state, ctx.physics, item, dropX, dropY, dropZ, () => ctx.rng(), amount);
+            const rightX = Math.cos(p.yaw);
+            const rightZ = Math.sin(p.yaw);
+            const dropY = Math.max(1.2, Math.min(WORLD_H - 1.2, p.y + 0.92));
+            // Start beyond pickup range, in front of the player. If a wall blocks
+            // the forward point, try side-offset points instead of spawning inside
+            // the player or inside a solid voxel.
+            const candidates = [
+              [1.9, 0], [1.75, 0.5], [1.75, -0.5], [1.5, 0.9], [1.5, -0.9],
+              [1.25, 1.2], [1.25, -1.2], [0.7, 1.55], [0.7, -1.55],
+              [-1.75, 0.55], [-1.75, -0.55],
+            ];
+            let targetX = p.x + forwardX * 1.9;
+            let targetZ = p.z + forwardZ * 1.9;
+            let foundOpenPoint = false;
+            for (const [forward, side] of candidates) {
+              const candidateX = p.x + forwardX * forward + rightX * side;
+              const candidateZ = p.z + forwardZ * forward + rightZ * side;
+              const cellX = Math.floor(candidateX), cellZ = Math.floor(candidateZ);
+              const lowY = Math.floor(dropY - 0.14), highY = Math.floor(dropY + 0.14);
+              if (solidAt(state.blocks, cellX, lowY, cellZ) || solidAt(state.blocks, cellX, highY, cellZ)) continue;
+              targetX = candidateX; targetZ = candidateZ; foundOpenPoint = true; break;
+            }
+            // A fallback still launches the item upwards/outwards if the player is
+            // boxed in, and the normal pickup grace period gives it time to leave.
+            const outX = targetX - p.x, outZ = targetZ - p.z;
+            const outLength = Math.max(0.001, Math.hypot(outX, outZ));
+            const rng = () => ctx.rng();
+            spawnDrop(state, ctx.physics, item, targetX, dropY, targetZ, rng, amount, {
+              worldPosition: true,
+              velocity: {
+                x: (outX / outLength) * (foundOpenPoint ? 3.4 : 2.4) + (rng() - 0.5) * 0.18,
+                y: foundOpenPoint ? 2.35 + rng() * 0.25 : 3.05 + rng() * 0.25,
+                z: (outZ / outLength) * (foundOpenPoint ? 3.4 : 2.4) + (rng() - 0.5) * 0.18,
+              },
+            });
             p.counts[slot] = count - amount;
             if (p.counts[slot] <= 0) {
               p.counts[slot] = 0;

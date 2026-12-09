@@ -1,4 +1,13 @@
-Moddcraft Alpha 0.1.46 (C46) — higher-quality textures, entity shadows, and adaptive rendering
+Moddcraft Alpha 0.1.48 (C48) — higher-quality textures, entity shadows, and adaptive rendering
+
+
+C48 changes:
+- Manual G drops now launch items/blocks out in front of the player, away from the pickup radius; if a block obstructs the forward point, side-offset spawn points are checked first. Shift+G still drops the whole selected stack.
+- Inventory drops on death are scattered around the death point and receive outward/upward impulses instead of spawning in one pile under the player. Ordinary mined-block drops still spawn at the block center.
+- Expanded the optional Voxolith adapter to protocol v2: nearby modified chunk snapshots, chunk revisions/layout, an RGBA block palette, normalized day phase/weather, and player/mob/drop snapshots are passed to a separately bundled host. Host discovery retries periodically without blocking normal startup.
+
+Validation in this environment: TypeScript syntax parser and JSON validation pass; a simple spatial check confirms the open-space G-drop candidates start outside the 1.55-unit pickup radius. The official modd.io build and a published multiplayer session were not run.
+
 
 - Increased the texture atlas from 32px to 64px per cell and aligned atlas UVs, preserving nearest-neighbor pixel-art sampling and avoiding mipmap bleeding.
 - Added deterministic fine surface detail across solid block textures: small material grain, stone fractures, wood grain/end rings, mineral flecks, sand grains, and leaf texture accents.
