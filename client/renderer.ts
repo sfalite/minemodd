@@ -10,7 +10,7 @@ import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
 import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
 import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
-import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, disposeVoxolithBridge } from './voxolith-bridge.js';
+import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, disposeVoxolithBridge, type VoxolithSnapshot } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -1165,7 +1165,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const pendingChunkInstalls: ChunkInstallItem[] = [];
   const pendingChunkInstallKeys = new Set<string>();
   let currentRenderState: RenderState | null = null;
-  const voxolithBridgeStatus = getVoxolithBridgeStatus();
+  let voxolithBridgeStatus = getVoxolithBridgeStatus();
+  const voxolithVisibilityListener = () => setVoxolithVisible(document.visibilityState === 'visible');
+  document.addEventListener('visibilitychange', voxolithVisibilityListener);
+  setVoxolithVisible(document.visibilityState === 'visible');
   let lastVoxolithSnapshotAt = -10000;
   const chunkSignatureCache = new WeakMap<object, Map<string, string>>();
   function chunkEditSignature(state: RenderState, key: string): string {
@@ -2180,15 +2183,67 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     syncChunks(state, self.x, self.z);
 
     const now = performance.now();
-    if (voxolithBridgeStatus.available && now - lastVoxolithSnapshotAt > 1200) {
+    if (now - lastVoxolithSnapshotAt > 900) {
       lastVoxolithSnapshotAt = now;
+      // Re-check the optional host periodically so a separately bundled Voxolith runtime
+      // can register after the Modd.io client has started, without delaying gameplay boot.
+      voxolithBridgeStatus = getVoxolithBridgeStatus();
+      if (voxolithBridgeStatus.available) {
       const centerCx = Math.floor(self.x / CHUNK), centerCz = Math.floor(self.z / CHUNK);
-      const snapshotChunks: Array<{ cx: number; cz: number; blocks: Uint8Array }> = [];
+      const snapshotChunks: VoxolithSnapshot['chunks'] = [];
       for (const [key, entry] of chunkData) {
         const [cx, cz] = key.split(',').map(Number);
-        if (Math.abs(cx - centerCx) <= 2 && Math.abs(cz - centerCz) <= 2) snapshotChunks.push({ cx, cz, blocks: entry.blocks.slice() });
+        if (Math.abs(cx - centerCx) <= 2 && Math.abs(cz - centerCz) <= 2) {
+          snapshotChunks.push({ cx, cz, blocks: entry.blocks.slice(), revision: entry.version, editSignature: entry.signature });
+        }
       }
-      forwardVoxolithSnapshot({ seed: state.worldSeed, focus: { x: self.x, y: self.y, z: self.z }, timeOfDay: state.time / DAY_TICKS, chunks: snapshotChunks });
+      // Voxolith uses a palette-indexed voxel store; Moddcraft's stable block IDs are
+      // passed directly as palette slots, with 0 reserved for air/transparent space.
+      const paletteRGBA = new Float32Array(256 * 4);
+      paletteRGBA[3] = 0;
+      for (const [idText, color] of Object.entries(BLOCK_COLORS)) {
+        const id = Math.max(1, Math.min(255, Number(idText)));
+        const offset = id * 4;
+        paletteRGBA[offset] = color[0]; paletteRGBA[offset + 1] = color[1];
+        paletteRGBA[offset + 2] = color[2]; paletteRGBA[offset + 3] = 1;
+      }
+      for (let id = 1; id < 128; id++) {
+        const offset = id * 4;
+        if (paletteRGBA[offset + 3] === 0) {
+          paletteRGBA[offset] = 0.48; paletteRGBA[offset + 1] = 0.48; paletteRGBA[offset + 2] = 0.48; paletteRGBA[offset + 3] = 1;
+        }
+      }
+      const phase = ((state.time % DAY_TICKS) + DAY_TICKS) % DAY_TICKS / DAY_TICKS;
+      const daylight = Math.max(0, Math.sin(phase * Math.PI * 2 - Math.PI / 2));
+      const weatherCycle = Math.floor(state.time / 4800);
+      const weatherHash = (Math.imul((state.worldSeed ^ weatherCycle) | 0, 1664525) + 1013904223) >>> 0;
+      const weatherRoll = weatherHash / 4294967296;
+      const weatherPhase = state.time % 4800;
+      const raining = weatherRoll > 0.91 && weatherPhase >= 850 && weatherPhase <= 3850;
+      const snapshot: VoxolithSnapshot = {
+        protocolVersion: 2,
+        seed: state.worldSeed,
+        focus: { x: self.x, y: self.y, z: self.z },
+        timeOfDay: phase,
+        chunkSize: CHUNK,
+        worldHeight: WORLD_H,
+        paletteRGBA,
+        chunks: snapshotChunks,
+        environment: { daylight, raining, storm: raining && weatherRoll > 0.982, tick: state.time },
+        entities: {
+          players: Object.entries(state.players).map(([id, player]) => ({
+            id, x: player.x, y: player.y, z: player.z, yaw: player.yaw, health: player.health,
+            dead: !!player.dead, heldItem: player.slots?.[player.selected ?? 0] || 0,
+          })),
+          animals: state.animals.map((animal) => ({
+            id: animal.id, kind: animal.kind, x: animal.x, y: animal.y, z: animal.z,
+            yaw: animal.yaw, hurtTicks: animal.hurtTicks,
+          })),
+          drops: state.drops.map((drop) => ({ id: drop.id, item: drop.item, count: drop.count || 1, x: drop.x, y: drop.y, z: drop.z })),
+        },
+      };
+      forwardVoxolithSnapshot(snapshot);
+      }
     }
     updateLocalNavigation(state, self.x, self.z, now);
     if ((lastLocalHealth >= 0 && self.health < lastLocalHealth) || (self.hurtTicks || 0) > lastLocalHurtTicks) cameraShakeUntil = now + 260;
@@ -2493,6 +2548,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudGeometry.dispose();
     cloudMaterial.dispose();
     disposeChunkMeshWorker();
+    document.removeEventListener('visibilitychange', voxolithVisibilityListener);
     disposeVoxolithBridge();
     scene.remove(rainDrops); rainGeometry.dispose(); rainMaterial.dispose(); rainDropletTexture.dispose();
     scene.remove(breakPoints); breakGeometry.dispose(); breakMaterial.dispose(); breakParticles.length = 0; seenBreakEvents.clear();
