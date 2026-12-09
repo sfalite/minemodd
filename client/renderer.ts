@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
-import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
+import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, NormalPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
 import { setAmbientSound } from './audio.js';
 import { disposeLocalNavigation, navigationHeading, rebuildLocalNavMesh } from './navigation.js';
 import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
@@ -565,19 +565,40 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // A stable first-person Euler order avoids the old lookAt/up-vector instability.
   camera.rotation.order = 'YXZ';
 
-  // A light vignette adds depth without expensive bloom/SSAO passes; it stays on the client only.
-  const composer = new EffectComposer(renderer);
-  composer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
-  composer.addPass(new RenderPass(scene, camera));
-  const ssao = new SSAOEffect(scene, camera, { samples: 8, rings: 3, radius: 2.2, intensity: 1.15, luminanceInfluence: 0.62 });
-  composer.addPass(new EffectPass(
-    camera,
-    ssao,
-    new BloomEffect({ intensity: 0.23, luminanceThreshold: 0.88, luminanceSmoothing: 0.24, mipmapBlur: true }),
-    new BrightnessContrastEffect({ brightness: 0.003, contrast: 0.065 }),
-    new VignetteEffect({ offset: 0.48, darkness: 0.18 }),
-  ));
-  composer.addPass(new EffectPass(camera, new SMAAEffect()));
+  // SSAOEffect's API is (camera, normalTexture, options), not (scene, camera, options).
+  // Passing the Scene as its camera left projectionMatrix undefined and crashed in Matrix4/Matrix3
+  // setup while the client was starting. Create a real normal pass first and feed its texture in.
+  // If SSAO initialization fails on a browser/GPU, retain the lighter postprocessing chain instead
+  // of preventing the entire 3D renderer from starting.
+  const bloom = () => new BloomEffect({ intensity: 0.23, luminanceThreshold: 0.88, luminanceSmoothing: 0.24, mipmapBlur: true });
+  const brightness = () => new BrightnessContrastEffect({ brightness: 0.003, contrast: 0.065 });
+  const vignette = () => new VignetteEffect({ offset: 0.48, darkness: 0.18 });
+  const buildComposer = (withSsao: boolean): EffectComposer => {
+    const value = new EffectComposer(renderer);
+    value.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
+    value.addPass(new RenderPass(scene, camera));
+    if (withSsao) {
+      const normalPass = new NormalPass(scene, camera, { resolutionScale: 0.5 });
+      value.addPass(normalPass);
+      const ssao = new SSAOEffect(camera, normalPass.texture, {
+        samples: 8, rings: 3, radius: 2.2, intensity: 1.15, luminanceInfluence: 0.62,
+        resolutionScale: 0.5,
+      });
+      value.addPass(new EffectPass(camera, ssao, bloom(), brightness(), vignette()));
+    } else {
+      value.addPass(new EffectPass(camera, bloom(), brightness(), vignette()));
+    }
+    value.addPass(new EffectPass(camera, new SMAAEffect()));
+    return value;
+  };
+  let composer: EffectComposer;
+  let composerFailed = false;
+  try {
+    composer = buildComposer(true);
+  } catch (error) {
+    console.warn('Moddcraft: SSAO initialization failed; using fallback postprocessing.', error);
+    composer = buildComposer(false);
+  }
 
   // A compact, articulated voxel hand anchored in the lower-right of the view.
   // The cuff separates the sleeve from the skin and small fingers make the silhouette readable.
@@ -2073,7 +2094,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     updateDeathParticles(dt);
     updateRainSplashParticles(dt);
     updateCriticalHitParticles(state, dt);
-    composer.render(dt);
+    if (!composerFailed) {
+      try {
+        composer.render(dt);
+      } catch (error) {
+        // A GPU-specific postprocessing failure should not strand the player on a blank screen.
+        composerFailed = true;
+        console.warn('Moddcraft: postprocessing failed during rendering; falling back to Three.js.', error);
+        renderer.render(scene, camera);
+      }
+    } else {
+      renderer.render(scene, camera);
+    }
   }
 
   function destroy() {
