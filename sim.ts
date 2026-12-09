@@ -196,7 +196,7 @@ type Player = {
 
 type DroppedItem = { id: number; item: number; count: number; body: number; x: number; y: number; z: number; age: number };
 type BlockBreakEvent = { id: number; x: number; y: number; z: number; block: number; time: number };
-type FallingSand = { x: number; y: number; z: number; progress: number; block: number };
+type FallingSand = { x: number; y: number; z: number; progress: number; block: number; displacedWater?: number };
 type FlowingWater = { x: number; y: number; z: number; distance: number; level: number; falling?: boolean };
 type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer';
 type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; dirX: number; dirZ: number; hp: number; hurtTicks: number; knockbackX: number; knockbackZ: number; nextWanderAt: number; speed: number };
@@ -497,7 +497,7 @@ function blockAt(blocks: TerrainWorld, x: number, y: number, z: number): number 
 }
 
 function isDecorationBlock(type: number): boolean {
-  return type === YELLOW_FLOWER || type === RED_FLOWER || type === SHORT_GRASS || type === TALL_GRASS || type === TORCH || type === BLUE_ORCHID || type === BROWN_MUSHROOM || type === RED_MUSHROOM || type === FERN || type === GLOW_LICHEN;
+  return type === YELLOW_FLOWER || type === RED_FLOWER || type === SHORT_GRASS || type === TALL_GRASS || type === TORCH || type === BLUE_ORCHID || type === BROWN_MUSHROOM || type === RED_MUSHROOM || type === FERN || type === GLOW_LICHEN || type === BAMBOO;
 }
 
 function isNonSolidBlock(type: number): boolean {
@@ -916,18 +916,27 @@ function setWorldBlock(state: ModdcraftState, x: number, y: number, z: number, t
   };
   markChunkDirty(state, x, z);
   if (scheduleSupportCheck) {
-    if (isSandLike(type)) scheduleFallingSand(state, x, y, z);
+    if (isSandLike(type)) scheduleFallingSand(state, x, y, z, isWaterBlockType(currentType) ? currentType : undefined);
     if (isNonSolidBlock(type)) scheduleFallingSand(state, x, y + 1, z);
   }
 }
 
-function scheduleFallingSand(state: ModdcraftState, x: number, y: number, z: number): void {
+function scheduleFallingSand(state: ModdcraftState, x: number, y: number, z: number, displacedWater?: number): void {
   const block = blockAt(state.blocks, x, y, z);
   if (y <= 1 || !isSandLike(block) || !isNonSolidBlock(blockAt(state.blocks, x, y - 1, z))) return;
-  if (state.fallingSand.some((entry) => entry.x === x && entry.y === y && entry.z === z)) return;
+  if (state.fallingSand.some((entry) => entry.x === x && entry.y === y && entry.z === z)) {
+    if (isWaterBlockType(displacedWater ?? AIR)) {
+      setWorldBlock(state, x, y, z, AIR, false);
+      setWorldBlock(state, x, y, z, displacedWater!, false);
+    }
+    return;
+  }
   // The visual entity carries its own block ID so red-sand pillars keep their material.
-  state.fallingSand = [...state.fallingSand, { x, y, z, progress: 0, block }].sort((a, b) => a.x - b.x || a.z - b.z || b.y - a.y);
+  state.fallingSand = [...state.fallingSand, { x, y, z, progress: 0, block, displacedWater: isWaterBlockType(displacedWater ?? AIR) ? displacedWater : undefined }].sort((a, b) => a.x - b.x || a.z - b.z || b.y - a.y);
   setWorldBlock(state, x, y, z, AIR, false);
+  // If the placed sand occupied a water voxel, immediately restore that fluid while the
+  // sand is represented by the falling visual entity. This avoids creating a breathable air pocket.
+  if (isWaterBlockType(displacedWater ?? AIR)) setWorldBlock(state, x, y, z, displacedWater!, false);
   // Removing a supported segment invalidates the entire column above it, from bottom to top.
   if (y + 1 < WORLD_H && isSandLike(blockAt(state.blocks, x, y + 1, z))) scheduleFallingSand(state, x, y + 1, z);
 }
@@ -970,11 +979,11 @@ function simulateFallingSand(state: ModdcraftState): void {
       const belowType = blockAt(state.blocks, x, belowY, z);
       if (isDecorationBlock(belowType) || belowType === CACTUS) setWorldBlock(state, x, belowY, z, AIR, false);
       if (progress < 1) {
-        remaining.push({ x, y, z, progress, block: sand.block });
+        remaining.push({ x, y, z, progress, block: sand.block, displacedWater: sand.displacedWater });
       } else {
         // At each voxel boundary, advance the visual entity down one cell. No world block
         // is placed until support is reached, so no floating/intermediate solid block appears.
-        remaining.push({ x, y: belowY, z, progress: 0, block: sand.block });
+        remaining.push({ x, y: belowY, z, progress: 0, block: sand.block, displacedWater: sand.displacedWater });
       }
       continue;
     }
@@ -1035,12 +1044,17 @@ function scheduleWaterFlow(state: ModdcraftState, x: number, y: number, z: numbe
   // The frontier is deliberately bounded: digging beside an ocean must not flood the whole map.
   const type = blockAt(state.blocks, x, y, z);
   if (type !== AIR && !isDecorationBlock(type)) return;
-  const offsets = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
-  const waterOffsets = offsets.filter(([dx, dy, dz]) => isWaterBlockType(blockAt(state.blocks, x + dx, y + dy, z + dz)));
-  if (waterOffsets.length) {
-    const verticalSource = waterOffsets.some(([dx, dy, dz]) => dx === 0 && dz === 0);
-    queueFlowCell(state, x, y, z, 0, verticalSource ? 0 : 1, verticalSource);
+  // Gravity has priority only when the source water is above this cell. Water below
+  // a newly opened cell must never be interpreted as a vertical source (that made water rise).
+  if (isWaterBlockType(blockAt(state.blocks, x, y + 1, z))) {
+    queueFlowCell(state, x, y, z, 0, 0, true);
+    return;
   }
+  const sideSource = isWaterBlockType(blockAt(state.blocks, x + 1, y, z)) ||
+    isWaterBlockType(blockAt(state.blocks, x - 1, y, z)) ||
+    isWaterBlockType(blockAt(state.blocks, x, y, z + 1)) ||
+    isWaterBlockType(blockAt(state.blocks, x, y, z - 1));
+  if (sideSource) queueFlowCell(state, x, y, z, 0, 1, false);
 }
 
 function simulateWaterFlow(state: ModdcraftState): void {
@@ -1062,9 +1076,14 @@ function simulateWaterFlow(state: ModdcraftState): void {
     if (processed >= WATER_FLOW_CELLS_PER_PULSE || next.size >= MAX_FLOWING_WATER_CELLS) { keep(cell); continue; }
     const type = blockAt(state.blocks, cell.x, cell.y, cell.z);
     if (type !== AIR && !isDecorationBlock(type)) continue;
-    const offsets = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
-    const touchesWater = offsets.some(([dx, dy, dz]) => isWaterBlockType(blockAt(state.blocks, cell.x + dx, cell.y + dy, cell.z + dz)));
-    if (!touchesWater) continue;
+    const waterAbove = isWaterBlockType(blockAt(state.blocks, cell.x, cell.y + 1, cell.z));
+    const waterBeside = isWaterBlockType(blockAt(state.blocks, cell.x + 1, cell.y, cell.z)) ||
+      isWaterBlockType(blockAt(state.blocks, cell.x - 1, cell.y, cell.z)) ||
+      isWaterBlockType(blockAt(state.blocks, cell.x, cell.y, cell.z + 1)) ||
+      isWaterBlockType(blockAt(state.blocks, cell.x, cell.y, cell.z - 1));
+    // A water voxel below the target is not a source for filling the cell above it.
+    // Re-check at processing time too, so stale queued cells cannot make water climb.
+    if (!waterAbove && !waterBeside) continue;
     // Falling columns stay full height. Only water that has landed on a solid surface
     // loses level as it spreads horizontally, which avoids the old staircase of half-blocks.
     const effectiveLevel = cell.falling ? 0 : Math.min(3, Math.max(cell.level, Math.floor(cell.distance / 2)));

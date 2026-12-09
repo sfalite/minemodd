@@ -1,3 +1,12 @@
+Moddcraft Alpha 0.1.65 (C65) — WGSL noise fix, stable water displacement, bamboo and smoother terrain
+
+- Fixes `valueNoise2` being called from the voxel fragment shader without a local WGSL declaration; each shader module now has its own hash/value-noise functions.
+- Removes the patterned mining-stage gate that produced a blocky mask and draws the actual alpha-masked pixel-art crack texture.
+- Prevents generated bamboo from spawning in wet or steep columns, and renders it as a thin stalk with visible segmented nodes in WebGPU and both Three.js mesh paths. Bamboo is non-solid/decorative for fluid flow and navigation.
+- Fixes the upward water-flow scheduling bug: only water above the opened cell has gravity priority; water below no longer turns into a rising source. Side-source water can still spread laterally.
+- Preserves displaced water when sand is placed directly into a water voxel and begins falling, preventing an air pocket at the initial location.
+- Reduces fine terrain/ravine noise, increases the low-pass smoother slightly, and varies ocean/lake/river beds more widely while keeping them below the sea plane. The persistent terrain cache has a new C65 namespace.
+
 Moddcraft Alpha 0.1.64 (C64) — stable WebGPU promotion, first-person viewmodel and textured block mining
 
 - Fixes renderer ping-pong by keeping the validated WebGPU host as primary through temporary frame timestamps, chunk remeshes, and camera-visible snapshot gaps. Three.js/WebGL is exposed only on an explicit disable or a fatal GPU/shader/device failure; it no longer depends on a short frame freshness timer.

@@ -314,8 +314,9 @@ function rawTerrainHeightBase(seed: number, x: number, z: number): number {
   const terrainX = x + warpX;
   const terrainZ = z + warpZ;
   const broad = valueNoise2D(seed, terrainX, terrainZ, 96, 11) * 5.6 + noise2D(seed, terrainX, terrainZ, 104, 111) * 1.8;
-  const hills = valueNoise2D(seed, terrainX, terrainZ, 37, 12) * 4.1 + noise2D(seed, terrainX, terrainZ, 41, 112) * 1.55;
-  const detail = valueNoise2D(seed, terrainX, terrainZ, 11, 13) * 0.92 + noise2D(seed, terrainX, terrainZ, 13, 113) * 0.34;
+  const hills = valueNoise2D(seed, terrainX, terrainZ, 37, 12) * 3.7 + noise2D(seed, terrainX, terrainZ, 41, 112) * 1.35;
+  // Smaller fine-scale contribution leaves more readable level areas between hills.
+  const detail = valueNoise2D(seed, terrainX, terrainZ, 14, 13) * 0.62 + noise2D(seed, terrainX, terrainZ, 16, 113) * 0.22;
   // Separate continental relief from the ridged mountain spine field. The broad mask makes
   // foothills rise gradually; the ridged FBM creates sharper peaks and broken high crests.
   const mountainField = mountainFieldAt(seed, x, z);
@@ -326,12 +327,12 @@ function rawTerrainHeightBase(seed: number, x: number, z: number): number {
   const mountainSpines = Math.pow(Math.max(0, ridgeShape - 0.18), 1.22) * 16 * mountainMask;
   const tectonics = sampleTectonicRelief(seed, x, z, noise2D, hash01);
   const mountains = foothills + mountainMass + mountainSpines + tectonics.uplift - tectonics.rift;
-  const ridgeDetail = valueNoise2D(seed, terrainX, terrainZ, 21, 15) * 0.82;
+  const ridgeDetail = valueNoise2D(seed, terrainX, terrainZ, 25, 15) * 0.52;
   // Long valley forms and a small amount of high-frequency rock breakup keep slopes from
   // reading as simple stacked-noise hills while preserving the one-block voxel silhouette.
-  const valleyCarve = Math.max(0, 0.22 - valueNoise2D(seed, terrainX, terrainZ, 82, 16)) * 4.2;
+  const valleyCarve = Math.max(0, 0.22 - valueNoise2D(seed, terrainX, terrainZ, 82, 16)) * 3.5;
   const ravineField = Math.abs(valueNoise2D(seed, terrainX, terrainZ, 42, 250) * 0.72 + noise2D(seed, terrainX, terrainZ, 17, 251) * 0.28);
-  const ravineCut = ravineField < 0.034 ? (1 - smooth(ravineField / 0.034)) * (3 + hash01(seed, x, 0, z, 252) * 4) : 0;
+  const ravineCut = ravineField < 0.031 ? (1 - smooth(ravineField / 0.031)) * (2 + hash01(seed, x, 0, z, 252) * 3) : 0;
   let landHeight = Math.max(4, Math.min(LEGACY_TERRAIN_HEIGHT - 4, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve - ravineCut)));
   const continental = continentField(seed, x, z);
   const climate = sampleClimate(seed, x, z, landHeight, noise2D, valueNoise2D);
@@ -377,8 +378,11 @@ function rawTerrainHeightBase(seed: number, x: number, z: number): number {
     } else {
       // Broad shelf variation gives the seabed shallow banks and deeper troughs instead of
       // a perfectly uniform flat plane, while still leaving enough room for an ocean column.
-      const oceanDepth = 3.2 + Math.max(0, -continental - 0.68) * 3.8 + valueNoise2D(seed, x, z, 39, 53) * 0.8;
-      height = Math.max(2, Math.min(6, Math.round(oceanDepth)));
+      const oceanDepth = 2.8 + Math.max(0, -continental - 0.68) * 4.6
+        + valueNoise2D(seed, x, z, 23, 53) * 1.35 + noise2D(seed, x, z, 9, 54) * 0.75;
+      // Keep the deepest ocean floor below the Y=8 legacy sea plane while broadening
+      // shallow shelves and deep troughs. The +24 world offset preserves the expanded world.
+      height = Math.max(2, Math.min(7, Math.round(oceanDepth)));
     }
   } else if (continental < -0.58) {
     const coast = smooth((continental + 0.68) / 0.10);
@@ -399,8 +403,9 @@ function rawTerrainHeightBase(seed: number, x: number, z: number): number {
         const shore = smooth((lake - 0.30) / 0.13);
         lakeTarget = landHeight * (1 - shore) + 8 * shore;
       } else {
-        const lakeFloorNoise = valueNoise2D(seed, x, z, 13, 72) * 0.5 + 0.5;
-        const lakeFloor = 2 + Math.round(lakeFloorNoise);
+        const lakeFloorNoise = Math.max(0, Math.min(1,
+          (valueNoise2D(seed, x, z, 13, 72) * 0.62 + valueNoise2D(seed, x, z, 6, 74) * 0.38) * 0.5 + 0.5));
+        const lakeFloor = 1 + Math.round(lakeFloorNoise * 5);
         const basin = smooth((lake - 0.43) / 0.20);
         lakeTarget = 8 * (1 - basin) + lakeFloor * basin;
       }
@@ -418,8 +423,9 @@ function rawTerrainHeightBase(seed: number, x: number, z: number): number {
     const valleyMask = smooth((0.19 - lane) / 0.19);
     if (valleyMask > 0) height = Math.max(4, height - Math.round(valleyMask * 2.4));
     if (lane < 0.13) {
-      const riverBedNoise = valueNoise2D(seed, x, z, 11, 85) * 0.5 + 0.5;
-      const riverBed = 2 + Math.round(riverBedNoise);
+      const riverBedNoise = Math.max(0, Math.min(1,
+        (valueNoise2D(seed, x, z, 11, 85) * 0.65 + valueNoise2D(seed, x, z, 5, 86) * 0.35) * 0.5 + 0.5));
+      const riverBed = 1 + Math.round(riverBedNoise * 3);
       if (lane < 0.052) {
         // The channel floor deepens toward the centre, but reaches the waterline at the edge.
         // In the legacy local band the bank top is y=8; the exported world level is SEA_LEVEL after the +24 offset.
@@ -474,8 +480,8 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const neighborhoodAverage = weightedHeight / totalWeight;
   // Preserve the broad shape while allowing up to eight blocks of smoothing at abrupt joins.
   // Real wet columns stay at least one voxel below their water plane, preventing raised seabeds.
-  const blendedHeight = center + (neighborhoodAverage - center) * 0.90;
-  const limitedHeight = center + Math.max(-8, Math.min(8, blendedHeight - center));
+  const blendedHeight = center + (neighborhoodAverage - center) * 0.92;
+  const limitedHeight = center + Math.max(-6, Math.min(6, blendedHeight - center));
   let smoothedHeight = Math.round(limitedHeight);
   if (wetCoreLevel > center) smoothedHeight = Math.min(smoothedHeight, wetCoreLevel - 1);
   return cacheHeightSample(rawTerrainHeightCache, key, smoothedHeight);
@@ -743,7 +749,13 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
   for (let x = startX - 1; x < startX + size + 1; x++) for (let z = startZ - 1; z < startZ + size + 1; z++) {
     const h = terrainHeight(seed, x, z), biome = terrainBiome(seed, x, z, h);
     if (biome !== 'bamboo_jungle' || Math.sqrt(x*x + z*z) < 12 || hash01(seed, x, 0, z, 274) > 0.055) continue;
+    // Bamboo grows on dry, nearly level ground only. Checking water at the column surface
+    // prevents stalks from appearing on top of the lake/river waterline.
+    if (terrainWaterLevel(seed, x, z, h) > h) continue;
     const lx = x - startX, lz = z - startZ; if (lx < 0 || lx >= size || lz < 0 || lz >= size) continue;
+    if (slopes[lx * size + lz] > 2) continue;
+    const ground = blocks[localIndex(lx, h, lz)];
+    if (ground === AIR_BLOCK || isWaterBlockType(ground)) continue;
     const height = 2 + Math.floor(hash01(seed, x, 0, z, 275) * 5);
     for (let dy = 1; dy <= height; dy++) { const y = h + dy; if (y < TERRAIN_WORLD_HEIGHT - 1) { const index = localIndex(lx, y, lz); if (blocks[index] === AIR_BLOCK) blocks[index] = BAMBOO_BLOCK; } }
   }
