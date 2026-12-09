@@ -1,3 +1,11 @@
+Moddcraft Alpha 0.1.53 (C53) — safe hybrid WebGPU/Voxolith and textured terrain fallback
+
+- Fixed black/untextured map when the experimental WebGPU host is enabled.
+- Added an explicit `isPrimaryRenderer()` contract; compatibility hosts cannot hide Three.js terrain.
+- Kept Three.js block textures active while WebGPU supplies the underlay sky/cloud pass.
+- Kept WebGPU/Voxolith chunks, palette, texture atlas, camera/frustum, clouds and environment snapshots integrated.
+- Official Voxolith source package is still not fully embedded; do not describe the compatibility host as the upstream renderer.
+
 Moddcraft Alpha 0.1.52 (C52) — WebGPU terrain visibility guard and black-screen fallback
 
 - WebGPU no longer replaces Three.js terrain until a valid atlas and non-empty visible chunk geometry have been submitted.

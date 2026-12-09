@@ -1,4 +1,8 @@
-# Moddcraft Alpha 0.1.52 (C52)
+# Moddcraft Alpha 0.1.53 (C53)
+
+## C53: WebGPU textured-terrain fallback
+
+The experimental WebGPU/Voxolith compatibility host now runs in hybrid mode: Three.js remains responsible for visible textured terrain unless a complete upstream host explicitly declares itself the primary renderer. This prevents a WebGPU pass from turning off block color writes and producing a black map.
 
 ## C52: WebGPU black-screen guard
 
