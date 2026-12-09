@@ -165,13 +165,13 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 }
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 14;
+const ATLAS_ROWS = 16;
 const ATLAS_TILE_SIZE = 32;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
 
 function atlasUv(tileId: number, corner: number): [number, number] {
-  const tile = Math.max(0, Math.min(ATLAS_COLUMNS * ATLAS_ROWS - 1, tileId));
+  const tile = Math.max(0, Math.min(ATLAS_COLUMNS * ATLAS_ROWS - 1, Math.floor(tileId)));
   const col = tile % ATLAS_COLUMNS;
   const row = Math.floor(tile / ATLAS_COLUMNS);
   const inset = 1;
@@ -352,11 +352,16 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
           continue;
         }
         if (type === 83 || type === 84) {
-          const mushroom = type === 83 ? [0.49, 0.29, 0.16] as Color : [0.83, 0.16, 0.15] as Color;
-          appendBox(positions, colors, normals, uvs, x + 0.43, y + 0.02, z + 0.43, x + 0.57, y + 0.34, z + 0.57, [0.88, 0.82, 0.68], type);
-          appendBox(positions, colors, normals, uvs, x + 0.25, y + 0.28, z + 0.25, x + 0.75, y + 0.51, z + 0.75, mushroom, type);
+          // Dedicated atlas tiles prevent stem/cap/spot textures from contaminating
+          // one another. Each part gets a matching tile rather than reusing the full
+          // flat inventory icon on every side of each cuboid.
+          const capColor = type === 83 ? [0.49, 0.29, 0.16] as Color : [0.83, 0.16, 0.15] as Color;
+          appendBox(positions, colors, normals, uvs, x + 0.43, y + 0.02, z + 0.43, x + 0.57, y + 0.34, z + 0.57, [0.92, 0.84, 0.68], 112);
+          appendBox(positions, colors, normals, uvs, x + 0.25, y + 0.28, z + 0.25, x + 0.75, y + 0.51, z + 0.75, capColor, type === 83 ? 113 : 114);
           if (type === 84) {
-            for (const dot of [[0.36,0.43,0.36],[0.58,0.45,0.42],[0.47,0.46,0.61]] as const) appendBox(positions, colors, normals, uvs, x+dot[0],y+dot[1],z+dot[2],x+dot[0]+0.055,y+dot[1]+0.015,z+dot[2]+0.055,[0.96,0.90,0.76],84);
+            for (const dot of [[0.36,0.43,0.36],[0.58,0.45,0.42],[0.47,0.46,0.61]] as const) {
+              appendBox(positions, colors, normals, uvs, x+dot[0],y+dot[1],z+dot[2],x+dot[0]+0.055,y+dot[1]+0.015,z+dot[2]+0.055,[1.0,0.96,0.82],115);
+            }
           }
           continue;
         }
@@ -378,8 +383,10 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
     }
   }
 
-  // Greedy meshing: merge coplanar faces with the same block ID into one quad. This
-  // materially cuts vertex count for large flat surfaces while preserving voxel edits.
+  // Atlas-safe voxel meshing: cull internal faces, but do not stretch one tile over
+  // multiple adjacent blocks. One quad per exposed block face keeps each pixel texture
+  // on its own tile. This costs more vertices than greedy merging but prevents textures
+  // from appearing smeared or mixed across neighbouring blocks.
   const transparentForFaces = (id: number): boolean => id === 0 || isWaterBlockType(id) ||
     id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85;
   const emitGreedyQuad = (face: number, slice: number, uStart: number, vStart: number, width: number, height: number, type: number) => {
@@ -422,16 +429,14 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
       for (let v = 0; v < maskHeight; v++) for (let u = 0; u < maskWidth;) {
         const type = mask[v * maskWidth + u];
         if (!type) { u++; continue; }
-        let width = 1;
-        while (u + width < maskWidth && mask[v * maskWidth + u + width] === type) width++;
-        let height = 1, expand = true;
-        while (v + height < maskHeight && expand) {
-          for (let k = 0; k < width; k++) if (mask[(v + height) * maskWidth + u + k] !== type) { expand = false; break; }
-          if (expand) height++;
-        }
+        // Keep one atlas tile per visible block face. Merging adjacent cells stretches
+        // a single tile over multiple blocks and makes textures look mixed/smeared.
+        // Internal faces are still culled above, so only exposed faces are emitted.
+        const width = 1;
+        const height = 1;
         emitGreedyQuad(face, slice, u, v, width, height, type);
-        for (let dy = 0; dy < height; dy++) for (let dx = 0; dx < width; dx++) mask[(v + dy) * maskWidth + u + dx] = 0;
-        u += width;
+        mask[v * maskWidth + u] = 0;
+        u++;
       }
     }
   }
@@ -723,6 +728,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
   blockAtlasTexture.magFilter = THREE.NearestFilter;
   blockAtlasTexture.minFilter = THREE.NearestFilter;
+  blockAtlasTexture.wrapS = THREE.ClampToEdgeWrapping;
+  blockAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
   blockAtlasTexture.generateMipmaps = false;
   blockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();

@@ -1,7 +1,7 @@
 import { ITEMS, itemInfo } from './items.js';
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 14;
+const ATLAS_ROWS = 16;
 const TILE_SIZE = 32;
 const BLOCK_ATLAS_OVERRIDES: Record<number, string> = {
   33: '#765037', // grass block side (top border painted green)
@@ -126,6 +126,27 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
     ctx.fillStyle=bases[id];ctx.fillRect(0,0,size,size);ctx.strokeStyle='#5f4630';ctx.lineWidth=Math.max(1,s);for(let y=s*4;y<size;y+=s*4){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(size,y);ctx.stroke();}
   } else if (id === 110 || id === 111) {
     ctx.fillStyle=id===110?'#9eab9a':'#826b56';ctx.fillRect(0,0,size,size);pixelNoise(ctx,id+231,parseHex(id===110?'#9eab9a':'#826b56'),size,Math.max(2,Math.floor(s)));
+  } else if (id === 112) {
+    // Mushroom stem: pale ivory with subtle vertical beige fibers.
+    ctx.fillStyle = '#e8dcc0'; ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#c8b995';
+    for (let x = 4; x < size; x += 8) ctx.fillRect(x, 0, 2, size);
+    ctx.fillStyle = '#f8efd9'; ctx.fillRect(6, 0, 4, size); ctx.fillRect(22, 0, 3, size);
+  } else if (id === 113) {
+    // Brown mushroom cap, mottled but isolated from the stem tile.
+    ctx.fillStyle = '#85502e'; ctx.fillRect(0, 0, size, size);
+    pixelNoise(ctx, id + 311, parseHex('#85502e'), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = '#b17a4d'; ctx.fillRect(4, 4, 10, 4); ctx.fillRect(19, 13, 8, 3);
+    ctx.fillStyle = '#633b27'; ctx.fillRect(0, 25, size, 7);
+  } else if (id === 114) {
+    // Red mushroom cap texture; white spots are separate 3D patches/tile 115.
+    ctx.fillStyle = '#c82f36'; ctx.fillRect(0, 0, size, size);
+    pixelNoise(ctx, id + 313, parseHex('#c82f36'), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = '#ed5148'; ctx.fillRect(4, 3, 12, 4); ctx.fillRect(17, 7, 8, 4);
+    ctx.fillStyle = '#92252b'; ctx.fillRect(0, 26, size, 6);
+  } else if (id === 115) {
+    ctx.fillStyle = '#fff3d7'; ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#e3d4b5'; ctx.fillRect(3, 3, 5, 3); ctx.fillRect(21, 16, 6, 4);
   } else if (id === 81 || id === 83 || id === 84 || id === 85) {
     ctx.clearRect(0,0,size,size); ctx.fillStyle = id === 81 ? '#4b9c4f' : id === 85 ? '#3d8c4b' : '#478a3b';
     for (let i = 0; i < 5; i++) { const xx = (3 + i * 3) * s; ctx.fillRect(xx, (id === 85 ? 4 : 8) * s, s, (id === 85 ? 12 : 7) * s); }
@@ -223,7 +244,21 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
 function paintItemIcon(ctx: CanvasRenderingContext2D, id: number, size: number): void {
   const info = itemInfo(id);
   // Block items keep their complete voxel tile. Hand-held/collected items have a transparent background.
-  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85]);
+  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85,112,113,114,115]);
+  if (id === 83 || id === 84) {
+    ctx.clearRect(0, 0, size, size);
+    const unit = size / 16;
+    // Transparent background, wide cap, short stem, with clearly separated pixels.
+    ctx.fillStyle = '#e8dcc0'; ctx.fillRect(7 * unit, 8 * unit, 3 * unit, 6 * unit); ctx.fillRect(6 * unit, 11 * unit, 5 * unit, 2 * unit);
+    if (id === 83) {
+      ctx.fillStyle = '#704329'; ctx.fillRect(3 * unit, 6 * unit, 10 * unit, 3 * unit); ctx.fillRect(5 * unit, 4 * unit, 6 * unit, 3 * unit); ctx.fillRect(4 * unit, 5 * unit, 8 * unit, 3 * unit);
+      ctx.fillStyle = '#b17a4d'; ctx.fillRect(5 * unit, 5 * unit, 5 * unit, unit); ctx.fillRect(8 * unit, 7 * unit, 3 * unit, unit);
+    } else {
+      ctx.fillStyle = '#bd2b34'; ctx.fillRect(3 * unit, 6 * unit, 10 * unit, 3 * unit); ctx.fillRect(5 * unit, 4 * unit, 6 * unit, 3 * unit); ctx.fillRect(4 * unit, 5 * unit, 8 * unit, 3 * unit);
+      ctx.fillStyle = '#fff3d7'; ctx.fillRect(5 * unit, 5 * unit, 2 * unit, unit); ctx.fillRect(9 * unit, 6 * unit, 2 * unit, unit); ctx.fillRect(7 * unit, 7 * unit, unit, unit);
+    }
+    return;
+  }
   if (blockItems.has(id)) {
     const s = size / 16;
     paintBlockTexture(ctx, id, size);
