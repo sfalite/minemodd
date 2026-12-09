@@ -1,6 +1,12 @@
-# Moddcraft Alpha 0.1.51 (C51)
+# Moddcraft Alpha 0.1.52 (C52)
 
-## C51: textured WebGPU terrain and fixed-world clouds
+## C52: WebGPU black-screen guard
+
+The experimental WebGPU/Voxolith-compatible host only becomes the visible terrain renderer after the pixel-art atlas uploads and it draws non-empty terrain chunks intersecting the current camera frustum. If the snapshot is empty, matrices are invalid, the atlas upload fails, or the current camera does not project any non-empty chunk into view, the game leaves the regular Three.js/WebGL terrain enabled rather than making the scene transparent and black. The host status reports visible chunk and vertex counts.
+
+The native WebGPU host remains an experimental compatibility renderer using the Moddcraft snapshot protocol; it is not the complete upstream Voxolith renderer. WebGL remains the default and safe fallback.
+
+## C52 implementation details
 
 - The optional WebGPU terrain host samples the exact generated 8×16 pixel-art atlas used by Three.js, including per-face variations for grass and logs. Flowing-water IDs map to dedicated tile 116, with animated-looking pixel ripples, instead of reserved grass/log tiles.
 - Clouds occupy fixed world coordinates rather than translating with the player. Their positions come from deterministic world-space cloud cells.

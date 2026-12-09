@@ -1,4 +1,4 @@
-C51 notes
+C52 notes
 - WebGPU textured terrain now receives the generated block atlas via `setVoxolithTextureAtlas`.
 - Fixed-world cloud puffs are passed to the WebGPU host once through `setVoxolithClouds`, not recalculated relative to the camera.
 - Clouds share the WebGPU terrain depth buffer and are hidden behind solid blocks.

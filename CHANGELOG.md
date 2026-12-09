@@ -1,4 +1,13 @@
-Moddcraft Alpha 0.1.51 (C51) — textured WebGPU terrain and fixed-world clouds
+Moddcraft Alpha 0.1.52 (C52) — WebGPU terrain visibility guard and black-screen fallback
+
+- WebGPU no longer replaces Three.js terrain until a valid atlas and non-empty visible chunk geometry have been submitted.
+- Empty, stale, invalid-camera, or out-of-frustum WebGPU frames leave Three.js/WebGL rendering terrain normally.
+- The WebGPU status now reports visible chunk and vertex counts.
+- Atlas upload failures do not blank the game.
+- Frustum planes for the WebGPU host are refreshed from the current camera matrix every frame.
+- The compatibility host remains opt-in; this does not claim to vendor the full upstream Voxolith renderer.
+
+Moddcraft Alpha 0.1.52 (C52) — textured WebGPU terrain and fixed-world clouds
 
 - WebGPU terrain now samples the same block atlas generated for Three.js using face-specific UVs, with special atlas mapping for grass tops/sides/bottoms, log ends, and flowing water.
 - Added a bridge API to copy the block atlas to a WebGPU texture and provide the fixed-world cloud transforms to the optional WebGPU host.
