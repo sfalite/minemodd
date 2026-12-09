@@ -1,7 +1,7 @@
 import { ITEMS, itemInfo } from './items.js';
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 8;
+const ATLAS_ROWS = 11;
 const TILE_SIZE = 32;
 const BLOCK_ATLAS_OVERRIDES: Record<number, string> = {
   33: '#765037', // grass block side (top border painted green)
@@ -96,6 +96,21 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
     pixelNoise(ctx, id + 21, base, size, Math.max(2, Math.floor(s)));
   } else if (id === 8) {
     pixelNoise(ctx, id + 22, base, size, Math.max(2, Math.floor(s)));
+  } else if (id === 75 || id === 76) {
+    pixelNoise(ctx, id + 27, base, size, Math.max(2, Math.floor(s * 0.75)));
+    ctx.strokeStyle = id === 75 ? '#9a9583' : '#aab4bd'; ctx.lineWidth = Math.max(1, s * 0.55);
+    ctx.beginPath(); ctx.moveTo(0, size * 0.35); ctx.lineTo(size * 0.48, size * 0.32); ctx.lineTo(size * 0.68, size * 0.56); ctx.lineTo(size, size * 0.52); ctx.stroke();
+  } else if (id === 77) {
+    ctx.fillStyle = '#f5d87b'; ctx.fillRect(0, 0, size, size); pixelNoise(ctx, id + 28, parseHex('#efb84a'), size, Math.max(2, Math.floor(s * 1.2)));
+    ctx.fillStyle = '#fff0af'; for (let i = 0; i < 5; i++) ctx.fillRect(((i * 7 + 2) % 15) * s, ((i * 11 + 4) % 15) * s, s * 2, s * 2);
+  } else if (id === 78) {
+    pixelNoise(ctx, id + 29, parseHex('#9a6b41'), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = '#f0a541'; for (let i = 0; i < 6; i++) ctx.fillRect(((i * 5 + 2) % 14) * s, ((i * 9 + 1) % 14) * s, s * 2, s * 2);
+  } else if (id === 81 || id === 83 || id === 84 || id === 85) {
+    ctx.clearRect(0,0,size,size); ctx.fillStyle = id === 81 ? '#4b9c4f' : id === 85 ? '#3d8c4b' : '#478a3b';
+    for (let i = 0; i < 5; i++) { const xx = (3 + i * 3) * s; ctx.fillRect(xx, (id === 85 ? 4 : 8) * s, s, (id === 85 ? 12 : 7) * s); }
+    if (id === 81) { ctx.fillStyle = '#7088f5'; [[5,4],[8,2],[10,5],[7,7]].forEach(([xx,yy])=>ctx.fillRect(xx*s,yy*s,3*s,3*s)); }
+    if (id === 83 || id === 84) { ctx.fillStyle = id === 83 ? '#98613e' : '#d94141'; ctx.fillRect(3*s,4*s,10*s,4*s); ctx.fillRect(5*s,2*s,6*s,3*s); ctx.fillStyle = '#e7d9b7'; ctx.fillRect(7*s,8*s,2*s,5*s); }
   } else if (id === 9) {
     ctx.fillStyle = '#bd8e4b'; ctx.fillRect(0, 0, size, size);
     ctx.strokeStyle = '#805b31'; ctx.lineWidth = Math.max(1, s * 0.75);
@@ -160,17 +175,35 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
     ctx.fillStyle = '#28243d'; ctx.fillRect(0, 0, size, size); pixelNoise(ctx, id + 61, parseHex('#28243d'), size, Math.max(2, Math.floor(s)));
     ctx.fillStyle = '#4d3d71'; for (let i = 0; i < 7; i++) ctx.fillRect(((i * 5 + 2) % 14) * s, ((i * 9 + 1) % 14) * s, s * 2, s * 2);
     ctx.fillStyle = '#74609a'; ctx.fillRect(s * 4, s * 3, s, s * 4); ctx.fillRect(s * 11, s * 10, s, s * 3);
-  } else if (id === 52 || id === 53) {
+  } else if (id === 52 || id === 53 || id === 63) {
     const rock = '#777c80'; ctx.fillStyle = rock; ctx.fillRect(0, 0, size, size); pixelNoise(ctx, id + 67, parseHex(rock), size, Math.max(2, Math.floor(s)));
-    ctx.fillStyle = id === 52 ? '#55e6df' : '#c87949';
+    ctx.fillStyle = id === 52 ? '#55e6df' : id === 63 ? '#bd79ee' : '#c87949';
     for (let i = 0; i < 9; i++) { const x = ((i * 7 + 3) % 15) * s, y = ((i * 11 + 4) % 15) * s; ctx.fillRect(x, y, s * (1 + i % 2), s * (1 + (i + 1) % 2)); }
+  } else if (id === 56) {
+    ctx.fillStyle='#aa7772'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+31,parseHex('#aa7772'),size,Math.max(2,Math.floor(s))); ctx.fillStyle='#d8aaa0'; for(let i=0;i<6;i++) ctx.fillRect(((i*5+1)%15)*s,((i*7+3)%15)*s,s*2,s);
+  } else if (id === 57) {
+    ctx.fillStyle='#594735'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+33,parseHex('#594735'),size,Math.max(2,Math.floor(s))); ctx.fillStyle='#796047'; for(let i=0;i<7;i++) ctx.fillRect(((i*7+2)%15)*s,((i*9+1)%15)*s,s*2,s);
+  } else if (id === 58) {
+    ctx.fillStyle='#b6e5f5'; ctx.fillRect(0,0,size,size); ctx.fillStyle='#e9fbff'; ctx.fillRect(s*2,s*2,s*5,s); ctx.fillRect(s*8,s*7,s*6,s); ctx.fillStyle='#85c8e2'; ctx.fillRect(s*3,s*11,s*8,s);
+  } else if (id === 59) {
+    ctx.fillStyle='#34343a'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+35,parseHex('#34343a'),size,Math.max(2,Math.floor(s))); ctx.fillStyle='#4e4d54'; for(let i=0;i<6;i++) ctx.fillRect(((i*7+1)%14)*s,((i*5+3)%14)*s,s*2,s*2);
+  } else if (id === 60) {
+    ctx.fillStyle='#537c3d'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+37,parseHex('#537c3d'),size,Math.max(2,Math.floor(s))); ctx.fillStyle='#2e6433'; for(let i=0;i<9;i++) ctx.fillRect(((i*7+1)%15)*s,((i*9+2)%15)*s,s*2,s*2);
+  } else if (id === 61) {
+    ctx.fillStyle='#c56e4d'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+39,parseHex('#c56e4d'),size,Math.max(2,Math.floor(s))); ctx.fillStyle='#e18a62'; for(let i=0;i<8;i++) ctx.fillRect(((i*7+2)%15)*s,((i*11+1)%15)*s,s,s);
+  } else if (id === 62) {
+    ctx.fillStyle='#8b714b'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+41,parseHex('#8b714b'),size,Math.max(2,Math.floor(s))); ctx.strokeStyle='#6b5538'; ctx.lineWidth=Math.max(1,s); ctx.strokeRect(s*2,s*2,size-s*4,size-s*4);
+  } else if (id === 68 || id === 70) {
+    const wood=id===68?'#d7c79a':'#62432b'; ctx.fillStyle=wood; ctx.fillRect(0,0,size,size); for(let x=0;x<size;x+=s*3){ctx.fillStyle=id===68?'#eee1b5':'#4a3222';ctx.fillRect(x,0,s,size);} ctx.fillStyle=id===68?'#a89465':'#38271c';ctx.fillRect(s*7,0,s,size);
+  } else if (id === 69 || id === 71) {
+    const leaf=id===69?'#64a95b':'#255c39'; ctx.fillStyle=leaf; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+47,parseHex(leaf),size,Math.max(2,Math.floor(s))); ctx.fillStyle=id===69?'#83c56a':'#17472e'; for(let i=0;i<8;i++) ctx.fillRect(((i*5+2)%15)*s,((i*11+1)%15)*s,s*2,s*2);
   }
 }
 
 function paintItemIcon(ctx: CanvasRenderingContext2D, id: number, size: number): void {
   const info = itemInfo(id);
   // Block items keep their complete voxel tile. Hand-held/collected items have a transparent background.
-  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53]);
+  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85]);
   if (blockItems.has(id)) {
     const s = size / 16;
     paintBlockTexture(ctx, id, size);
@@ -205,6 +238,14 @@ function paintItemIcon(ctx: CanvasRenderingContext2D, id: number, size: number):
   if (id === 16) {
     ctx.fillStyle = '#bd292a'; ctx.fillRect(8*s,8*s,16*s,17*s); ctx.fillRect(5*s,12*s,4*s,10*s); ctx.fillRect(12*s,5*s,9*s,4*s); ctx.fillStyle = '#ef4b40'; ctx.fillRect(9*s,9*s,5*s,7*s); ctx.fillRect(13*s,6*s,7*s,3*s); ctx.fillStyle = '#438d39'; ctx.fillRect(17*s,3*s,8*s,3*s); ctx.fillRect(20*s,1*s,3*s,3*s); return;
   }
+  if (id === 64) { ctx.fillStyle='#b67f79'; [[8,12],[14,8],[18,17],[10,21],[21,12]].forEach(([x,y])=>ctx.fillRect(x*s,y*s,5*s,4*s)); return; }
+  if (id === 65) { ctx.fillStyle='#8e55c9'; ctx.fillRect(13*s,3*s,7*s,6*s); ctx.fillRect(9*s,9*s,13*s,8*s); ctx.fillRect(12*s,17*s,6*s,8*s); ctx.fillStyle='#e2b8ff'; ctx.fillRect(13*s,7*s,4*s,7*s); return; }
+  if (id === 79) { ctx.fillStyle='#c97818'; ctx.fillRect(8*s,9*s,17*s,14*s); ctx.fillStyle='#ffc45b'; ctx.fillRect(10*s,7*s,12*s,14*s); ctx.fillStyle='#fff0a3'; ctx.fillRect(12*s,9*s,5*s,7*s); return; }
+  if (id === 80) { ctx.fillStyle='#d64f94'; for(let i=0;i<7;i++) ctx.fillRect((5+(i*7)%20)*s,(5+(i*11)%21)*s,4*s,4*s); ctx.fillStyle='#f8a5d0'; ctx.fillRect(11*s,8*s,5*s,5*s); return; }
+  if (id === 82) { ctx.fillStyle='#6e452d'; ctx.fillRect(9*s,7*s,14*s,18*s); ctx.fillStyle='#9b6c43'; for(let i=0;i<5;i++) ctx.fillRect((10+i%3*4)*s,(9+i*3)*s,4*s,3*s); return; }
+  if (id === 86) { ctx.fillStyle='#a9653f'; ctx.fillRect(7*s,8*s,18*s,16*s); ctx.fillStyle='#e2a16c'; ctx.fillRect(10*s,6*s,12*s,13*s); ctx.fillStyle='#f4c08b'; ctx.fillRect(12*s,8*s,5*s,5*s); return; }
+  if (id === 87) { ctx.fillStyle='#b7a83d'; [[8,7],[14,5],[18,11],[11,16],[20,20],[7,23]].forEach(([x,y])=>ctx.fillRect(x*s,y*s,5*s,6*s)); ctx.fillStyle='#f5eb8a'; ctx.fillRect(10*s,8*s,3*s,3*s); return; }
+  if (id === 66 || id === 67) { ctx.fillStyle=id===66?'#a6284b':'#db5b57'; for(let i=0;i<6;i++){const x=(6+(i*7)%19)*s, y=(7+(i*11)%18)*s; ctx.beginPath(); ctx.arc(x,y,3.2*s,0,Math.PI*2); ctx.fill();} ctx.fillStyle='#4e963b'; ctx.fillRect(15*s,4*s,7*s,3*s); return; }
   if (id === 12) {
     ctx.fillStyle = '#24272a'; ctx.fillRect(7*s,13*s,17*s,12*s); ctx.fillRect(10*s,8*s,12*s,5*s); ctx.fillRect(4*s,17*s,4*s,5*s); ctx.fillStyle = '#53585e'; ctx.fillRect(11*s,10*s,5*s,4*s); ctx.fillRect(18*s,15*s,3*s,3*s); return;
   }
