@@ -2653,6 +2653,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     pe[10] = 0.5 * pe[10] + 0.5 * pe[11];
     pe[14] = 0.5 * pe[14] + 0.5 * pe[15];
     voxolithViewProjection.multiplyMatrices(voxolithGpuProjection, camera.matrixWorldInverse);
+    // Keep culling planes fresh even if chunk installation did not run during this frame.
+    chunkViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     voxolithFrustum.setFromProjectionMatrix(chunkViewProjection);
     for (let i = 0; i < 6; i++) {
       const plane = voxolithFrustum.planes[i], offset = i * 4;
