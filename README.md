@@ -1,3 +1,8 @@
+
+
+## Alpha 0.1.40
+
+This package adds third-person view (V), worker-based chunk prefetch with synchronous fallback, a persistent Dexie cache for base terrain chunks, meshoptimizer-compressed cache data, stronger postprocessing, ice sliding, lava/magma blocks, additional wood species/planks, rabbit and fox mobs, broader caves/ravines/biomes, and a procedural original ambient music loop. The central respawn platform is now maintained by simulation before spawn selection.
 # Moddcraft Alpha 0.1.36 — red fall and white death particles
 
 C35 displays actual 3D item models in the local first-person hand and in remote player hands. Held objects reuse the same block/tool/plant/item models as world drops; empty selected slots hide the held model. It builds on C34 quantity-aware crafting, one-item click transfers, block-break particles, water terrain, death drops, explicit Respawn, 3D item drops, 360-degree rain and footsteps audio. The existing C23 rollback safeguards, modd.io entry points, bitECS, Rapier, Three.js, Howler.js, postprocessing, Recast Navigation JS, Yuka and FastNoise Lite are preserved.
@@ -198,3 +203,7 @@ The authoritative simulation no longer imports FastNoise Lite through worldgen.t
 - Added Recast Navigation JS 0.44.0 (core, generators and WASM). The client builds a bounded walkable-surface patch around the player and uses successful paths only as gentle animal turn hints; movement and collision remain authoritative in the deterministic server simulation.
 - Inventory-to-crafting movement carries an entire stack up to the destination limit, with any remainder staying in the source slot.
 - All dependencies are pinned in `npm/package.json` and `npm/package-lock.json`. Official modd.io test/build and live browser validation still need to run after import.
+
+
+### Alpha 0.1.40
+Optional Comlink terrain workers, Dexie/meshoptimizer chunk caching, greedy meshing, rabbit/fox mobs, third-person camera (V), more biomes and materials, lava/magma, ice sliding, stronger visual postprocessing and original ambient music. Worker/IndexedDB/meshopt features degrade to synchronous/raw fallbacks if unavailable.

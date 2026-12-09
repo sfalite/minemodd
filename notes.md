@@ -1,3 +1,8 @@
+
+
+## Alpha 0.1.40
+
+This package adds third-person view (V), worker-based chunk prefetch with synchronous fallback, a persistent Dexie cache for base terrain chunks, meshoptimizer-compressed cache data, stronger postprocessing, ice sliding, lava/magma blocks, additional wood species/planks, rabbit and fox mobs, broader caves/ravines/biomes, and a procedural original ambient music loop. The central respawn platform is now maintained by simulation before spawn selection.
 Moddcraft Alpha 0.1.25. Inventory interactions, item/block texture atlas, matched water level, swimming, cactus damage, hurt flash, camera shake, and player/animal melee knockback. Preserve the C23 deterministic cache fixes and C24 Security Check-friendly project structure. No GitHub changes or publication performed.
 
 Alpha 0.1.27: add air HUD, animated water, mining crack overlay, deterministic rain/storm/cloud darkening, offshore islands, stronger impulse, remove visible lower-left profiler. Official modd.io test still pending.
@@ -20,3 +25,5 @@ C38: Rain uses swept voxel collision checks so droplets cannot tunnel through bl
 ## Alpha 0.1.39
 
 Respawn now uses the same central safe-spawn selector as joining and avoids occupied locations. Sand pillars collapse together in deterministic smooth steps when support is removed. Flowing water loses height progressively in horizontal and vertical flow. World generation adds mushroom fields, alpine terrain, tropical forest, salt flats, and 13 new blocks/items.
+
+Alpha 0.1.40: Comlink worker fallback, Dexie chunk cache (raw/meshopt formats), greedy block-face meshing, third person, extra biomes and mobs, ice slide, ambient music, postprocessing/shadows. Needs real modd.io build and multiplayer smoke test.

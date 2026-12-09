@@ -1,3 +1,11 @@
+## Alpha 0.1.40
+
+- Added optional Comlink worker prefetch with deterministic synchronous fallback.
+- Added Dexie IndexedDB base-chunk cache and meshoptimizer compression for cached voxel buffers.
+- Added third-person camera toggle (V), local avatar visibility, jump posture animation, low-cost SSAO/SMAA postprocessing.
+- Added ice friction, lava/magma, more trees/wood plank variants, rabbit/fox mobs, music and expanded biomes/caves/ravines.
+- Strengthened the fixed spawn platform and camera snap after respawn.
+
 # Moddcraft Alpha 0.1.39 (C39)
 
 - Respawn always uses the same central safe-spawn selector as joining, choosing an unoccupied, clear position rather than reusing the death location.
@@ -313,3 +321,13 @@ Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generat
 - Local first-person hand and remote player avatars both update held models when the selected hotbar slot changes.
 - Empty slots and dead players hide the held object; replaced models are removed and their geometries/materials disposed.
 - Bumped UI, simulation and project title to Alpha 0.1.35.
+
+
+## Alpha 0.1.40 (C40)
+- Added optional Comlink terrain worker with synchronous deterministic fallback.
+- Added a Dexie IndexedDB cache of immutable base chunks, with optional meshoptimizer encoding and raw-data fallback.
+- Added greedy meshing for solid voxel faces, preserving individual geometry for plants and transparent water.
+- Expanded the biome and resource set, including lava/magma, acacia, cherry, mangrove, bamboo and additional wood planks; added rabbit and fox mobs.
+- Added third-person toggle (V), expanded postprocessing, animations, ice sliding, cave/terrain variety and original ambient music.
+- Added/retained central safe spawn pad and a shared spawn finder for join/respawn.
+- Security Check and published build still require confirmation in the official modd.io editor.

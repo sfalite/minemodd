@@ -1,6 +1,6 @@
 /** Shared deterministic voxel terrain generation used by the sim and client renderer. */
 export const TERRAIN_CHUNK_SIZE = 8;
-export const TERRAIN_WORLD_HEIGHT = 32;
+export const TERRAIN_WORLD_HEIGHT = 40;
 export const AIR_BLOCK = 0;
 export const GRASS_BLOCK = 1;
 export const DIRT_BLOCK = 2;
@@ -63,6 +63,30 @@ export const RED_MUSHROOM_BLOCK = 84;
 export const FERN_BLOCK = 85;
 export const COPPER_INGOT_ITEM = 86;
 export const SULFUR_CRYSTAL_ITEM = 87;
+export const LAVA_BLOCK = 88;
+export const MAGMA_BLOCK = 89;
+export const MANGROVE_LOG_BLOCK = 90;
+export const MANGROVE_LEAVES_BLOCK = 91;
+export const ACACIA_LOG_BLOCK = 92;
+export const ACACIA_LEAVES_BLOCK = 93;
+export const CHERRY_LOG_BLOCK = 94;
+export const CHERRY_LEAVES_BLOCK = 95;
+export const BAMBOO_BLOCK = 96;
+export const CRYSTAL_ORE_BLOCK = 97;
+export const RAW_RABBIT_ITEM = 98;
+export const RABBIT_HIDE_ITEM = 99;
+export const BIRCH_PLANKS_ITEM = 100;
+export const PINE_PLANKS_ITEM = 101;
+export const MANGROVE_PLANKS_ITEM = 102;
+export const ACACIA_PLANKS_ITEM = 103;
+export const CHERRY_PLANKS_ITEM = 104;
+export const BAMBOO_PLANKS_ITEM = 105;
+export const FOX_PELT_ITEM = 106;
+export const CRYSTAL_ITEM = 107;
+export const FROST_BERRY_ITEM = 108;
+export const LAVA_GEM_ITEM = 109;
+export const MOSSY_MARBLE_BLOCK = 110;
+export const DRIED_MUD_BLOCK = 111;
 export const SEA_LEVEL = 8;
 export const LAKE_LEVEL = 8;
 
@@ -132,11 +156,14 @@ function valueNoise3D(seed: number, x: number, y: number, z: number, sx: number,
   return lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz);
 }
 
-export type TerrainBiome = 'desert' | 'plains' | 'forest' | 'snow' | 'beach' | 'swamp' | 'savanna' | 'badlands' | 'taiga' | 'meadow' | 'volcanic' | 'birch_forest' | 'cherry_grove' | 'mushroom_fields' | 'alpine' | 'tropical_forest' | 'salt_flats';
+export type TerrainBiome = 'desert' | 'plains' | 'forest' | 'snow' | 'beach' | 'swamp' | 'savanna' | 'badlands' | 'taiga' | 'meadow' | 'volcanic' | 'birch_forest' | 'cherry_grove' | 'mushroom_fields' | 'alpine' | 'tropical_forest' | 'salt_flats' | 'bamboo_jungle' | 'glacier' | 'flower_fields';
 
 export function isWaterBlockType(type: number): boolean {
   return type === WATER_BLOCK || type === FLOWING_WATER_75_BLOCK || type === FLOWING_WATER_50_BLOCK || type === FLOWING_WATER_25_BLOCK;
 }
+
+export function isLavaBlockType(type: number): boolean { return type === LAVA_BLOCK; }
+export function isFluidBlockType(type: number): boolean { return isWaterBlockType(type) || isLavaBlockType(type); }
 
 export function waterFillForBlock(type: number): number {
   if (type === FLOWING_WATER_75_BLOCK) return 0.75;
@@ -187,21 +214,28 @@ export function isLakeLocation(seed: number, x: number, z: number): boolean {
 }
 
 export function terrainWaterLevel(seed: number, x: number, z: number, height = terrainHeight(seed, x, z)): number {
-  if (height < SEA_LEVEL && (isOceanLocation(seed, x, z) || isRiverLocation(seed, x, z))) return SEA_LEVEL;
-  if (height < LAKE_LEVEL && isLakeLocation(seed, x, z)) return LAKE_LEVEL;
+  const ocean = height < SEA_LEVEL && isOceanLocation(seed, x, z);
+  if (ocean) return SEA_LEVEL;
+  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18;
+  const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
+  const arid = temperature > 0.25 && moisture < -0.10;
+  if (!arid && height < SEA_LEVEL && isRiverLocation(seed, x, z)) return SEA_LEVEL;
+  if (!arid && height < LAKE_LEVEL && isLakeLocation(seed, x, z)) return LAKE_LEVEL;
   return 0;
 }
 
 export function terrainHeight(seed: number, x: number, z: number): number {
-  const broad = valueNoise2D(seed, x, z, 76, 11) * 4.9 + noise2D(seed, x, z, 88, 111) * 1.45;
-  const hills = valueNoise2D(seed, x, z, 31, 12) * 3.55 + noise2D(seed, x, z, 34, 112) * 1.28;
+  const broad = valueNoise2D(seed, x, z, 86, 11) * 5.2 + noise2D(seed, x, z, 96, 111) * 1.65;
+  const hills = valueNoise2D(seed, x, z, 34, 12) * 3.9 + noise2D(seed, x, z, 38, 112) * 1.4;
   const detail = valueNoise2D(seed, x, z, 10, 13) * 1.22 + noise2D(seed, x, z, 12, 113) * 0.48;
   // A separate, multi-scale ridge field avoids seed-specific broad noise bias and creates distinct mountain chains.
   const mountainField = mountainFieldAt(seed, x, z);
-  const mountains = Math.pow(Math.max(0, mountainField - 0.18), 1.28) * 34;
+  const mountains = Math.pow(Math.max(0, mountainField - 0.12), 1.18) * 46;
   const ridgeDetail = valueNoise2D(seed, x, z, 19, 15) * 1.1;
-  const valleyCarve = Math.max(0, 0.2 - valueNoise2D(seed, x, z, 88, 16)) * 3.2;
-  let landHeight = Math.max(5, Math.min(28, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve)));
+  const valleyCarve = Math.max(0, 0.2 - valueNoise2D(seed, x, z, 88, 16)) * 3.8;
+  const ravineField = Math.abs(valueNoise2D(seed, x, z, 39, 250) * 0.72 + noise2D(seed, x, z, 15, 251) * 0.28);
+  const ravineCut = ravineField < 0.042 ? (1 - smooth(ravineField / 0.042)) * (6 + hash01(seed, x, 0, z, 252) * 6) : 0;
+  let landHeight = Math.max(4, Math.min(TERRAIN_WORLD_HEIGHT - 4, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve - ravineCut)));
   const continental = continentField(seed, x, z);
   const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, landHeight - 13) * 0.035;
   const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
@@ -292,9 +326,15 @@ export function terrainBiome(seed: number, x: number, z: number, height: number)
   const blossom = noise2D(seed, x, z, 68, 214) * 0.65 + noise2D(seed, x, z, 25, 215) * 0.35;
   const salt = noise2D(seed, x, z, 43, 231) * 0.62 + noise2D(seed, x, z, 17, 232) * 0.38;
   const fungal = noise2D(seed, x, z, 39, 233) * 0.62 + noise2D(seed, x, z, 14, 234) * 0.38;
+  const bamboo = noise2D(seed, x, z, 57, 260) * 0.62 + noise2D(seed, x, z, 21, 261) * 0.38;
+  const glacier = noise2D(seed, x, z, 74, 262) * 0.65 + noise2D(seed, x, z, 29, 263) * 0.35;
+  const flowers = noise2D(seed, x, z, 48, 264) * 0.65 + noise2D(seed, x, z, 17, 265) * 0.35;
   const spawnDistance = Math.sqrt(x * x + z * z);
   if (spawnDistance > 28 && temperature > 0.05 && volcanic > 0.56 && height >= 14) return 'volcanic';
+  if (height >= 26 && temperature < -0.12 && glacier > -0.1) return 'glacier';
   if (height >= 21 && temperature > -0.36) return 'alpine';
+  if (temperature > 0.18 && moisture > 0.24 && bamboo > 0.28 && height < 22) return 'bamboo_jungle';
+  if (temperature > -0.05 && moisture > 0.13 && flowers > 0.40 && height >= 8 && height < 20) return 'flower_fields';
   if (temperature < -0.34) return moisture > -0.10 ? 'taiga' : 'snow';
   if (height >= 8 && height <= 10 && continental < -0.50 && continental > -0.68) return 'beach';
   if (temperature > 0.18 && moisture < -0.12 && salt > 0.45 && height <= 12 && spawnDistance > 22) return 'salt_flats';
@@ -339,14 +379,16 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
           if (underwater) type = SAND_BLOCK;
           else if (biome === 'salt_flats') type = LIMESTONE_BLOCK;
           else if ((biome === 'forest' || biome === 'swamp' || biome === 'tropical_forest') && hash01(seed, x, y, z, 222) < 0.12) type = MOSS_BLOCK;
-          else if (biome === 'alpine') type = hash01(seed, x, y, z, 235) < 0.32 ? MARBLE_BLOCK : SNOW_BLOCK;
+          else if (biome === 'alpine' || biome === 'glacier') type = hash01(seed, x, y, z, 235) < 0.32 ? MARBLE_BLOCK : SNOW_BLOCK;
           else if (biome === 'mushroom_fields') type = MOSS_BLOCK;
+          else if (biome === 'flower_fields') type = GRASS_BLOCK;
+          else if (biome === 'bamboo_jungle') type = MOSS_BLOCK;
           else if (biome === 'beach' || biome === 'desert' || biome === 'savanna') type = SAND_BLOCK;
           else if (biome === 'badlands') type = RED_SAND_BLOCK;
           else if (biome === 'snow' && h <= SEA_LEVEL + 2 && hash01(seed, x, y, z, 225) < 0.16) type = ICE_BLOCK;
           else if (biome === 'snow' || biome === 'taiga' && h >= 13) type = SNOW_BLOCK;
           else if (biome === 'swamp') type = MUD_BLOCK;
-          else if (biome === 'volcanic') type = BASALT_BLOCK;
+          else if (biome === 'volcanic') type = (hash01(seed, x, y, z, 270) < 0.03 ? MAGMA_BLOCK : BASALT_BLOCK);
           else if (biome === 'meadow' && hash01(seed, x, y, z, 223) < 0.12) type = PACKED_DIRT_BLOCK;
           else type = GRASS_BLOCK;
         }
@@ -365,6 +407,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         else if (y >= 3 && y < h - 3 && biome !== 'volcanic' && hash01(seed, x, y, z, 241) < 0.055) type = LIMESTONE_BLOCK;
         else if (y >= 4 && y < h - 3 && (biome === 'alpine' || biome === 'mushroom_fields') && hash01(seed, x, y, z, 242) < 0.045) type = MARBLE_BLOCK;
         else if (y >= 3 && y < h - 3 && hash01(seed, x, y, z, 155) < 0.085) type = GRANITE_BLOCK;
+        else if (y >= 3 && y < h - 3 && valueNoise3D(seed, x, y, z, 9, 5, 9, 271) > 0.42 && hash01(seed, x, y, z, 272) < 0.014) type = CRYSTAL_ORE_BLOCK;
         else if (y >= 3 && y < h - 3 && y <= 9 && valueNoise3D(seed, x, y, z, 5, 3, 5, 104) > 0.42 && hash01(seed, x, y, z, 105) < 0.075) type = GOLD_ORE_BLOCK;
         else if (y >= 3 && y < h - 3 && valueNoise3D(seed, x, y, z, 6, 3, 6, 102) > 0.34 && hash01(seed, x, y, z, 103) < 0.09) type = IRON_ORE_BLOCK;
         else if (y >= 3 && y < h - 3 && y <= 12 && hash01(seed, x, y, z, 106) < 0.0035) type = MOSSY_STONE_BLOCK;
@@ -374,7 +417,10 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
           const caveFine = valueNoise3D(seed, x, y, z, 4, 3, 4, 42);
           const cavePocket = valueNoise3D(seed, x, y, z, 17, 7, 17, 43);
           // Fine tunnels and rarer broader chambers add underground variation without opening caves onto the surface.
-          if ((caveWide > 0.58 && caveFine > 0.24) || (cavePocket > 0.74 && caveFine > 0.02)) continue;
+          if ((caveWide > 0.58 && caveFine > 0.24) || (cavePocket > 0.74 && caveFine > 0.02)) {
+            if (y <= 5 && biome === 'volcanic' && hash01(seed, x, y, z, 273) < 0.28) blocks[localIndex(lx, y, lz)] = LAVA_BLOCK;
+            continue;
+          }
         }
         blocks[localIndex(lx, y, lz)] = type;
       }
@@ -395,9 +441,9 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       if (biome === 'desert' || biome === 'badlands' || biome === 'beach' || biome === 'volcanic' || biome === 'salt_flats') continue;
       const chance = biome === 'tropical_forest' ? 0.115 : biome === 'forest' ? 0.075 : biome === 'birch_forest' ? 0.062 : biome === 'taiga' ? 0.048 : biome === 'swamp' ? 0.035 : biome === 'cherry_grove' ? 0.036 : biome === 'mushroom_fields' ? 0.020 : biome === 'savanna' ? 0.009 : biome === 'meadow' ? 0.008 : biome === 'snow' || biome === 'alpine' ? 0.010 : 0.014;
       if (roll >= chance) continue;
-      const treeLog = biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' ? PINE_LOG_BLOCK : LOG_BLOCK;
-      const treeLeaves = biome === 'birch_forest' || biome === 'cherry_grove' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' ? PINE_LEAVES_BLOCK : LEAVES_BLOCK;
-      const trunkHeight = 3 + Math.floor(hash01(seed, x, 0, z, 74) * (biome === 'tropical_forest' ? 6 : biome === 'snow' || biome === 'taiga' || biome === 'alpine' ? 4 : biome === 'cherry_grove' ? 2 : 3));
+      const treeLog = biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LOG_BLOCK : biome === 'swamp' ? MANGROVE_LOG_BLOCK : biome === 'savanna' ? ACACIA_LOG_BLOCK : biome === 'cherry_grove' ? CHERRY_LOG_BLOCK : LOG_BLOCK;
+      const treeLeaves = biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LEAVES_BLOCK : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK : biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
+      const trunkHeight = 4 + Math.floor(hash01(seed, x, 0, z, 74) * (biome === 'tropical_forest' || biome === 'bamboo_jungle' ? 8 : biome === 'snow' || biome === 'taiga' || biome === 'alpine' || biome === 'glacier' ? 5 : biome === 'cherry_grove' ? 3 : 4));
       for (let dy = 1; dy <= trunkHeight; dy++) {
         const y = h + dy;
         const lx = x - startX, lz = z - startZ;
@@ -409,11 +455,11 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         }
       }
       const crownY = h + trunkHeight;
-      const radius = biome === 'snow' ? 2 : 2;
+      const radius = biome === 'tropical_forest' || biome === 'bamboo_jungle' ? 3 : 2;
       for (let dx = -radius; dx <= radius; dx++) {
         for (let dz = -radius; dz <= radius; dz++) {
           for (let dy = -2; dy <= 2; dy++) {
-            if (Math.abs(dx) + Math.abs(dz) + Math.max(0, dy) > (biome === 'snow' ? 4 : 5)) continue;
+            if (Math.abs(dx) + Math.abs(dz) + Math.max(0, dy) > ((biome === 'tropical_forest' || biome === 'bamboo_jungle') ? 7 : biome === 'glacier' ? 3 : 5)) continue;
             if (dx === 0 && dz === 0 && dy <= 0) continue;
             const tx = x + dx, ty = crownY + dy, tz = z + dz;
             const lx = tx - startX, lz = tz - startZ;
@@ -428,6 +474,15 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       }
     }
   }
+  // Bamboo groves provide a distinct, deterministic vertical plant in humid bamboo jungle.
+  for (let x = startX - 1; x < startX + size + 1; x++) for (let z = startZ - 1; z < startZ + size + 1; z++) {
+    const h = terrainHeight(seed, x, z), biome = terrainBiome(seed, x, z, h);
+    if (biome !== 'bamboo_jungle' || Math.sqrt(x*x + z*z) < 12 || hash01(seed, x, 0, z, 274) > 0.055) continue;
+    const lx = x - startX, lz = z - startZ; if (lx < 0 || lx >= size || lz < 0 || lz >= size) continue;
+    const height = 2 + Math.floor(hash01(seed, x, 0, z, 275) * 5);
+    for (let dy = 1; dy <= height; dy++) { const y = h + dy; if (y < TERRAIN_WORLD_HEIGHT - 1) { const index = localIndex(lx, y, lz); if (blocks[index] === AIR_BLOCK) blocks[index] = BAMBOO_BLOCK; } }
+  }
+
   // Sparse cactus columns are generated only in desert columns. Their positions and
   // heights depend on world coordinates, so adjacent/infinite chunks remain deterministic.
   for (let x = startX - 1; x < startX + size + 1; x++) {
