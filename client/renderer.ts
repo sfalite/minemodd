@@ -10,7 +10,7 @@ import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
 import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
 import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
-import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, isVoxolithRendering, setVoxolithTextureAtlas, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
+import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -888,6 +888,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const waterTexture = createWaterTexture();
   const waterMaterial = new THREE.MeshLambertMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
   const crackTexture = createCrackTexture();
+  setVoxolithMiningTexture(crackTexture.image as CanvasImageSource);
   const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
   const crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.012, 1.012, 1.012), crackMaterial);
   crackMesh.visible = false; crackMesh.frustumCulled = false; crackMesh.renderOrder = 2; scene.add(crackMesh);
@@ -2414,6 +2415,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           criticalHits: (state.criticalHitEvents || []).map((event) => ({ eventId: event.eventId, x: event.x, y: event.y, z: event.z, time: event.time })),
           breakEvents: (state.breakEvents || []).map((event) => ({ id: event.id, block: event.block, x: event.x, y: event.y, z: event.z, time: event.time })),
           fallingSand: (state.fallingSand || []).map((sand) => ({ x: sand.x, y: sand.y, z: sand.z, progress: sand.progress, block: sand.block })),
+          mining: {
+            x: self.mineX ?? -1, y: self.mineY ?? -1, z: self.mineZ ?? -1,
+            progress: Math.max(0, Math.min(1, self.mineProgress || 0)), block: self.mineBlock || 0,
+          },
         },
       };
       forwardVoxolithSnapshot(snapshot);
@@ -2436,6 +2441,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       criticalHits: (state.criticalHitEvents || []).map((event) => ({ eventId: event.eventId, x: event.x, y: event.y, z: event.z, time: event.time })),
       breakEvents: (state.breakEvents || []).map((event) => ({ id: event.id, block: event.block, x: event.x, y: event.y, z: event.z, time: event.time })),
       fallingSand: (state.fallingSand || []).map((sand) => ({ x: sand.x, y: sand.y, z: sand.z, progress: sand.progress, block: sand.block })),
+      mining: {
+        x: self.mineX ?? -1, y: self.mineY ?? -1, z: self.mineZ ?? -1,
+        progress: Math.max(0, Math.min(1, self.mineProgress || 0)), block: self.mineBlock || 0,
+      },
     });
     updateLocalNavigation(state, self.x, self.z, now);
     if ((lastLocalHealth >= 0 && self.health < lastLocalHealth) || (self.hurtTicks || 0) > lastLocalHurtTicks) cameraShakeUntil = now + 260;
@@ -2561,12 +2570,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (sunHeight > -0.04 && sunHeight < 0.25) skyColor.lerp(new THREE.Color(0xffa064), horizonWarmth * (1 - Math.max(0, sunHeight) * 0.5));
     if (raining) skyColor.lerp(stormSky, storm ? 0.48 : 0.26);
     if (lightning) skyColor.lerp(lightningSky, 0.76);
-    let voxolithHostActive = isVoxolithRendering();
-    let voxolithTerrainPrimary = isVoxolithPrimaryRenderer();
     // Promotion is atomic: the WebGL scene is hidden only when the WebGPU host has a current,
     // validated full-scene frame. A merely initialized device, stale frame, or partial host must
     // never leave a transparent/black canvas behind.
-    let voxolithFullScenePrimary = voxolithHostActive && voxolithTerrainPrimary;
+    let voxolithFullScenePrimary = isVoxolithPrimaryRenderer();
     scene.background = voxolithFullScenePrimary ? null : skyColor;
     renderer.setClearColor(0x000000, voxolithFullScenePrimary ? 0 : 1);
     blockMaterial.colorWrite = !voxolithFullScenePrimary;
@@ -2632,7 +2639,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     } else {
       rainClock += dt * 0.45;
     }
-    crackMesh.visible = (self.mineProgress || 0) > 0 && (self.mineX ?? -1) >= 0 && (self.mineY ?? -1) >= 0 && (self.mineZ ?? -1) >= 0;
+    crackMesh.visible = (self.mineProgress || 0) > 0.015 && Number.isFinite(self.mineX) && Number.isFinite(self.mineY) && Number.isFinite(self.mineZ) && (self.mineY ?? -1) >= 0;
     if (crackMesh.visible) {
       crackMesh.position.set((self.mineX as number) + 0.5, (self.mineY as number) + 0.5, (self.mineZ as number) + 0.5);
       crackMaterial.opacity = 0.24 + 0.68 * Math.max(0, Math.min(1, self.mineProgress || 0));
@@ -2772,13 +2779,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         cameraForward: [voxolithCameraForward.x, voxolithCameraForward.y, voxolithCameraForward.z],
         cameraRight: [voxolithCameraRight.x, voxolithCameraRight.y, voxolithCameraRight.z],
         cameraUp: [voxolithCameraUp.x, voxolithCameraUp.y, voxolithCameraUp.z],
+        handSwing: handAction && now - lastHandSwingAt < 300
+          ? Math.max(0, Math.sin(Math.max(0, Math.min(1, (now - lastHandSwingAt) / 300)) * Math.PI)) : 0,
+        handHurt: localHurt,
       };
       setVoxolithCameraFrame(voxolithFrame);
       // setVoxolithCameraFrame() renders synchronously. Re-check AFTER it: if the fresh GPU
       // submission failed, restore WebGL's opaque sky and block writes in this very frame.
-      voxolithHostActive = isVoxolithRendering();
-      voxolithTerrainPrimary = isVoxolithPrimaryRenderer();
-      const nowPrimary = voxolithHostActive && voxolithTerrainPrimary;
+      const nowPrimary = isVoxolithPrimaryRenderer();
       if (nowPrimary !== voxolithFullScenePrimary) {
         voxolithFullScenePrimary = nowPrimary;
         scene.background = voxolithFullScenePrimary ? null : skyColor;

@@ -23,6 +23,8 @@ export type VoxolithEntitySnapshot = {
   criticalHits?: Array<{ eventId: number; x: number; y: number; z: number; time: number }>;
   breakEvents?: Array<{ id: number; block: number; x: number; y: number; z: number; time: number }>;
   fallingSand?: Array<{ x: number; y: number; z: number; progress: number; block?: number }>;
+  /** Live local block-mining state; lets non-Three renderers show the crack overlay before break. */
+  mining?: { x: number; y: number; z: number; progress: number; block: number };
 };
 export type VoxolithSnapshot = {
   protocolVersion: 2;
@@ -78,6 +80,9 @@ export type VoxolithCameraFrame = {
   cameraForward?: [number, number, number];
   cameraRight?: [number, number, number];
   cameraUp?: [number, number, number];
+  /** 0..1 first-person hand swing pulse for a compact view-space arm animation. */
+  handSwing?: number;
+  handHurt?: boolean;
 };
 export type VoxolithHost = {
   protocolVersion?: number;
@@ -92,14 +97,15 @@ export type VoxolithHost = {
   setFrame?: (frame: VoxolithCameraFrame) => void;
   /** Atlas from the exact Three.js block texture canvas; hosts copy it to GPU storage. */
   setTextureAtlas?: (source: CanvasImageSource) => void;
+  /** Procedural pixel-art mining-crack mask shared with the WebGL fallback. */
+  setMiningTexture?: (source: CanvasImageSource) => void;
   /** Fixed world-space cloud puffs as x,y,z,sx,sy,sz tuples (six floats each). */
   setClouds?: (clouds: Float32Array) => void;
   /** Fast per-frame entity stream; chunk snapshots remain revisioned and much less frequent. */
   setEntities?: (entities: VoxolithEntitySnapshot) => void;
   isRendering?: () => boolean;
-  /** True only when the host currently draws a complete scene (terrain plus the sky/entities
-   * it is responsible for) and the bridge has recent valid frame submissions. Partial previews
-   * must return false so Three.js keeps the textured scene visible. */
+  /** True after the host has drawn a complete validated scene and remains primary until an
+   * explicit disable, page hide, world-seed change or fatal GPU/device failure. */
   isPrimaryRenderer?: () => boolean;
   getStatus?: () => string;
   dispose?: () => void;
@@ -118,6 +124,7 @@ let registeredHost: VoxolithHost | null = null;
 let initializedHost: VoxolithHost | null = null;
 let lastHostError = '';
 let latestTextureAtlas: CanvasImageSource | null = null;
+let latestMiningTexture: CanvasImageSource | null = null;
 let latestCloudTransforms: Float32Array | null = null;
 let latestEntities: VoxolithEntitySnapshot | null = null;
 export function registerVoxolithHost(host: VoxolithHost | null): void {
@@ -125,6 +132,7 @@ export function registerVoxolithHost(host: VoxolithHost | null): void {
   if (initializedHost !== host) initializedHost = null;
   try {
     if (host && latestTextureAtlas) host.setTextureAtlas?.(latestTextureAtlas);
+    if (host && latestMiningTexture) host.setMiningTexture?.(latestMiningTexture);
     if (host && latestCloudTransforms) host.setClouds?.(latestCloudTransforms.slice());
     if (host && latestEntities) host.setEntities?.(latestEntities);
   } catch { /* optional Voxolith host must not block WebGL boot */ }
@@ -182,6 +190,10 @@ export function setVoxolithEnabled(enabled: boolean): void {
 export function setVoxolithTextureAtlas(source: CanvasImageSource): void {
   latestTextureAtlas = source;
   try { currentHost()?.setTextureAtlas?.(source); } catch (error) { lastHostError = error instanceof Error ? error.message : String(error); }
+}
+export function setVoxolithMiningTexture(source: CanvasImageSource): void {
+  latestMiningTexture = source;
+  try { currentHost()?.setMiningTexture?.(source); } catch (error) { lastHostError = error instanceof Error ? error.message : String(error); }
 }
 export function setVoxolithClouds(clouds: Float32Array): void {
   latestCloudTransforms = clouds.slice();

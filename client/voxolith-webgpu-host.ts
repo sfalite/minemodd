@@ -12,11 +12,12 @@ type ChunkRecord = VoxolithSnapshot['chunks'][number];
 type GpuChunk = { source: ChunkRecord; vertexBuffer: any | null; vertexCount: number; min: [number, number, number]; max: [number, number, number] };
 type GpuContext = {
   gpu: any; adapter: any; device: any; context: any; format: string; sceneFormat: string;
-  pipeline: any; skyPipeline: any; postPipeline: any;
-  uniformBuffer: any; bindGroup: any; skyBindGroup: any; postBindGroup: any | null;
-  depthTexture: any | null; sceneColorTexture: any | null; atlasTexture: any;
+  pipeline: any; handPipeline: any; skyPipeline: any; postPipeline: any;
+  uniformBuffer: any; bindGroup: any; handBindGroup: any | null; skyBindGroup: any; postBindGroup: any | null;
+  depthTexture: any | null; handDepthTexture: any | null; sceneColorTexture: any | null; atlasTexture: any; miningTexture: any;
   atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number;
   sceneBuffer: any | null; sceneBufferCapacity: number; sceneVertexCount: number;
+  handBuffer: any | null; handBufferCapacity: number; handVertexCount: number;
 };
 
 const SHADER = /* wgsl */ `
@@ -37,36 +38,81 @@ struct FrameUniforms {
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(0) @binding(1) var blockAtlas: texture_2d<f32>;
 @group(0) @binding(2) var blockSampler: sampler;
+@group(0) @binding(3) var miningCrackTexture: texture_2d<f32>;
 struct VertexOut {
   @builtin(position) position: vec4<f32>,
   @location(0) uv: vec2<f32>,
   @location(1) tint: vec3<f32>,
+  @location(2) worldPosition: vec3<f32>,
+  @location(3) materialFlags: f32,
 };
-@vertex fn vsMain(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) tint: vec3<f32>) -> VertexOut {
+@vertex fn vsMain(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) tint: vec3<f32>, @location(3) materialFlags: f32) -> VertexOut {
   var out: VertexOut;
   out.position = frame.viewProjection * vec4<f32>(position, 1.0);
   out.uv = uv;
   out.tint = tint;
+  out.worldPosition = position;
+  out.materialFlags = materialFlags;
   return out;
 }
-@fragment fn fsMain(@location(0) uv: vec2<f32>, @location(1) tint: vec3<f32>) -> @location(0) vec4<f32> {
+@fragment fn fsMain(@location(0) uv: vec2<f32>, @location(1) tint: vec3<f32>, @location(2) worldPosition: vec3<f32>, @location(3) materialFlags: f32) -> @location(0) vec4<f32> {
   let daylight = clamp(frame.skyAndDay.w, 0.0, 1.0);
+  let isCrack = uv.x <= -2.5;
   let isCloud = uv.x < 0.0 && uv.x > -1.5;
-  let isSolidTint = uv.x <= -1.5;
-  // Texture sampling is deliberately unconditional. uv also carries negative sentinel
-  // values for clouds and solid-tint entities; branching around textureSample on this
-  // per-fragment value violates WGSL's uniform-control-flow rule. An explicit mip level
-  // avoids implicit derivatives, and the sampled value is selected only after the call.
+  let isSolidTint = uv.x <= -1.5 && uv.x > -2.5;
+  // Always sample the atlas with an explicit level before applying per-fragment effects.
+  // This avoids implicit-derivative textureSample calls in non-uniform control flow.
   let safeUv = clamp(uv, vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0));
   let sampledAtlas = textureSampleLevel(blockAtlas, blockSampler, safeUv, 0.0).rgb;
+
+  // Mining overlay: uv.x is a sentinel, tint.r carries the local face U, tint.g is progress,
+  // and tint.b is a deterministic seed. Fragments outside the procedural crack branches are
+  // discarded so the original textured block remains visible between the cracks.
+  if (isCrack) {
+    let faceUv = vec2<f32>(clamp(tint.r, 0.0, 1.0), clamp(uv.y, 0.0, 1.0));
+    let progress = clamp(tint.g, 0.0, 1.0);
+    let sampledCracks = textureSampleLevel(miningCrackTexture, blockSampler, faceUv, 0.0);
+    let stageGate = fract(faceUv.x * 5.0 + faceUv.y * 3.0 + tint.b * 2.7);
+    let stageCoverage = 0.22 + progress * 0.78;
+    // Sample the exact pixel-art crack mask shared with Three.js. Reveal more branches as
+    // mining progresses; the bright inner stroke and dark outline remain visible on any block.
+    if (sampledCracks.a < 0.12 || stageGate > stageCoverage || progress <= 0.015) { discard; }
+    let inkLuma = dot(sampledCracks.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let crackColor = select(vec3<f32>(0.045, 0.035, 0.030), vec3<f32>(0.92, 0.90, 0.82), inkLuma > 0.42);
+    return vec4<f32>(crackColor, 1.0);
+  }
+
+  let texel = select(vec3<f32>(1.0, 1.0, 1.0), sampledAtlas, uv.x >= 0.0);
   let cloudTint = mix(vec3<f32>(0.42, 0.48, 0.58), vec3<f32>(1.0, 1.0, 1.0), clamp(daylight + 0.24, 0.0, 1.0));
-  var texel = select(vec3<f32>(1.0, 1.0, 1.0), sampledAtlas, uv.x >= 0.0);
-  texel = select(texel, cloudTint, isCloud);
+  let materialTexel = select(texel, cloudTint, isCloud);
   let normalLight = 0.22 + daylight * 0.78;
   let entityLight = 0.48 + daylight * 0.52;
   let cloudLight = 0.78 + daylight * 0.22;
   let light = select(select(normalLight, entityLight, isSolidTint), cloudLight, isCloud);
-  return vec4<f32>(texel * tint * light, 1.0);
+  var shaded = materialTexel * tint * light;
+
+  // Voxolith-inspired material roles: emissive blocks, animated water and lava heat shimmer.
+  if (materialFlags > 0.5 && materialFlags < 1.5) {
+    let warmPulse = 0.16 + 0.075 * sin(frame.cloudColorTime.w * 2.0 + worldPosition.x * 0.7 + worldPosition.z * 0.6);
+    shaded += vec3<f32>(warmPulse, warmPulse * 0.68, warmPulse * 0.34);
+  } else if (materialFlags > 1.5 && materialFlags < 2.5) {
+    let ripple = 0.5 + 0.5 * sin((worldPosition.x + worldPosition.z) * 4.8 + frame.cloudColorTime.w * 2.4);
+    let glintNoise = valueNoise2(worldPosition.xz * 0.72 + vec2<f32>(frame.cloudColorTime.w * 0.22, -frame.cloudColorTime.w * 0.16));
+    shaded = mix(shaded, vec3<f32>(0.07, 0.34, 0.61), 0.09 + ripple * 0.075);
+    shaded += vec3<f32>(0.09, 0.12, 0.13) * smoothstep(0.78, 0.94, glintNoise) * (0.4 + daylight * 0.6);
+  } else if (materialFlags > 2.5 && materialFlags < 3.5) {
+    let heat = 0.12 + 0.10 * (0.5 + 0.5 * sin(worldPosition.x * 4.0 + worldPosition.z * 5.0 + frame.cloudColorTime.w * 3.1));
+    shaded += vec3<f32>(heat, heat * 0.20, 0.025);
+  }
+
+  // Distance fog and storm haze blend far voxel surfaces into the same atmosphere as the sky.
+  let cameraDistance = length(worldPosition - frame.cameraPositionStorm.xyz);
+  let distanceFog = smoothstep(42.0, 132.0, cameraDistance);
+  let storm = clamp(frame.cameraPositionStorm.w, 0.0, 1.0);
+  let altitudeFade = clamp(1.0 - max(worldPosition.y - 36.0, 0.0) * 0.006, 0.62, 1.0);
+  let fogAmount = clamp(distanceFog * (0.07 + storm * 0.34) * altitudeFade, 0.0, 0.58);
+  shaded = mix(shaded, frame.skyHorizonCloud.xyz, fogAmount);
+  return vec4<f32>(shaded, 1.0);
 }
 `;
 
@@ -123,21 +169,39 @@ fn celestialDisc(rd: vec3<f32>, dir: vec3<f32>, radius: f32, cells: f32) -> f32 
   let qv = (floor(dot(rd, t2) / cell) + 0.5) * cell;
   return select(0.0, 1.0, qu * qu + qv * qv < radius * radius);
 }
-fn cloudAmount(rd: vec3<f32>) -> f32 {
-  let cloudCover = frame.skyHorizonCloud.w;
-  if (cloudCover <= 0.001) { return 0.0; }
-  let h = max(rd.y, 0.04);
-  var p = rd.xz / h * 2.0 + frame.viewportWind.zw * frame.cloudColorTime.w * 0.02;
-  var n = 0.0;
-  var amp = 0.55;
-  for (var i = 0; i < 3; i = i + 1) {
-    n += valueNoise2(p) * amp;
-    p = p * 2.03 + vec2<f32>(17.1, 9.3);
-    amp *= 0.5;
+fn fbmCloud(p0: vec2<f32>) -> f32 {
+  var p = p0;
+  var amplitude = 0.5;
+  var total = 0.0;
+  for (var octave = 0; octave < 4; octave = octave + 1) {
+    total += valueNoise2(p) * amplitude;
+    p = p * 2.02 + vec2<f32>(13.7, 7.9);
+    amplitude *= 0.5;
   }
-  let edge = 1.0 - cloudCover;
-  let cloud = smoothstep(edge * 0.9 - 0.05, edge * 0.9 + 0.25, n);
-  return max(cloud, smoothstep(0.75, 1.0, cloudCover));
+  return total / 0.9375;
+}
+fn cloudAmount(rd: vec3<f32>) -> f32 {
+  let cloudCover = clamp(frame.skyHorizonCloud.w, 0.0, 1.0);
+  if (cloudCover <= 0.001) { return 0.0; }
+  let h = max(rd.y, 0.055);
+  let time = frame.cloudColorTime.w;
+  let wind = frame.viewportWind.zw;
+  let projected = rd.xz / h;
+  // Wide cloud lobes plus a finer moving noise layer give the sky depth instead of one flat mask.
+  let basePosition = projected * 1.42 + wind * time * 0.20;
+  let broad = fbmCloud(basePosition);
+  let detail = valueNoise2(basePosition * 3.4 + vec2<f32>(time * 0.018, -time * 0.012));
+  let shaped = broad * 0.78 + detail * 0.22;
+  let threshold = mix(0.80, 0.41, cloudCover);
+  let mainLayer = smoothstep(threshold, threshold + 0.15, shaped);
+  // A higher cirrus sheet stays faint in clear weather and merges into the lower cloud deck in storms.
+  let cirrusPosition = projected * 4.4 + vec2<f32>(-wind.y, wind.x) * time * 0.13;
+  let cirrusNoise = fbmCloud(cirrusPosition + vec2<f32>(time * 0.009, 4.2));
+  let cirrus = smoothstep(0.69, 0.86, cirrusNoise) * (1.0 - cloudCover) * 0.16;
+  let midPosition = projected * 2.35 + vec2<f32>(wind.y, -wind.x) * time * 0.105 + vec2<f32>(7.3, 2.1);
+  let midNoise = fbmCloud(midPosition + vec2<f32>(time * 0.006, -time * 0.004));
+  let midLayer = smoothstep(mix(0.82, 0.54, cloudCover), mix(0.94, 0.70, cloudCover), midNoise) * 0.56;
+  return clamp(max(mainLayer, max(cirrus, midLayer)), 0.0, 1.0);
 }
 fn linearToSrgb(v: f32) -> f32 {
   let c = clamp(v, 0.0, 1.0);
@@ -159,7 +223,18 @@ fn linearToSrgb(v: f32) -> f32 {
     let q = floor(rd * 60.0);
     let h = fract(sin(dot(q, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
     let star = select(0.0, 1.0, h > 0.992);
-    col += vec3<f32>(0.9, 0.92, 1.0) * star * night * clear;
+    let twinkle = 0.72 + 0.28 * sin(frame.cloudColorTime.w * 2.3 + h * 19.0);
+    col += vec3<f32>(0.9, 0.92, 1.0) * star * twinkle * night * clear;
+    // A restrained aurora-like band adds depth to clear night skies without changing game lighting.
+    let auroraCenter = 0.22 + 0.085 * sin(rd.x * 8.0 + frame.cloudColorTime.w * 0.07) + 0.035 * sin(rd.z * 16.0 - frame.cloudColorTime.w * 0.045);
+    let auroraBand = 1.0 - smoothstep(0.008, 0.075, abs(rd.y - auroraCenter));
+    let auroraNoise = valueNoise2(rd.xz * 12.0 + vec2<f32>(frame.cloudColorTime.w * 0.018, -frame.cloudColorTime.w * 0.012));
+    col += vec3<f32>(0.08, 0.38, 0.27) * auroraBand * auroraNoise * night * clear * 0.22;
+  }
+  if (night > 0.05) {
+    let milkyBand = exp(-abs(rd.y + 0.12 + 0.10 * sin(rd.x * 3.0)) * 9.0);
+    let nebula = fbmCloud(rd.xz * 5.0 + vec2<f32>(frame.cloudColorTime.w * 0.001, 3.6));
+    col += vec3<f32>(0.20, 0.25, 0.42) * milkyBand * nebula * night * clear * 0.09;
   }
   let sunDir = frame.sunDirIntensity.xyz;
   let sunIntensity = clamp(frame.sunDirIntensity.w, 0.0, 1.0);
@@ -173,9 +248,24 @@ fn linearToSrgb(v: f32) -> f32 {
     col += frame.moonColorIntensity.xyz * pow(max(dot(rd, normalize(moonDir)), 0.0), 60.0) * moonIntensity * 0.3 * clear;
     col = mix(col, frame.moonColorIntensity.xyz, celestialDisc(rd, moonDir, 0.08, 4.0) * moonIntensity * clear);
   }
+  // Soft low-angle scattering, a broad sun halo and warm sunset spill complement the Voxolith-style
+  // classic sky without relying on a sphere that can pop out at steep camera angles.
+  let horizonBand = 1.0 - smoothstep(0.02, 0.48, abs(rd.y));
+  col = mix(col, frame.skyHorizonCloud.xyz, horizonBand * 0.34);
+  let broadSunHalo = pow(max(dot(rd, normalize(sunDir)), 0.0), 7.0) * sunIntensity;
+  col += frame.sunColorIntensity.xyz * broadSunHalo * (0.10 + horizonBand * 0.08);
+  let sunFacingForRays = max(dot(rd, normalize(sunDir)), 0.0);
+  let rayNoise = 0.78 + valueNoise2(rd.xz * 18.0 + vec2<f32>(frame.cloudColorTime.w * 0.007, 1.3)) * 0.22;
+  let sunRays = pow(sunFacingForRays, 18.0) * sunIntensity * cloudCover * rayNoise * (1.0 - night) * 0.05;
+  col += frame.sunColorIntensity.xyz * sunRays;
+  let moonHalo = pow(max(dot(rd, normalize(moonDir)), 0.0), 5.0) * moonIntensity * 0.045 * night;
+  col += frame.moonColorIntensity.xyz * moonHalo;
   if (cloud > 0.0) {
-    let lit = 0.85 + 0.25 * max(dot(rd, normalize(sunDir)), 0.0) * sunIntensity;
-    col = mix(col, frame.cloudColorTime.xyz * lit, cloud * smoothstep(-0.02, 0.12, rd.y));
+    let sunFacing = max(dot(rd, normalize(sunDir)), 0.0);
+    let lit = 0.78 + 0.32 * sunFacing * sunIntensity;
+    let silverEdge = pow(sunFacing, 5.0) * sunIntensity * 0.10;
+    let cloudLit = frame.cloudColorTime.xyz * lit + vec3<f32>(silverEdge);
+    col = mix(col, cloudLit, cloud * smoothstep(-0.02, 0.12, rd.y));
   }
   // Storm haze lowers saturation/brightness while retaining a readable horizon.
   col = mix(col, vec3<f32>(0.30, 0.37, 0.46), clamp(frame.cameraPositionStorm.w, 0.0, 1.0) * 0.20);
@@ -267,6 +357,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   setEnabled: (enabled: boolean) => void;
   setVisible: (visible: boolean) => void;
   setFrame: (frame: VoxolithCameraFrame) => void;
+  setMiningTexture: (source: CanvasImageSource) => void;
   isRendering: () => boolean;
   isPrimaryRenderer: () => boolean;
   getStatus: () => string;
@@ -311,8 +402,13 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   // Once real terrain has been drawn, keep the WebGPU canvas alive when the camera
   // points at the sky; a frame with no visible chunk is not a render failure.
   let terrainEverValidated = false;
+  // Once the GPU canvas wins a validated promotion, keep it primary through temporary chunk
+  // rebuilds and short stalls. The previous logic reset its freshness timer on every pending
+  // chunk, repeatedly revealing Three.js and then promoting WebGPU again.
+  let primaryLatched = false;
   const visibleChunksToDraw: GpuChunk[] = [];
   let atlasSource: CanvasImageSource | null = null;
+  let miningTextureSource: CanvasImageSource | null = null;
   let cloudTransforms: Float32Array | null = null;
   let currentEntities: VoxolithEntitySnapshot | null = null;
 
@@ -324,16 +420,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   }
 
   function updateCanvasVisibility(): void {
-    // Never cover the proven WebGL terrain until WebGPU has a real atlas and has
-    // successfully submitted at least one visible, non-empty terrain chunk. Merely
-    // owning empty GPU buffers used to make the scene transparent and appear black.
-    const frameFresh = lastSubmittedFrame > 0 && performance.now() - lastSubmittedFrame < 600;
-    // A valid scene frame includes sky/cloud/celestial geometry even if the camera currently
-    // points above the loaded terrain. Do not make the sky vanish just because zero chunks
-    // intersect the current view frustum.
-    const show = enabled && pageVisible && ready && atlasUploaded && !!gpu?.sceneColorTexture && !!gpu?.depthTexture && !!gpu?.postBindGroup &&
-      terrainEverValidated && hasTerrainGeometry() &&
-      consecutiveValidFrames >= 3 && lastSubmittedFrame > 0 && frameFresh && !failed;
+    // Promotion is stable: once we have three validated full-scene frames, transient camera
+    // culling, a chunk remesh, or one delayed queue completion must not swap renderers every few
+    // frames. Fatal GPU errors, explicit disable and device loss still clear primaryLatched.
+    const show = primaryLatched && enabled && pageVisible && ready && atlasUploaded &&
+      !!gpu?.sceneColorTexture && !!gpu?.depthTexture && !!gpu?.handDepthTexture && !!gpu?.postBindGroup && !failed;
     canvas.style.display = show ? 'block' : 'none';
   }
 
@@ -445,15 +536,34 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           label: 'Moddcraft textured Voxolith-compatible voxel terrain',
           layout: 'auto',
           vertex: { module: shader, entryPoint: 'vsMain', buffers: [{
-            arrayStride: 32,
+            arrayStride: 36,
             attributes: [
               { shaderLocation: 0, offset: 0, format: 'float32x3' },
               { shaderLocation: 1, offset: 12, format: 'float32x2' },
               { shaderLocation: 2, offset: 20, format: 'float32x3' },
+              { shaderLocation: 3, offset: 32, format: 'float32' },
             ],
           }] },
           fragment: { module: shader, entryPoint: 'fsMain', targets: [{ format: sceneFormat }] },
           primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        });
+        const handPipeline = await device.createRenderPipelineAsync({
+          label: 'Moddcraft first-person voxel hand and held-item overlay',
+          layout: 'auto',
+          vertex: { module: shader, entryPoint: 'vsMain', buffers: [{
+            arrayStride: 36,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: 'float32x3' },
+              { shaderLocation: 1, offset: 12, format: 'float32x2' },
+              { shaderLocation: 2, offset: 20, format: 'float32x3' },
+              { shaderLocation: 3, offset: 32, format: 'float32' },
+            ],
+          }] },
+          fragment: { module: shader, entryPoint: 'fsMain', targets: [{ format: sceneFormat }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          // A separate depth target lets view-model geometry depth-test against itself but not
+          // against world blocks, so the hand never disappears into a close wall or terrain face.
           depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
         });
         const skyPipeline = await device.createRenderPipelineAsync({
@@ -474,18 +584,23 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         let atlasTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST
         device.queue.writeTexture({ texture: atlasTexture }, new Uint8Array([190, 190, 190, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
         const atlasSampler = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
-        const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+        const miningTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 });
+        device.queue.writeTexture({ texture: miningTexture }, new Uint8Array([255, 255, 255, 0]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
+        const bindEntries = [
           { binding: 0, resource: { buffer: uniformBuffer } },
           { binding: 1, resource: atlasTexture.createView() },
           { binding: 2, resource: atlasSampler },
-        ] });
+          { binding: 3, resource: miningTexture.createView() },
+        ];
+        const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: bindEntries });
+        const handBindGroup = device.createBindGroup({ layout: handPipeline.getBindGroupLayout(0), entries: bindEntries });
         const skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: uniformBuffer } },
         ] });
-        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, skyPipeline, postPipeline, uniformBuffer, bindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, sceneColorTexture: null, atlasTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0 };
+        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, skyPipeline, postPipeline, uniformBuffer, bindGroup, handBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0 };
         device.addEventListener?.('uncapturederror', (event: any) => {
           if (gpu?.device !== device || !enabled) return;
-          failed = true; ready = false; renderGeneration++;
+          failed = true; ready = false; primaryLatched = false; renderGeneration++;
           lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
           const message = event?.error?.message || 'uncaptured WebGPU validation error';
           initMessage = `WebGPU error; restored Three.js/WebGL fallback (${message}).`;
@@ -493,10 +608,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           updateCanvasVisibility();
         });
         if (atlasSource) uploadTextureAtlas(atlasSource);
+        if (miningTextureSource) uploadMiningTexture(miningTextureSource);
         if (cloudTransforms) uploadCloudGeometry(cloudTransforms);
         if (currentEntities && frame) uploadSceneGeometry(currentEntities, frame);
         device.lost?.then(() => {
-          failed = true; ready = false; devicePromise = null; consecutiveValidFrames = 0; lastSubmittedFrame = 0; renderGeneration++;
+          failed = true; ready = false; devicePromise = null; primaryLatched = false; consecutiveValidFrames = 0; lastSubmittedFrame = 0; renderGeneration++;
           initMessage = 'WebGPU device was lost; use Three.js/WebGL or press F8 to retry.';
           disposeGpuBuffers(); updateCanvasVisibility();
         }).catch(() => undefined);
@@ -517,7 +633,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       } catch (error) {
         if (gpu?.device === candidateDevice) gpu = null;
         try { candidateDevice?.destroy?.(); } catch { /* Best-effort cleanup after partial initialization. */ }
-        failed = true; ready = false;
+        failed = true; ready = false; primaryLatched = false;
+        lastSubmittedFrame = 0; consecutiveValidFrames = 0;
         initMessage = `WebGPU unavailable (${error instanceof Error ? error.message : String(error)}); Three.js/WebGL remains active.`;
         console.warn('Moddcraft WebGPU initialization failed:', initMessage);
         // A manual F8 retry may succeed after a browser/device transient failure.
@@ -536,11 +653,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     lastVisibleChunkDrawCount = 0;
     lastVisibleVertexCount = 0;
     if (gpu?.depthTexture) gpu.depthTexture.destroy?.();
+    if (gpu?.handDepthTexture) gpu.handDepthTexture.destroy?.();
     if (gpu?.sceneColorTexture) gpu.sceneColorTexture.destroy?.();
     if (gpu?.atlasTexture) gpu.atlasTexture.destroy?.();
+    if (gpu?.miningTexture) gpu.miningTexture.destroy?.();
+    if (gpu?.handBuffer) gpu.handBuffer.destroy?.();
     if (gpu?.cloudBuffer) gpu.cloudBuffer.destroy?.();
     if (gpu?.sceneBuffer) gpu.sceneBuffer.destroy?.();
-    gpu = gpu ? { ...gpu, depthTexture: null, sceneColorTexture: null, postBindGroup: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0 } : null;
+    gpu = gpu ? { ...gpu, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, postBindGroup: null, handBindGroup: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0 } : null;
     // Crucial after device loss: same-size canvases must still recreate GPU attachments.
     resizeKey = '';
   }
@@ -556,14 +676,18 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       // Outstanding submissions reference the old offscreen/depth attachments. Ignore their
       // completion callbacks and require three fresh frames at the new viewport size.
       renderGeneration++;
-      lastSubmittedFrame = 0;
-      consecutiveValidFrames = 0;
+      if (!primaryLatched) {
+        lastSubmittedFrame = 0;
+        consecutiveValidFrames = 0;
+      }
     }
     resizeKey = key;
     canvas.width = width; canvas.height = height;
     if (gpu.depthTexture) gpu.depthTexture.destroy?.();
+    if (gpu.handDepthTexture) gpu.handDepthTexture.destroy?.();
     if (gpu.sceneColorTexture) gpu.sceneColorTexture.destroy?.();
     gpu.depthTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'depth24plus', usage: 0x10 }); // RENDER_ATTACHMENT
+    gpu.handDepthTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'depth24plus', usage: 0x10 }); // isolated view-model depth
     gpu.sceneColorTexture = gpu.device.createTexture({
       label: 'Moddcraft WebGPU scene colour', size: { width, height, depthOrArrayLayers: 1 },
       format: gpu.sceneFormat, usage: 0x10 | 0x04 | 0x02,
@@ -575,11 +699,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function rebuildBindGroup(): void {
     if (!gpu) return;
-    gpu.bindGroup = gpu.device.createBindGroup({ layout: gpu.pipeline.getBindGroupLayout(0), entries: [
+    const entries = [
       { binding: 0, resource: { buffer: gpu.uniformBuffer } },
       { binding: 1, resource: gpu.atlasTexture.createView() },
       { binding: 2, resource: gpu.atlasSampler },
-    ] });
+      { binding: 3, resource: gpu.miningTexture.createView() },
+    ];
+    gpu.bindGroup = gpu.device.createBindGroup({ layout: gpu.pipeline.getBindGroupLayout(0), entries });
+    gpu.handBindGroup = gpu.device.createBindGroup({ layout: gpu.handPipeline.getBindGroupLayout(0), entries });
   }
 
   function uploadTextureAtlas(source: CanvasImageSource): void {
@@ -588,7 +715,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const width = Math.max(1, Math.floor(Number(anySource.width) || Number(anySource.videoWidth) || 1));
     const height = Math.max(1, Math.floor(Number(anySource.height) || Number(anySource.videoHeight) || 1));
     if (width <= 1 || height <= 1) {
-      atlasUploaded = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0; updateCanvasVisibility(); return;
+      if (!atlasUploaded) { lastSubmittedFrame = 0; consecutiveValidFrames = 0; }
+      updateCanvasVisibility(); return;
     }
     try {
       const nextTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST; required by Dawn's external-image upload path
@@ -601,9 +729,31 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       initMessage = `WebGPU atlas loaded (${width}×${height}); waiting for visible terrain.`;
       updateCanvasVisibility();
     } catch (error) {
-      atlasUploaded = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0;
-      initMessage = `WebGPU texture upload failed; Three.js/WebGL remains active (${error instanceof Error ? error.message : String(error)}).`;
+      if (!primaryLatched) { atlasUploaded = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0; }
+      initMessage = `WebGPU texture upload failed${primaryLatched ? '; keeping the last valid WebGPU frame' : '; Three.js/WebGL remains active'} (${error instanceof Error ? error.message : String(error)}).`;
       updateCanvasVisibility();
+    }
+  }
+
+  function uploadMiningTexture(source: CanvasImageSource): void {
+    if (!gpu) return;
+    const anySource = source as any;
+    const width = Math.max(1, Math.floor(Number(anySource.width) || Number(anySource.videoWidth) || 1));
+    const height = Math.max(1, Math.floor(Number(anySource.height) || Number(anySource.videoHeight) || 1));
+    if (width <= 1 || height <= 1) return;
+    try {
+      const nextTexture = gpu.device.createTexture({
+        label: 'Moddcraft pixel-art block mining overlay', size: { width, height, depthOrArrayLayers: 1 },
+        format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02,
+      });
+      gpu.device.queue.copyExternalImageToTexture({ source: anySource }, { texture: nextTexture }, { width, height, depthOrArrayLayers: 1 });
+      const previous = gpu.miningTexture;
+      gpu.miningTexture = nextTexture;
+      rebuildBindGroup();
+      previous?.destroy?.();
+    } catch (error) {
+      initMessage = `WebGPU mining overlay texture upload failed; procedural fallback remains available (${error instanceof Error ? error.message : String(error)}).`;
+      console.warn('Moddcraft: mining texture upload failed', error);
     }
   }
 
@@ -623,7 +773,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         for (const corner of cornerOrder) {
           const point = face.p[corner];
           values.push(x + (point[0] - 0.5) * sx, y + (point[1] - 0.5) * sy, z + (point[2] - 0.5) * sz,
-            -1, -1, face.shade * 0.96, face.shade * 0.98, face.shade);
+            -1, -1, face.shade * 0.96, face.shade * 0.98, face.shade, 0);
         }
       }
     }
@@ -632,11 +782,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     if (nextBuffer) gpu.device.queue.writeBuffer(nextBuffer, 0, data);
     if (gpu.cloudBuffer) gpu.cloudBuffer.destroy?.();
     gpu.cloudBuffer = nextBuffer;
-    gpu.cloudVertexCount = data.length / 8;
+    gpu.cloudVertexCount = data.length / 9;
   }
 
-  function pushVertex(values: number[], p: readonly number[], uv: readonly number[], tint: readonly number[]): void {
-    values.push(p[0], p[1], p[2], uv[0], uv[1], tint[0], tint[1], tint[2]);
+  function pushVertex(values: number[], p: readonly number[], uv: readonly number[], tint: readonly number[], materialFlags = 0): void {
+    values.push(p[0], p[1], p[2], uv[0], uv[1], tint[0], tint[1], tint[2], materialFlags);
   }
 
   function appendQuad(values: number[], points: readonly (readonly number[])[], tint: readonly number[], uv: readonly number[] = [-2, -2]): void {
@@ -663,6 +813,64 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
   }
 
+  /** Box positioned relative to the camera basis, used for a stable first-person arm/tool. */
+  function appendViewBox(
+    values: number[], currentFrame: VoxolithCameraFrame, centerView: readonly [number, number, number],
+    size: readonly [number, number, number], color: readonly [number, number, number], tileId: number | null = null,
+  ): void {
+    const cam = currentFrame.cameraPosition;
+    const right = currentFrame.cameraRight || [1, 0, 0];
+    const up = currentFrame.cameraUp || [0, 1, 0];
+    const forward = currentFrame.cameraForward || [0, 0, -1];
+    const center: [number, number, number] = [
+      cam[0] + right[0] * centerView[0] + up[0] * centerView[1] + forward[0] * centerView[2],
+      cam[1] + right[1] * centerView[0] + up[1] * centerView[1] + forward[1] * centerView[2],
+      cam[2] + right[2] * centerView[0] + up[2] * centerView[1] + forward[2] * centerView[2],
+    ];
+    for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
+      const face = FACE_DATA[faceIndex];
+      for (const corner of TRIANGLE_CORNERS) {
+        const point = face.p[corner];
+        const lx = (point[0] - 0.5) * size[0];
+        const ly = (point[1] - 0.5) * size[1];
+        const lz = (point[2] - 0.5) * size[2];
+        const world: [number, number, number] = [
+          center[0] + right[0] * lx + up[0] * ly + forward[0] * lz,
+          center[1] + right[1] * lx + up[1] * ly + forward[1] * lz,
+          center[2] + right[2] * lx + up[2] * ly + forward[2] * lz,
+        ];
+        const uv = tileId === null ? [-2, -2] as const : atlasUvForFace(tileForBlock(tileId, faceIndex), point, faceIndex);
+        pushVertex(values, world, uv, [color[0] * face.shade, color[1] * face.shade, color[2] * face.shade]);
+      }
+    }
+  }
+
+  /** Procedural cracked overlay; each face uses local face UVs and a mining-progress stage. */
+  function appendCrackCube(values: number[], mining: NonNullable<VoxolithEntitySnapshot['mining']>): void {
+    const progress = Math.max(0, Math.min(1, mining.progress));
+    if (progress <= 0.015 || mining.y < 0 || ![mining.x, mining.y, mining.z, progress].every(Number.isFinite)) return;
+    const center: [number, number, number] = [mining.x + 0.5, mining.y + 0.5, mining.z + 0.5];
+    const size = 1.014;
+    const seed = hash01((mining.block || 1) * 47.73 + mining.x * 3.17 + mining.y * 5.31 + mining.z * 7.13);
+    for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
+      const face = FACE_DATA[faceIndex];
+      for (const corner of TRIANGLE_CORNERS) {
+        const point = face.p[corner];
+        const world: [number, number, number] = [
+          center[0] + (point[0] - 0.5) * size,
+          center[1] + (point[1] - 0.5) * size,
+          center[2] + (point[2] - 0.5) * size,
+        ];
+        let u: number, v: number;
+        if (faceIndex <= 1) { u = point[2]; v = point[1]; }
+        else if (faceIndex <= 3) { u = point[0]; v = point[2]; }
+        else { u = point[0]; v = point[1]; }
+        // UV.x=-3 reserves this primitive for the WGSL crack function. tint packs U/progress/seed.
+        pushVertex(values, world, [-3, v], [u, progress, seed]);
+      }
+    }
+  }
+
   function appendBillboard(values: number[], center: readonly [number, number, number], halfSize: number,
     right: readonly number[], up: readonly number[], color: readonly [number, number, number]): void {
     const points: [number, number, number][] = [];
@@ -682,7 +890,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return (n >>> 0) / 4294967296;
   }
 
-  function buildSceneVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): Float32Array {
+  function buildSceneVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame, handValues: number[]): Float32Array {
     const values: number[] = [];
     const cam = currentFrame.cameraPosition;
     const right = currentFrame.cameraRight || [1, 0, 0];
@@ -702,17 +910,35 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.86, 0.67, 0.51];
       const pants: [number, number, number] = hurt ? [0.9, 0.12, 0.12] : [0.19, 0.28, 0.42];
       if (player.isLocal && !currentFrame.thirdPerson) {
-        // First-person arm and held object are also rendered in the WebGPU scene.
-        const armCenter: [number, number, number] = [cam[0] + forward[0] * 0.86 + right[0] * 0.40 + up[0] * -0.32,
-          cam[1] + forward[1] * 0.86 + right[1] * 0.40 + up[1] * -0.32,
-          cam[2] + forward[2] * 0.86 + right[2] * 0.40 + up[2] * -0.32];
-        appendBox(values, armCenter, [0.18, 0.42, 0.18], cameraYaw, skin);
+        // Articulated first-person sleeve, cuff, palm, thumb and fingers follow camera pitch/yaw
+        // exactly. This was previously a single world-up box, which looked detached in Voxolith.
+        const swing = Math.max(0, Math.min(1, currentFrame.handSwing || 0));
+        const pull = swing * 0.105;
+        const handSkin: [number, number, number] = (currentFrame.handHurt || hurt) ? [1.0, 0.25, 0.21] : [0.82, 0.59, 0.43];
+        const sleeve: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.82, 0.20, 0.18] : [0.22, 0.43, 0.67];
+        const cuff: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.48, 0.12, 0.12] : [0.12, 0.25, 0.42];
+        appendViewBox(handValues, currentFrame, [0.405, -0.385 - pull * 0.55, 0.76 - pull * 0.55], [0.285, 0.38, 0.27], sleeve);
+        appendViewBox(handValues, currentFrame, [0.405, -0.575 - pull * 0.62, 0.82 - pull * 0.55], [0.292, 0.085, 0.282], cuff);
+        appendViewBox(handValues, currentFrame, [0.405, -0.553 - pull * 0.62, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.33, 0.55, 0.75]);
+        appendViewBox(handValues, currentFrame, [0.405, -0.665 - pull * 0.72, 0.91 - pull * 0.68], [0.215, 0.17, 0.19], handSkin);
+        // Knuckle ridge and a clearer thumb pad give the blocky hand more shape without costly meshes.
+        appendViewBox(handValues, currentFrame, [0.405, -0.626 - pull * 0.72, 0.958 - pull * 0.68], [0.175, 0.050, 0.035], [handSkin[0] * 0.92, handSkin[1] * 0.92, handSkin[2] * 0.92]);
+        appendViewBox(handValues, currentFrame, [0.287, -0.634 - pull * 0.70, 0.88 - pull * 0.65], [0.082, 0.135, 0.125], handSkin);
+        for (let finger = 0; finger < 4; finger++) {
+          const x = 0.326 + finger * 0.052;
+          const y = -0.735 - (finger === 1 || finger === 2 ? 0.008 : 0) - pull * 0.72;
+          const z = 0.925 - pull * 0.68;
+          appendViewBox(handValues, currentFrame, [x, y, z], [0.046, 0.085, 0.115], handSkin);
+          appendViewBox(handValues, currentFrame, [x, y - 0.006, z + 0.034], [0.034, 0.026, 0.018], [Math.min(1, handSkin[0] + 0.12), Math.min(1, handSkin[1] + 0.10), Math.min(1, handSkin[2] + 0.08)]);
+        }
         if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
-          const itemCenter: [number, number, number] = [cam[0] + forward[0] * 0.92 + right[0] * 0.28 + up[0] * -0.21,
-            cam[1] + forward[1] * 0.92 + right[1] * 0.28 + up[1] * -0.21,
-            cam[2] + forward[2] * 0.92 + right[2] * 0.28 + up[2] * -0.21];
-          if (player.heldItem <= 167) appendBox(values, itemCenter, [0.24, 0.24, 0.24], cameraYaw, [1, 1, 1], player.heldItem);
-          else appendBox(values, itemCenter, [0.11, 0.48, 0.11], cameraYaw, [0.75, 0.76, 0.78]);
+          if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162].includes(player.heldItem)) {
+            appendViewBox(handValues, currentFrame, [0.355, -0.505 - pull * 0.45, 0.84 - pull * 0.8], [0.19, 0.19, 0.19], [1, 1, 1], player.heldItem);
+          } else {
+            // A readable stylised tool silhouette: wooden handle and a contrasting head.
+            appendViewBox(handValues, currentFrame, [0.35, -0.50 - pull * 0.50, 0.89 - pull * 0.72], [0.055, 0.31, 0.055], [0.49, 0.30, 0.15]);
+            appendViewBox(handValues, currentFrame, [0.35, -0.365 - pull * 0.50, 0.90 - pull * 0.72], [0.19, 0.085, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.59, 0.66, 0.70]);
+          }
         }
         continue;
       }
@@ -802,6 +1028,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       }
     }
 
+    // Unlike the old Three.js-only overlay, this procedural crack cube is part of the WebGPU
+    // scene stream and updates with local mining progress before the block is destroyed.
+    if (entities.mining) appendCrackCube(values, entities.mining);
+
     // GPU rain uses deterministic world-space streaks and block-height checks, so the GPU
     // viewport still has precipitation when it covers the Three.js canvas.
     if (currentFrame.raining) {
@@ -833,7 +1063,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function uploadSceneGeometry(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): void {
     if (!gpu) return;
-    const data = buildSceneVertices(entities, currentFrame);
+    const handValues: number[] = [];
+    const data = buildSceneVertices(entities, currentFrame, handValues);
     const bytes = Math.max(4, data.byteLength);
     if (!gpu.sceneBuffer || gpu.sceneBufferCapacity < bytes) {
       const old = gpu.sceneBuffer;
@@ -844,7 +1075,19 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       old?.destroy?.();
     }
     if (data.length) gpu.device.queue.writeBuffer(gpu.sceneBuffer, 0, data);
-    gpu.sceneVertexCount = data.length / 8;
+    gpu.sceneVertexCount = data.length / 9;
+    const handData = new Float32Array(handValues);
+    const handBytes = Math.max(4, handData.byteLength);
+    if (!gpu.handBuffer || gpu.handBufferCapacity < handBytes) {
+      const old = gpu.handBuffer;
+      let capacity = Math.max(4096, gpu.handBufferCapacity || 0);
+      while (capacity < handBytes) capacity *= 2;
+      gpu.handBuffer = gpu.device.createBuffer({ size: capacity, usage: 0x20 | 0x08 }); // VERTEX | COPY_DST
+      gpu.handBufferCapacity = capacity;
+      old?.destroy?.();
+    }
+    if (handData.length) gpu.device.queue.writeBuffer(gpu.handBuffer, 0, handData);
+    gpu.handVertexCount = handData.length / 9;
   }
 
   function tileForBlock(id: number, faceIndex: number): number {
@@ -900,6 +1143,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           const currentIsWater = isWaterBlockId(id);
           const currentWaterFill = waterFillForId(id);
           const isLava = id === 88 || id === 89;
+          const isEmissive = id === 45 || id === 77 || id === 151 || id === 159;
+          const materialFlags = currentIsWater ? 2 : isLava ? 3 : isEmissive ? 1 : 0;
           const tint: [number, number, number] = currentIsWater ? [0.53, 0.78, 1.0] : isLava ? [1.0, 0.64, 0.36] : [1, 1, 1];
           for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
             const face = FACE_DATA[faceIndex];
@@ -943,7 +1188,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             for (const corner of TRIANGLE_CORNERS) {
               const point = worldPoints[corner];
               const uv = atlasUvForFace(tile, face.p[corner], faceIndex);
-              values.push(point[0], point[1], point[2], uv[0], uv[1], tint[0] * face.shade, tint[1] * face.shade, tint[2] * face.shade);
+              pushVertex(values, point, uv, [tint[0] * face.shade, tint[1] * face.shade, tint[2] * face.shade], materialFlags);
             }
           }
         }
@@ -968,7 +1213,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       vertexBuffer = gpu.device.createBuffer({ size: Math.max(4, Math.ceil(vertices.byteLength / 4) * 4), usage: 0x20 | 0x08 }); // VERTEX | COPY_DST
       gpu.device.queue.writeBuffer(vertexBuffer, 0, vertices);
     }
-    gpuChunks.set(key, { source, vertexBuffer, vertexCount: vertices.length / 8, min: [source.cx * (snapshot.chunkSize), 0, source.cz * snapshot.chunkSize], max: [(source.cx + 1) * snapshot.chunkSize, snapshot.worldHeight, (source.cz + 1) * snapshot.chunkSize] });
+    gpuChunks.set(key, { source, vertexBuffer, vertexCount: vertices.length / 9, min: [source.cx * (snapshot.chunkSize), 0, source.cz * snapshot.chunkSize], max: [(source.cx + 1) * snapshot.chunkSize, snapshot.worldHeight, (source.cz + 1) * snapshot.chunkSize] });
     updateCanvasVisibility();
   }
 
@@ -981,7 +1226,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       // Keep each idle task bounded; a snapshot can contain many chunks around the player.
       while (dirtyQueue.length && built < 2 && (built === 0 || !deadline || deadline.timeRemaining() > 3)) {
         const key = dirtyQueue.shift()!; dirtySet.delete(key);
-        try { buildOneChunk(key); } catch (error) { failed = true; initMessage = `WebGPU chunk build failed: ${error instanceof Error ? error.message : String(error)}`; updateCanvasVisibility(); return; }
+        try { buildOneChunk(key); } catch (error) { failed = true; primaryLatched = false; initMessage = `WebGPU chunk build failed: ${error instanceof Error ? error.message : String(error)}`; updateCanvasVisibility(); return; }
         built++;
       }
       if (dirtyQueue.length) scheduleBuildPump();
@@ -1038,18 +1283,25 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   function renderFrame(): void {
     let validationScopeOpen = false;
     if (!gpu || !frame || !snapshot || !enabled || !pageVisible || failed || !atlasUploaded) {
-      renderGeneration++;
-      lastSubmittedFrame = 0; consecutiveValidFrames = 0;
-      lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+      // Do not invalidate already completed work on every temporarily unavailable frame. A real
+      // fatal error/disable clears the latch in its owner; visibility itself already hides the
+      // canvas when the tab or feature is explicitly disabled.
+      if (!primaryLatched) {
+        renderGeneration++;
+        lastSubmittedFrame = 0; consecutiveValidFrames = 0;
+        lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+      }
       updateCanvasVisibility(); return;
     }
     // Validate the camera data before touching the WebGPU canvas. A malformed matrix or
     // an empty snapshot must leave Three.js/WebGL responsible for the visible terrain.
     if (frame.viewProjection.length < 16 || !Array.from(frame.viewProjection).every(Number.isFinite) ||
         !frame.sky.every(Number.isFinite) || !Number.isFinite(frame.daylight)) {
-      renderGeneration++;
-      lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
-      initMessage = 'WebGPU is waiting for a valid camera frame; Three.js/WebGL terrain remains active.';
+      if (!primaryLatched) {
+        renderGeneration++;
+        lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+      }
+      initMessage = 'WebGPU is waiting for a valid camera frame; keeping the last validated renderer state.';
       updateCanvasVisibility(); return;
     }
     try {
@@ -1102,18 +1354,24 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const visibleTerrainReady = hasVisibleTerrain && !visibleChunkPending;
       const validatedSkyOnlyFrame = !hasVisibleTerrain && !visibleChunkPending && skyOnlyView && terrainEverValidated;
       if (!visibleTerrainReady && !validatedSkyOnlyFrame) {
-        renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0;
-        lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
-        initMessage = visibleChunkPending
-          ? 'Waiting for all camera-visible WebGPU chunks; Three.js/WebGL remains visible to prevent terrain gaps.'
-          : 'No complete camera-visible WebGPU terrain yet; Three.js/WebGL remains visible.';
+        if (!primaryLatched) {
+          renderGeneration++;
+          lastSubmittedFrame = 0; consecutiveValidFrames = 0;
+          lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+        }
+        initMessage = primaryLatched
+          ? (visibleChunkPending ? 'WebGPU remains primary while nearby chunks rebuild; retaining the last completed scene.' : 'WebGPU remains primary; retaining the last completed scene for this camera view.')
+          : (visibleChunkPending
+            ? 'Waiting for all camera-visible WebGPU chunks; Three.js/WebGL remains visible to prevent terrain gaps.'
+            : 'No complete camera-visible WebGPU terrain yet; Three.js/WebGL remains visible.');
         if (visibleSources > 0 || visibleChunkPending) scheduleBuildPump();
         updateCanvasVisibility(); return;
       }
       if (visibleChunkPending) scheduleBuildPump();
-      if (!gpu.sceneColorTexture || !gpu.depthTexture || !gpu.postBindGroup) {
-        initMessage = 'WebGPU attachments are rebuilding; Three.js/WebGL remains active.';
-        renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0; updateCanvasVisibility(); return;
+      if (!gpu.sceneColorTexture || !gpu.depthTexture || !gpu.handDepthTexture || !gpu.postBindGroup) {
+        initMessage = 'WebGPU attachments are rebuilding; retaining the last validated renderer whenever possible.';
+        if (!primaryLatched) { renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0; }
+        updateCanvasVisibility(); return;
       }
       const uniformData = new Float32Array(72);
       uniformData.set(frame.viewProjection, 0);
@@ -1168,6 +1426,19 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         pass.draw(gpu.cloudVertexCount, 1, 0, 0);
       }
       pass.end();
+      // Draw the first-person hand/tool after the world using its isolated depth buffer. This
+      // keeps the hand visible over close blocks while preserving proper self-occlusion of fingers.
+      if (gpu.handBuffer && gpu.handVertexCount > 0 && gpu.handDepthTexture && gpu.handBindGroup) {
+        const handPass = command.beginRenderPass({
+          colorAttachments: [{ view: gpu.sceneColorTexture.createView(), loadOp: 'load', storeOp: 'store' }],
+          depthStencilAttachment: { view: gpu.handDepthTexture.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+        });
+        handPass.setPipeline(gpu.handPipeline);
+        handPass.setBindGroup(0, gpu.handBindGroup);
+        handPass.setVertexBuffer(0, gpu.handBuffer);
+        handPass.draw(gpu.handVertexCount, 1, 0, 0);
+        handPass.end();
+      }
       // Final fullscreen post-pass samples the offscreen scene, applies modest highlight bloom,
       // contrast and a subtle vignette, then writes to the visible WebGPU canvas.
       const postPass = command.beginRenderPass({
@@ -1195,15 +1466,17 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           lastVisibleVertexCount = visibleVertexCountAtSubmit;
           terrainEverValidated = true;
           consecutiveValidFrames = Math.min(3, consecutiveValidFrames + 1);
+          if (consecutiveValidFrames >= 3) primaryLatched = true;
         }
-        // Previously validated sky-only frames remain valid when the camera faces above the world.
-        if (!terrainEverValidated) consecutiveValidFrames = 0;
+        // Previously validated sky-only frames keep the current renderer selection. They do not
+        // reset promotion when the player looks up or briefly leaves the loaded terrain window.
+        if (!terrainEverValidated && !primaryLatched) consecutiveValidFrames = 0;
         lastSubmittedFrame = performance.now();
-        initMessage = `WebGPU validated compatibility renderer: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere + GPU post-process active.`;
+        initMessage = `WebGPU primary latched: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere/materials + post-process active. Renderer selection is stable until explicit disable or fatal device/shader error.`;
         updateCanvasVisibility();
       }).catch((error) => {
         if (generationAtSubmit !== renderGeneration || !enabled || !gpu || gpu.device !== device) return;
-        failed = true; ready = false; renderGeneration++;
+        failed = true; ready = false; primaryLatched = false; renderGeneration++;
         lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
         initMessage = `WebGPU queue completion failed; using Three.js/WebGL (${error instanceof Error ? error.message : String(error)}).`;
         updateCanvasVisibility();
@@ -1216,13 +1489,13 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         try { void gpu.device.popErrorScope().catch(() => undefined); } catch { /* Best-effort release of a failed frame scope. */ }
       }
       renderGeneration++;
-      failed = true; lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+      failed = true; primaryLatched = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       initMessage = `WebGPU render failed; reverted to Three.js/WebGL (${error instanceof Error ? error.message : String(error)}).`;
       updateCanvasVisibility();
     }
   }
 
-  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; setEntities: (entities: VoxolithEntitySnapshot) => void; isRendering: () => boolean; isPrimaryRenderer: () => boolean; getStatus: () => string } = {
+  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setMiningTexture: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; setEntities: (entities: VoxolithEntitySnapshot) => void; isRendering: () => boolean; isPrimaryRenderer: () => boolean; getStatus: () => string } = {
     protocolVersion: 2,
     // Availability means the host can accept frame/snapshot data while initialization is
     // pending. Requiring `ready` here starved the renderer of initial chunks and camera frames
@@ -1235,7 +1508,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         for (const entry of gpuChunks.values()) entry.vertexBuffer?.destroy?.();
         gpuChunks.clear(); chunkMap.clear(); dirtyQueue.length = 0; dirtySet.clear();
         lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
-        terrainEverValidated = false;
+        primaryLatched = false; terrainEverValidated = false;
       }
       snapshot = next;
       if (next.entities) currentEntities = next.entities;
@@ -1261,10 +1534,12 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const wasEnabled = enabled;
       enabled = value;
       if (!value) {
+        primaryLatched = false;
         renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0;
         lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       }
       if (value) {
+        if (!wasEnabled) primaryLatched = false;
         renderGeneration++; consecutiveValidFrames = 0; lastSubmittedFrame = 0;
         lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
         if (!wasEnabled && failed) {
@@ -1289,19 +1564,20 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       }
     },
     setTextureAtlas: (source) => { atlasSource = source; if (gpu) uploadTextureAtlas(source); },
+    setMiningTexture: (source) => { miningTextureSource = source; if (gpu) uploadMiningTexture(source); },
     setClouds: (transforms) => { uploadCloudGeometry(transforms); },
     setEntities: (entities) => { currentEntities = entities; },
-    isRendering: () => enabled && pageVisible && ready && !failed && atlasUploaded && hasPrimaryRenderableFrame() &&
-      terrainEverValidated && consecutiveValidFrames >= 3 &&
-      lastSubmittedFrame > 0 && performance.now() - lastSubmittedFrame < 900,
-    // This adapter handles the visible world/sky/cloud/entity pass. The upstream Voxolith
-    // package itself still is not vendored; this local WebGPU host follows its snapshot contract.
-    isPrimaryRenderer: () => enabled && pageVisible && ready && !failed && atlasUploaded && hasPrimaryRenderableFrame() &&
-      terrainEverValidated && consecutiveValidFrames >= 3 &&
-      lastSubmittedFrame > 0 && performance.now() - lastSubmittedFrame < 900,
+    isRendering: () => primaryLatched && enabled && pageVisible && ready && !failed && atlasUploaded &&
+      !!gpu?.sceneColorTexture && !!gpu?.depthTexture && !!gpu?.handDepthTexture && !!gpu?.postBindGroup,
+    // The latch records that this host has already drawn several validated terrain frames.
+    // Do not re-check ephemeral frame/snapshot references here: doing so can expose WebGL for a
+    // single main-thread tick while retaining the last valid WebGPU image, which looks like a
+    // Voxolith <-> Three.js flicker. Only real lifecycle/failure states can release the latch.
+    isPrimaryRenderer: () => primaryLatched && enabled && pageVisible && ready && !failed && atlasUploaded &&
+      !!gpu?.sceneColorTexture && !!gpu?.depthTexture && !!gpu?.handDepthTexture && !!gpu?.postBindGroup,
     getStatus: () => {
       const text = initMessage;
-      return text.includes('full-scene compatibility renderer validated') ? `${text}\nNative WebGPU compatibility scene has passed visible-chunk/frame checks and is drawing terrain, sky, clouds, entities and effects. Three.js remains the safe fallback; the upstream Voxolith source package is not bundled.` : text;
+      return text.includes('WebGPU primary latched:') ? `${text}\nThe WebGPU compatibility scene has passed visible-chunk/frame checks. Three.js is only a fatal-error/disabled fallback; the full upstream Voxolith renderer source is not bundled.` : text;
     },
     dispose: () => {
       enabled = false; updateCanvasVisibility();
