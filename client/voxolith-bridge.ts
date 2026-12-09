@@ -16,9 +16,12 @@ export type VoxolithChunkSnapshot = {
   editSignature: string;
 };
 export type VoxolithEntitySnapshot = {
-  players: Array<{ id: string; x: number; y: number; z: number; yaw: number; health: number; dead: boolean; heldItem: number }>;
-  animals: Array<{ id: number; kind: string; x: number; y: number; z: number; yaw: number; hurtTicks: number }>;
-  drops: Array<{ id: number; item: number; count: number; x: number; y: number; z: number }>;
+  players: Array<{ id: string; x: number; y: number; z: number; yaw: number; pitch?: number; vx?: number; vy?: number; vz?: number; health: number; hunger?: number; dead: boolean; heldItem: number; heldCount?: number }>;
+  animals: Array<{ id: number; kind: string; x: number; y: number; z: number; yaw: number; dirX?: number; dirZ?: number; speed?: number; hurtTicks: number }>;
+  drops: Array<{ id: number; item: number; count: number; x: number; y: number; z: number; age?: number }>;
+  deaths?: Array<{ eventId: number; entityId: number; kind: string; x: number; y: number; z: number; time: number }>;
+  criticalHits?: Array<{ eventId: number; x: number; y: number; z: number; time: number }>;
+  fallingSand?: Array<{ x: number; y: number; z: number; progress: number; block?: number }>;
 };
 export type VoxolithSnapshot = {
   protocolVersion: 2;
@@ -40,6 +43,18 @@ export type VoxolithBridgeInit = {
   dataAuthority: 'moddio-simulation';
   fallbackRenderer: 'threejs-webgl';
 };
+export type VoxolithCameraFrame = {
+  /** Frame data is ephemeral. Hosts that queue asynchronous GPU work must copy these arrays. */
+  /** Column-major clip-space matrix converted to WebGPU's 0..1 depth range. */
+  viewProjection: Float32Array;
+  frustumPlanes: Float32Array;
+  cameraPosition: [number, number, number];
+  viewportWidth: number;
+  viewportHeight: number;
+  pixelRatio: number;
+  daylight: number;
+  sky: [number, number, number];
+};
 export type VoxolithHost = {
   protocolVersion?: number;
   canRender: () => boolean;
@@ -47,6 +62,11 @@ export type VoxolithHost = {
   /** Snapshot consumers should copy the typed arrays they retain beyond this call. */
   consumeSnapshot: (snapshot: VoxolithSnapshot) => void;
   setVisible?: (visible: boolean) => void;
+  /** Optional explicit activation keeps experimental WebGPU off until the user requests it. */
+  setEnabled?: (enabled: boolean) => void;
+  /** Current frame data is sent independently of chunk snapshots. */
+  setFrame?: (frame: VoxolithCameraFrame) => void;
+  isRendering?: () => boolean;
   getStatus?: () => string;
   dispose?: () => void;
 };
@@ -68,7 +88,9 @@ export function registerVoxolithHost(host: VoxolithHost | null): void {
   if (initializedHost !== host) initializedHost = null;
 }
 function currentHost(): VoxolithHost | undefined {
-  return registeredHost || (typeof window !== 'undefined' ? window.ModdcraftVoxolith : undefined);
+  // Prefer a separately bundled upstream Voxolith host if one is injected after Moddcraft
+  // startup; otherwise use the registered protocol-compatible adapter.
+  return (typeof window !== 'undefined' ? window.ModdcraftVoxolith : undefined) || registeredHost || undefined;
 }
 export function getVoxolithBridgeStatus(): VoxolithBridgeStatus {
   if (typeof navigator === 'undefined' || !('gpu' in navigator)) return { available: false, reason: 'WebGPU is unavailable; the game uses Three.js/WebGL.' };
@@ -104,6 +126,20 @@ export function forwardVoxolithSnapshot(snapshot: VoxolithSnapshot): boolean {
 }
 export function setVoxolithVisible(visible: boolean): void {
   try { currentHost()?.setVisible?.(visible); } catch { /* optional bridge must never block gameplay */ }
+}
+export function setVoxolithEnabled(enabled: boolean): void {
+  try { currentHost()?.setEnabled?.(enabled); } catch { /* optional bridge must never block gameplay */ }
+}
+export function setVoxolithCameraFrame(frame: VoxolithCameraFrame): void {
+  try { currentHost()?.setFrame?.(frame); } catch (error) {
+    lastHostError = error instanceof Error ? error.message : String(error);
+  }
+}
+export function isVoxolithRendering(): boolean {
+  try { return currentHost()?.isRendering?.() === true; } catch { return false; }
+}
+export function getVoxolithHostStatus(): string {
+  try { return currentHost()?.getStatus?.() || getVoxolithBridgeStatus().reason; } catch { return getVoxolithBridgeStatus().reason; }
 }
 export function getVoxolithLastError(): string { return lastHostError; }
 export function disposeVoxolithBridge(): void {

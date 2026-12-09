@@ -6,6 +6,8 @@ import { createServerMenu } from './servers.js';
 import { itemInfo } from './items.js';
 import { unlockGameAudio, playSfx, setGameAudioMuted } from './audio.js';
 import { sendScreenEvent } from './screen-machine.js';
+import { createVoxolithWebGpuHost } from './voxolith-webgpu-host.js';
+import { registerVoxolithHost, setVoxolithEnabled, getVoxolithHostStatus } from './voxolith-bridge.js';
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number; hurtTicks: number; dead?: boolean;
@@ -30,6 +32,29 @@ try {
   fallback.classList.remove('hidden');
   fallback.textContent = `Moddcraft could not start its 3D renderer: ${error instanceof Error ? error.message : String(error)}`;
   throw error;
+}
+
+// Optional native WebGPU terrain path. Three.js/WebGL remains the default renderer.
+// The WebGPU host is fully isolated so failed adapter/device initialization never blocks boot.
+let webGpuTerrainRequested = false;
+let webGpuStatusUpdatedAt = -10000;
+let voxolithHostInitialized = false;
+const webGpuStatusPanel = document.createElement('div');
+webGpuStatusPanel.id = 'moddcraft-webgpu-status';
+webGpuStatusPanel.style.cssText = 'position:fixed;right:12px;top:118px;z-index:99990;max-width:min(360px,90vw);padding:8px 10px;border:1px solid #80cfff88;border-radius:6px;background:#06121eee;color:#e8f8ff;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;display:none;';
+webGpuStatusPanel.textContent = 'WebGPU experimental terrain';
+document.body.appendChild(webGpuStatusPanel);
+try {
+  registerVoxolithHost(createVoxolithWebGpuHost(canvas));
+  voxolithHostInitialized = true;
+  if (new URLSearchParams(window.location.search).get('webgpu') === '1') {
+    webGpuTerrainRequested = true;
+    webGpuStatusPanel.style.display = 'block';
+    setVoxolithEnabled(true);
+  }
+} catch (error) {
+  // Optional WebGPU host must never prevent the regular WebGL game from starting.
+  console.warn('Moddcraft: experimental WebGPU host could not be registered; using WebGL.', error);
 }
 
 const input = controls(canvas);
@@ -280,6 +305,20 @@ document.addEventListener('keydown', (event) => {
       jumpLatchUntil = Math.max(jumpLatchUntil, performance.now() + 140);
     }
   }
+  if (!isTyping && event.code === 'F8' && !event.repeat && voxolithHostInitialized) {
+    event.preventDefault();
+    webGpuTerrainRequested = !webGpuTerrainRequested;
+    webGpuStatusPanel.style.display = webGpuTerrainRequested ? 'block' : 'none';
+    if (webGpuTerrainRequested) {
+      setVoxolithEnabled(true);
+      webGpuStatusPanel.textContent = 'Starting experimental WebGPU terrain…\nThree.js/WebGL remains the fallback.';
+    } else {
+      setVoxolithEnabled(false);
+      webGpuStatusPanel.textContent = 'WebGPU terrain disabled; Three.js/WebGL active.';
+    }
+    webGpuStatusUpdatedAt = -10000;
+    return;
+  }
   if (!isTyping && (event.key === 'v' || event.key === 'V') && !event.repeat) {
     event.preventDefault();
     thirdPersonMode = !thirdPersonMode;
@@ -362,7 +401,7 @@ bindHold('touch-jump', (value) => {
 const profilerPanel = document.createElement('div');
 profilerPanel.id = 'moddcraft-runtime-profiler';
 profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.48 — Voxolith bridge v2 and thrown item drops';
+profilerPanel.textContent = 'Moddcraft ALPHA.50 — stable chunk swaps + Voxolith WebGPU bridge';
 // The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
 
 let fps = 0;
@@ -408,7 +447,7 @@ function sampleRuntimeProfiler(now: number): void {
     const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
     const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
     profilerPanel.textContent =
-      `ALPHA.48 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
+      `ALPHA.50 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
       `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
       `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
       `${readNetDiagnostics()}\n` +
@@ -613,6 +652,10 @@ game.onFrame(({ state }) => {
   const local = merged.players[localPlayerId];
   if (!local) return;
   const receivedAt = performance.now();
+  if (webGpuTerrainRequested && receivedAt - webGpuStatusUpdatedAt > 750) {
+    webGpuStatusUpdatedAt = receivedAt;
+    webGpuStatusPanel.textContent = `Experimental WebGPU terrain\n${getVoxolithHostStatus()}\nPress F8 to return to Three.js/WebGL.`;
+  }
   const jumpSerial = Number(local.jumpSerial) || 0;
   if (lastSeenJumpSerial < 0) lastSeenJumpSerial = jumpSerial;
   else if (!local.dead && local.health > 0 && jumpSerial !== lastSeenJumpSerial) playSfx('jump');
