@@ -1,12 +1,12 @@
-# Moddcraft Alpha 0.1.54 (C54)
+# Moddcraft Alpha 0.1.55 (C55)
 
-## C54: full-scene WebGPU compatibility host
+## C55: full-scene WebGPU compatibility host
 
 The optional experimental WebGPU canvas now draws textured block chunks, a sky clear, fixed world-space clouds, sun/moon, voxel-style player and mob models, held items, drops, falling sand, hit/death particles, and rain. Three.js remains the default renderer and fallback until the WebGPU path passes visual and multiplayer tests on the actual Modd.io build.
 
 Chunk revisions are built into replacement buffers before old buffers are destroyed. The WebGPU canvas remains hidden unless the texture atlas, current frame, entity stream, and at least one non-empty terrain mesh are ready. Water IDs use the worldgen IDs (32, 72, 73, 74), with 75%, 50%, and 25% surface heights for flow blocks. That avoids mistaking the reserved atlas cells 33–35 for fluid blocks.
 
-**Important:** this bundle contains Moddcraft's own WebGPU compatibility renderer following the Voxolith bridge protocol. The full upstream `@voxolith/renderer` / `@voxolith/engine` sources are not vendored here. Those repositories currently require a Bun/Vite workspace and are not installable as normal published npm packages in this build. Therefore C54 is a fuller WebGPU integration, not a claim that the official Voxolith renderer has been completely migrated.
+**Important:** this bundle contains Moddcraft's own WebGPU compatibility renderer following the Voxolith bridge protocol. The full upstream `@voxolith/renderer` / `@voxolith/engine` sources are not vendored here. Those repositories currently require a Bun/Vite workspace and are not installable as normal published npm packages in this build. Therefore C55 is a fuller WebGPU integration, not a claim that the official Voxolith renderer has been completely migrated.
 
 ## C53 and earlier
 

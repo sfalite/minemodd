@@ -1,4 +1,4 @@
-Moddcraft Alpha 0.1.54 (C54) — experimental full-scene WebGPU compatibility renderer
+Moddcraft Alpha 0.1.55 (C55) — experimental full-scene WebGPU compatibility renderer
 
 - Added WebGPU scene geometry for players, mobs, held items, drops, falling sand, rain, sun/moon, critical-hit, block-break, and death particles.
 - Streams dynamic entity state each frame, separate from lower-frequency revisioned chunk snapshots.
