@@ -1,4 +1,4 @@
-Moddcraft Alpha 0.1.65 (C65) — WGSL noise fix, water flow, bamboo, and smoother terrain
+Moddcraft Alpha 0.1.66 (C66) — Three.js WebGPURenderer fallback, improved block sprites, biome wood recipes, mob/render optimization
 
 - Keeps the validated WebGPU canvas selected during temporary chunk rebuilds and short frame-status gaps; only explicit disable or a fatal GPU/device/shader error returns to Three.js.
 - Uploads the shared pixel-art mining-crack texture to WebGPU and reveals its crack mask progressively. Negative world X/Z coordinates are supported for mining overlays.

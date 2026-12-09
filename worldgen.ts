@@ -115,6 +115,11 @@ export const AMETHYST_CLUSTER_BLOCK = 159;
 export const DEER_ANTLER_ITEM = 160;
 export const WOLF_PELT_ITEM = 161;
 export const REDWOOD_LEAVES_BLOCK = 162;
+export const WHITE_DAISY_BLOCK = 163;
+export const PURPLE_WILDFLOWER_BLOCK = 164;
+export const GLOWCAP_BLOCK = 165;
+export const MOSSY_BRICKS_BLOCK = 166;
+export const CRACKED_STONE_BRICKS_BLOCK = 167;
 export const SEA_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 export const LAKE_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 
@@ -793,7 +798,14 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const y = h + 1;
       if (y >= TERRAIN_WORLD_HEIGHT - 1) continue;
       const index = localIndex(x - startX, y, z - startZ);
-      if (blocks[index] === AIR_BLOCK) blocks[index] = hash01(seed, x, 0, z, 94) < 0.55 ? YELLOW_FLOWER_BLOCK : RED_FLOWER_BLOCK;
+      if (blocks[index] === AIR_BLOCK) {
+        const variant = hash01(seed, x, 0, z, 96);
+        blocks[index] = (biome === 'meadow' || biome === 'cherry_grove') && variant < 0.18
+          ? WHITE_DAISY_BLOCK
+          : (biome === 'meadow' || biome === 'cherry_grove' || biome === 'plains') && variant < 0.34
+            ? PURPLE_WILDFLOWER_BLOCK
+            : hash01(seed, x, 0, z, 94) < 0.55 ? YELLOW_FLOWER_BLOCK : RED_FLOWER_BLOCK;
+      }
     }
   }
 
@@ -843,7 +855,10 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const roll = hash01(seed, x, 0, z, 243);
       const at = localIndex(lx, h + 1, lz);
       if (blocks[at] !== AIR_BLOCK) continue;
-      if (biome === 'mushroom_fields' && roll < 0.09) blocks[at] = hash01(seed, x, 0, z, 244) < 0.5 ? BROWN_MUSHROOM_BLOCK : RED_MUSHROOM_BLOCK;
+      if (biome === 'mushroom_fields' && roll < 0.12) {
+        if (roll >= 0.09) blocks[at] = GLOWCAP_BLOCK;
+        else blocks[at] = hash01(seed, x, 0, z, 244) < 0.5 ? BROWN_MUSHROOM_BLOCK : RED_MUSHROOM_BLOCK;
+      }
       else if (biome === 'tropical_forest' && roll < 0.10) blocks[at] = roll < 0.035 ? BLUE_ORCHID_BLOCK : FERN_BLOCK;
       else if (biome === 'swamp' && roll < 0.035) blocks[at] = FERN_BLOCK;
       else if (biome === 'volcanic' && h > 8 && roll < 0.012) blocks[at] = GLOWSTONE_BLOCK;
@@ -855,6 +870,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
   // Every choice is keyed by absolute world coordinates, and writes are clipped to this chunk.
   const isReplaceableDecoration = (block: number): boolean =>
     block === SHORT_GRASS_BLOCK || block === TALL_GRASS_BLOCK || block === YELLOW_FLOWER_BLOCK || block === RED_FLOWER_BLOCK ||
+    block === WHITE_DAISY_BLOCK || block === PURPLE_WILDFLOWER_BLOCK || block === GLOWCAP_BLOCK ||
     block === BLUE_ORCHID_BLOCK || block === FERN_BLOCK || block === BROWN_MUSHROOM_BLOCK || block === RED_MUSHROOM_BLOCK ||
     block === REDWOOD_LEAVES_BLOCK || block === MANGROVE_LEAVES_BLOCK ||
     block === BIRCH_LEAVES_BLOCK || block === PINE_LEAVES_BLOCK || block === ACACIA_LEAVES_BLOCK || block === CHERRY_LEAVES_BLOCK || block === LEAVES_BLOCK;
@@ -972,11 +988,13 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
           const corner = Math.abs(dx) === 2 && Math.abs(dz) === 2;
           const wallHeight = corner ? 2 + Math.floor(hash01(seed, tx, 0, tz, 951) * 2) : 1 + Math.floor(hash01(seed, tx, 0, tz, 952) * 3);
           if (dy > wallHeight || hash01(seed, tx, dy, tz, 953) < (corner ? 0.05 : 0.24)) continue;
-          const block = corner && dy === wallHeight ? CHISELED_STONE_BLOCK : hash01(seed, tx, dy, tz, 954) < 0.32 ? MOSSY_STONE_BLOCK : COBBLESTONE_BLOCK;
+          const wallRoll = hash01(seed, tx, dy, tz, 954);
+          const block = corner && dy === wallHeight ? CHISELED_STONE_BLOCK : wallRoll < 0.11 ? CRACKED_STONE_BRICKS_BLOCK : wallRoll < 0.23 ? MOSSY_BRICKS_BLOCK : wallRoll < 0.46 ? MOSSY_STONE_BLOCK : COBBLESTONE_BLOCK;
           placePropBlock(tx, targetH + dy, tz, block, true);
         }
         if (Math.abs(dx) < 2 && Math.abs(dz) < 2 && hash01(seed, tx, 0, tz, 955) < 0.23) {
-          const floor = hash01(seed, tx, 0, tz, 956) < 0.48 ? MOSSY_STONE_BLOCK : COBBLESTONE_BLOCK;
+          const floorRoll = hash01(seed, tx, 0, tz, 956);
+          const floor = floorRoll < 0.12 ? CRACKED_STONE_BRICKS_BLOCK : floorRoll < 0.34 ? MOSSY_BRICKS_BLOCK : floorRoll < 0.62 ? MOSSY_STONE_BLOCK : COBBLESTONE_BLOCK;
           placePropBlock(tx, targetH + 1, tz, floor, true);
         }
       }

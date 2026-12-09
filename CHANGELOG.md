@@ -1,3 +1,15 @@
+Moddcraft Alpha 0.1.66 (C66) — Three.js WebGPU fallback, block models, biome wood and performance improvements
+
+- Adds a separate Three.js `WebGPURenderer` canvas on eligible high-resource devices, with asynchronous initialization, compilation, and clean fallback to the existing WebGL scene. The older EffectComposer chain remains limited to WebGL, since it does not support `WebGPURenderer`.
+- Keeps the Voxolith-compatible path as the preferred high-resource renderer, while throttling WebGPU frame submissions and adapting internal render scale from completion timings to reduce queue buildup. No numeric resolution overlay is shown.
+- Corrects facing orientation in the Voxolith-compatible scene to match the camera yaw convention, adds eased death pose/fade for players, and culls distant entities to reduce geometry work.
+- Improves transparency for flower/grass sprite atlases via alpha-cutout, adds specific meshes and atlas textures for new flowers/glowcap, a copper grate, and small crystal/lichen/dripstone models; adds items 163–167.
+- Adds more natural mossy/cracked brick variations to ruins and crafting for cracked and mossy bricks. Tree-log conversion and common recipes preserve the plank species for oak, birch, pine, mangrove, acacia, cherry, bamboo and redwood.
+- Adds a conservative automatic renderer eligibility gate (hardware threads, memory exposure, pointer type, viewport size), leaving WebGL primary on weaker devices.
+- Static validation only: live modd.io gameplay and hardware-specific WebGPU execution still need in-browser confirmation.
+
+---
+
 Moddcraft Alpha 0.1.65 (C65) — WGSL noise fix, stable water displacement, bamboo and smoother terrain
 
 - Fixes `valueNoise2` being called from the voxel fragment shader without a local WGSL declaration; each shader module now has its own hash/value-noise functions.
