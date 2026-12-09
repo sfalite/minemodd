@@ -1,6 +1,11 @@
 
+## Alpha 0.1.41 (C41) — Renderer startup fix
 
-## Alpha 0.1.40
+Fixed the SSAOEffect constructor arguments: postprocessing requires a Camera and a NormalPass texture, not a Scene and Camera. Added a low-cost fallback effect chain and a direct Three.js rendering fallback if postprocessing initialization or rendering fails on a device.
+
+
+
+## Alpha 0.1.41
 
 This package adds third-person view (V), worker-based chunk prefetch with synchronous fallback, a persistent Dexie cache for base terrain chunks, meshoptimizer-compressed cache data, stronger postprocessing, ice sliding, lava/magma blocks, additional wood species/planks, rabbit and fox mobs, broader caves/ravines/biomes, and a procedural original ambient music loop. The central respawn platform is now maintained by simulation before spawn selection.
 # Moddcraft Alpha 0.1.36 — red fall and white death particles
@@ -205,5 +210,5 @@ The authoritative simulation no longer imports FastNoise Lite through worldgen.t
 - All dependencies are pinned in `npm/package.json` and `npm/package-lock.json`. Official modd.io test/build and live browser validation still need to run after import.
 
 
-### Alpha 0.1.40
+### Alpha 0.1.41
 Optional Comlink terrain workers, Dexie/meshoptimizer chunk caching, greedy meshing, rabbit/fox mobs, third-person camera (V), more biomes and materials, lava/magma, ice sliding, stronger visual postprocessing and original ambient music. Worker/IndexedDB/meshopt features degrade to synchronous/raw fallbacks if unavailable.

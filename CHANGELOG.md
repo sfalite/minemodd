@@ -1,4 +1,9 @@
-## Alpha 0.1.40
+
+## Alpha 0.1.41 (C41) — Renderer startup fix
+
+Fixed the SSAOEffect constructor arguments: postprocessing requires a Camera and a NormalPass texture, not a Scene and Camera. Added a low-cost fallback effect chain and a direct Three.js rendering fallback if postprocessing initialization or rendering fails on a device.
+
+## Alpha 0.1.41
 
 - Added optional Comlink worker prefetch with deterministic synchronous fallback.
 - Added Dexie IndexedDB base-chunk cache and meshoptimizer compression for cached voxel buffers.
@@ -323,7 +328,7 @@ Validation: TypeScript files syntax-parsed; JSON manifests parsed; world-generat
 - Bumped UI, simulation and project title to Alpha 0.1.35.
 
 
-## Alpha 0.1.40 (C40)
+## Alpha 0.1.41 (C40)
 - Added optional Comlink terrain worker with synchronous deterministic fallback.
 - Added a Dexie IndexedDB cache of immutable base chunks, with optional meshoptimizer encoding and raw-data fallback.
 - Added greedy meshing for solid voxel faces, preserving individual geometry for plants and transparent water.
