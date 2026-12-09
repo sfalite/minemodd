@@ -1,3 +1,21 @@
+Moddcraft Alpha 0.1.62 (C62) — denser, higher cloud deck
+
+- Streams a denser 19x19 cloud field with 72-block cell spacing and approximately 73% occupied cells, keeping clouds deterministic from absolute world coordinates.
+- Raises the 3D cloud layer to Y=98–122, including persistent clouds around the spawn area, and increases the camera far plane to 190 so elevated cloud geometry can remain visible.
+- Keeps cloud puffs batched in a single instanced mesh with a fixed 1,650-puff cap to limit draw calls and memory pressure.
+- Increases clear-sky, rain and storm cloud coverage in the WebGPU/Voxolith-style atmosphere shader and adjusts projected sky-cloud placement.
+
+Moddcraft Alpha 0.1.61 (C61) — WGSL shader fix and integrated procedural-generation pipeline
+
+- Fixed the reported WGSL validation error by replacing divergent fragment-level `textureSample` calls with unconditional `textureSampleLevel` and selecting the sample only after the call. Explicit LOD does not require implicit derivative control flow.
+- Integrated FastNoiseLite OpenSimplex2 into the shared deterministic terrain noise fields; the field cache is bounded and each field uses a seed/scale/salt-derived configuration.
+- Added a deterministic tectonic-plate relief layer, climate fields (temperature, moisture, precipitation, aridity and windward/rain-shadow bias), and a stream-power hydraulic-erosion approximation with valley incision and alluvial deposition.
+- Adapted heightfield surface classification to voxel columns for shorelines, submerged terrain, floodplains and rocky slopes, using a one-cell border so classification is continuous across chunk edges.
+- Adapted Voxolith generator roles to existing voxel block IDs: biome-aware rocks and shrubs, clustered grass patches, rare compact stone ruins, and weighted wildlife species by biome.
+- Applied the ProceduralTerrains-style slope/shoreline classification to actual block materials rather than adding an incompatible surface-only renderer. The original voxel/chunk system remains authoritative and destructible.
+- Bumped the chunk cache namespace to C61 so previously generated terrain cannot mask the new generator.
+- The upstream hydraulic erosion demo, TypeScript procedural-world app, ProceduralTerrains renderer and Voxolith role generators were not blindly bundled as standalone apps; their relevant generation ideas are adapted into the existing deterministic chunk pipeline to avoid replacing voxel simulation or adding competing renderers.
+
 Moddcraft Alpha 0.1.60 (C60) — WebGPU iframe policy diagnosis and retry
 
 - Audited the full project path from entry-point setup through the bridge, adapter/device acquisition, shaders, canvas context, and primary-renderer promotion.

@@ -1,4 +1,20 @@
-# Moddcraft Alpha 0.1.60 (C60)
+# Moddcraft Alpha 0.1.62 (C62)
+
+## C62 — denser, higher cloud deck
+
+- Increased the streamed cloud field from a 17x17 grid of 96-block cells to a 19x19 grid of 72-block cells, and raised per-cell occupancy from about 58% to about 73%.
+- Raised the 3D cloud layer to Y=98–122 (with persistent spawn landmarks moved upward too); clouds remain streamed at absolute world-grid positions and deterministic between rebuilds.
+- Expanded the camera far plane to 190 so the raised cloud deck is not clipped as aggressively. Clouds remain batched in one InstancedMesh, with a 1,650-puff cap to bound cost.
+- Increased the WebGPU/Voxolith-style sky cloud coverage in clear, rainy and storm weather, and adjusted the projected atmosphere layer to complement the raised 3D cloud meshes.
+
+## C61 — WGSL fix and integrated procedural generation
+
+- The WebGPU voxel fragment shader now samples the atlas unconditionally with `textureSampleLevel(..., 0.0)` and selects the result afterward. This fixes the reported WGSL validation error about `textureSample` inside non-uniform fragment control flow.
+- Terrain generation now combines seeded FastNoiseLite OpenSimplex2 fields with a tectonic-plate relief field, climate/windward fields, stream-power erosion/deposition, and heightfield-inspired surface classification.
+- The voxel generator uses those fields for rocky cliffs, shore sand, wet floodplains, and biome-specific material transitions. A sampled border around each chunk keeps slope classification consistent across chunk boundaries.
+- Adds deterministic low boulders, shrubs, dense grass patches, rare compact ruins, and fauna weighted by biome.
+- All features remain in the existing voxel/chunk simulation and do not depend on WebGPU. The generator uses seeded absolute world coordinates, and the cache has been bumped to C61.
+- Integration approach: FastNoiseLite is used as a real dependency; erosion, tectonics, climate, and surface classification are ported as CPU generation modules; Voxolith's terrain/prop/creature roles are adapted to Moddcraft block IDs. ProceduralTerrains' surface-mesh renderer and the standalone generation demos are not installed as competing engines because their output does not directly represent Moddcraft's destroyable voxel blocks.
 
 ## C60 — WebGPU iframe policy diagnosis and recovery
 
@@ -30,8 +46,10 @@ This package still contains Moddcraft's **WebGPU compatibility host** and its Vo
 
 ## Validation limits
 
-- Deterministic world-height checks and generated terrain surface checks passed locally for representative coordinates and two adjacent chunks.
-- The WebGPU browser runtime, official modd.io SDK build, Security Check and multiplayer rendering were not available in this local environment. Import this ZIP into the modd.io editor and run the Security Check before publishing; this ZIP has not been verified in a live game. Use `?webgpu=0` to force the Three.js/WebGL fallback.
+- The strict TypeScript check passed for `worldgen.ts` and the new geology, erosion, climate, surface and voxel-prop modules; all 28 TypeScript source files passed the syntax/transpilation scan.
+- Determinism and chunk invariants passed for 8 chunks (49,152 voxels) and 4,225 sampled coordinates. That local test used a deterministic test implementation of the FastNoiseLite API because the actual npm tarball could not be fetched in this environment, so it validates the generator's logic and chunk invariants but not the final terrain appearance produced by the real noise library.
+- Static shader review confirms the voxel WGSL no longer calls implicit-derivative `textureSample`; it uses explicit `textureSampleLevel` outside fragment-dependent branches. A real browser/GPU shader compilation was not available here.
+- The official modd.io SDK build, Security Check, live game, and multiplayer rendering were not available in this local environment. Import the ZIP into the modd.io editor and run the Security Check before publishing. Use `?webgpu=0` to force the Three.js/WebGL fallback.
 
 ## Previous version
 

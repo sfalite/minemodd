@@ -1,4 +1,10 @@
 /** Shared deterministic voxel terrain generation used by the sim and client renderer. */
+import FastNoiseLite from 'fastnoise-lite';
+import { sampleTectonicRelief } from './worldgen-geology.js';
+import { sampleHydraulicErosion } from './worldgen-hydraulic-erosion.js';
+import { sampleClimate } from './worldgen-climate.js';
+import { classifySurface } from './worldgen-surface.js';
+import { sampleVoxelProps } from './worldgen-voxolith-props.js';
 export const TERRAIN_CHUNK_SIZE = 8;
 export const TERRAIN_WORLD_HEIGHT = 96;
 /** Elevates the original landform band to reserve 24 additional blocks below it for deeper geology. */
@@ -114,13 +120,49 @@ export const LAKE_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 
 export type TerrainModifications = Record<string, Record<string, number>>;
 
-// Stateless noise for the authoritative simulation. FastNoise Lite's class instances
-// used to live in a module-level cache shared by the sim's execution realm. Although
-// intended as a performance optimization, that cache sits outside rollback snapshots.
-// Use pure arithmetic/hash value noise for all authoritative terrain fields instead;
-// it depends only on (seed, coordinates, scale, salt) and has no mutable generator state.
+// FastNoiseLite-backed immutable noise fields. Each cached generator is configured once from
+// (world seed, scale, salt), and GetNoise is a pure coordinate sample: no random stream is advanced,
+// so rollback/replay and neighbouring chunks remain deterministic. Cache entries only store noise
+// configuration, not simulation state, and the cache is bounded for multi-room servers.
+const fastNoiseFields = new Map<string, FastNoiseLite>();
+const MAX_FAST_NOISE_FIELDS = 384;
+// Height fields are immutable for a given seed and absolute coordinate. Bounded caches matter
+// more now that tectonic/climate/erosion fields compose several noise samples per raw height.
+const rawTerrainHeightCache = new Map<string, number>();
+const terrainHeightCache = new Map<string, number>();
+const MAX_TERRAIN_HEIGHT_CACHE = 16_384;
+function terrainSampleKey(seed: number, x: number, z: number): string { return `${seed | 0}:${x}:${z}`; }
+function cacheHeightSample(cache: Map<string, number>, key: string, height: number): number {
+  cache.set(key, height);
+  if (cache.size > MAX_TERRAIN_HEIGHT_CACHE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  return height;
+}
+function deriveNoiseSeed(seed: number, scale: number, salt: number): number {
+  let h = (seed | 0) ^ Math.imul(Math.trunc(scale) | 0, 0x9e3779b1) ^ Math.imul(salt | 0, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+  return (h ^ (h >>> 16)) | 0;
+}
 function noise2D(seed: number, x: number, z: number, scale: number, salt: number): number {
-  return valueNoise2D(seed, x, z, Math.max(1, Math.trunc(scale)), salt);
+  const safeScale = Math.max(1, Math.trunc(scale));
+  const key = `${seed | 0}:${safeScale}:${salt | 0}`;
+  let generator = fastNoiseFields.get(key);
+  if (!generator) {
+    const fieldSeed = deriveNoiseSeed(seed, safeScale, salt);
+    generator = new FastNoiseLite(fieldSeed);
+    generator.SetSeed(fieldSeed);
+    generator.SetNoiseType(FastNoiseLite.NoiseType.OpenSimplex2);
+    generator.SetFrequency(1 / safeScale);
+    fastNoiseFields.set(key, generator);
+    if (fastNoiseFields.size > MAX_FAST_NOISE_FIELDS) {
+      const oldestKey = fastNoiseFields.keys().next().value;
+      if (oldestKey !== undefined) fastNoiseFields.delete(oldestKey);
+    }
+  }
+  return generator.GetNoise(x, z);
 }
 
 export function terrainChunkKey(cx: number, cz: number): string {
@@ -179,6 +221,7 @@ function valueNoise3D(seed: number, x: number, y: number, z: number, sx: number,
 }
 
 export type TerrainBiome = 'desert' | 'plains' | 'forest' | 'snow' | 'beach' | 'swamp' | 'savanna' | 'badlands' | 'taiga' | 'meadow' | 'volcanic' | 'birch_forest' | 'cherry_grove' | 'mushroom_fields' | 'alpine' | 'tropical_forest' | 'salt_flats' | 'bamboo_jungle' | 'glacier' | 'flower_fields' | 'redwood_forest';
+const RUIN_BIOMES: ReadonlySet<TerrainBiome> = new Set(['plains', 'forest', 'birch_forest', 'meadow', 'flower_fields', 'redwood_forest']);
 
 export function isWaterBlockType(type: number): boolean {
   return type === WATER_BLOCK || type === FLOWING_WATER_75_BLOCK || type === FLOWING_WATER_50_BLOCK || type === FLOWING_WATER_25_BLOCK;
@@ -250,15 +293,17 @@ export function isLakeLocation(seed: number, x: number, z: number): boolean {
 export function terrainWaterLevel(seed: number, x: number, z: number, height = terrainHeight(seed, x, z)): number {
   const ocean = height < SEA_LEVEL && isOceanLocation(seed, x, z);
   if (ocean) return SEA_LEVEL;
-  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18;
-  const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
-  const arid = temperature > 0.25 && moisture < -0.10;
+  const climate = sampleClimate(seed, x, z, height - TERRAIN_VERTICAL_OFFSET, noise2D, valueNoise2D);
+  const arid = climate.temperature > 0.25 && climate.moisture < -0.10;
   if (!arid && height < SEA_LEVEL && isRiverLocation(seed, x, z)) return SEA_LEVEL;
   if (!arid && height < LAKE_LEVEL && isLakeLocation(seed, x, z)) return LAKE_LEVEL;
   return 0;
 }
 
 function rawTerrainHeight(seed: number, x: number, z: number): number {
+  const key = terrainSampleKey(seed, x, z);
+  const cachedHeight = rawTerrainHeightCache.get(key);
+  if (cachedHeight !== undefined) return cachedHeight;
   // Two deterministic, low-frequency warp fields bend broad hills and the fine relief so
   // repeated noise cells do not form obvious square/parallel bands. The warp is based only on
   // absolute world coordinates, so adjacent chunks still meet without seams. Rivers, shorelines,
@@ -278,7 +323,8 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const foothills = mountainMask * 3.2;
   const mountainMass = Math.pow(Math.max(0, mountainField - 0.07), 1.10) * 31;
   const mountainSpines = Math.pow(Math.max(0, ridgeShape - 0.18), 1.22) * 19 * mountainMask;
-  const mountains = foothills + mountainMass + mountainSpines;
+  const tectonics = sampleTectonicRelief(seed, x, z, noise2D, hash01);
+  const mountains = foothills + mountainMass + mountainSpines + tectonics.uplift - tectonics.rift;
   const ridgeDetail = valueNoise2D(seed, terrainX, terrainZ, 21, 15) * 1.25;
   // Long valley forms and a small amount of high-frequency rock breakup keep slopes from
   // reading as simple stacked-noise hills while preserving the one-block voxel silhouette.
@@ -287,8 +333,14 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const ravineCut = ravineField < 0.038 ? (1 - smooth(ravineField / 0.038)) * (5 + hash01(seed, x, 0, z, 252) * 7) : 0;
   let landHeight = Math.max(4, Math.min(LEGACY_TERRAIN_HEIGHT - 4, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve - ravineCut)));
   const continental = continentField(seed, x, z);
-  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, landHeight - 13) * 0.035;
-  const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
+  const climate = sampleClimate(seed, x, z, landHeight, noise2D, valueNoise2D);
+  const temperature = climate.temperature;
+  const moisture = climate.moisture;
+  const slopePotential = Math.max(0, Math.min(1, 0.20 + mountainMask * 0.46 + ridgeShape * 0.34));
+  const erosion = sampleHydraulicErosion(seed, x, z, moisture, slopePotential, noise2D);
+  // Carve drainage branches where runoff and slope provide enough stream power; a small amount
+  // of sediment is deposited on gentler banks to form floodplains instead of uniformly lowering hills.
+  landHeight = Math.max(4, Math.min(LEGACY_TERRAIN_HEIGHT - 4, Math.round(landHeight - erosion.incision + erosion.deposition)));
   const volcanicField = noise2D(seed, x, z, 76, 208) * 0.62 + noise2D(seed, x, z, 27, 209) * 0.38;
   const badlandsField = noise2D(seed, x, z, 97, 210) * 0.7 + noise2D(seed, x, z, 35, 211) * 0.3;
   const saltField = noise2D(seed, x, z, 43, 231) * 0.62 + noise2D(seed, x, z, 17, 232) * 0.38;
@@ -296,7 +348,7 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   // and volcanic uplifts, each faded by its climate mask to avoid abrupt biome borders.
   const swampMask = smooth((moisture - 0.30) / 0.24) * smooth((temperature + 0.12) / 0.30) * smooth((16 - landHeight) / 4);
   if (swampMask > 0) landHeight = Math.round(lerp(landHeight, 8.5 + valueNoise2D(seed, x, z, 21, 212) * 1.8, swampMask * 0.78));
-  const dryMask = smooth((temperature - 0.08) / 0.34) * smooth((-moisture - 0.02) / 0.30);
+  const dryMask = smooth((temperature - 0.08) / 0.34) * smooth((-moisture - 0.02) / 0.30) * (0.72 + climate.aridity * 0.28);
   const duneShape = 1 - Math.abs(noise2D(seed, terrainX, terrainZ, 33, 412) * 0.68 + valueNoise2D(seed, terrainX, terrainZ, 14, 413) * 0.32);
   const duneMask = dryMask * (1 - smooth((badlandsField - 0.00) / 0.18)) * (1 - smooth((saltField - 0.42) / 0.16));
   landHeight += Math.round((duneShape - 0.43) * 4.2 * duneMask);
@@ -378,7 +430,7 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   }
   // Keep all the original noise/biome/river math in its legacy vertical band, then lift it
   // into the expanded world. That creates extra mineable depth without clipping peaks.
-  return Math.max(2, Math.min(LEGACY_TERRAIN_HEIGHT - 4, height)) + TERRAIN_VERTICAL_OFFSET;
+  return cacheHeightSample(rawTerrainHeightCache, key, Math.max(2, Math.min(LEGACY_TERRAIN_HEIGHT - 4, height)) + TERRAIN_VERTICAL_OFFSET);
 }
 
 /**
@@ -389,10 +441,13 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
  * on raw neighbouring samples, avoiding recursive calls and preserving chunk seams.
  */
 export function terrainHeight(seed: number, x: number, z: number): number {
+  const key = terrainSampleKey(seed, x, z);
+  const cachedHeight = terrainHeightCache.get(key);
+  if (cachedHeight !== undefined) return cachedHeight;
   const base = rawTerrainHeight(seed, x, z);
   const ownWaterLevel = terrainWaterLevel(seed, x, z, base);
   // Do not alter columns that genuinely have a water volume above the terrain.
-  if (ownWaterLevel > base + 1) return base;
+  if (ownWaterLevel > base + 1) return cacheHeightSample(terrainHeightCache, key, base);
   let height = base;
   const neighbours: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   for (const [dx, dz] of neighbours) {
@@ -403,13 +458,16 @@ export function terrainHeight(seed: number, x: number, z: number): number {
       height = Math.max(height, neighbourWaterLevel - 1);
     }
   }
-  return Math.max(TERRAIN_VERTICAL_OFFSET + 2, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
+  return cacheHeightSample(terrainHeightCache, key, Math.max(TERRAIN_VERTICAL_OFFSET + 2, Math.min(TERRAIN_WORLD_HEIGHT - 4, height)));
 }
 
 export function terrainBiome(seed: number, x: number, z: number, height: number): TerrainBiome {
   const surfaceHeight = height - TERRAIN_VERTICAL_OFFSET;
-  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, surfaceHeight - 13) * 0.035;
-  const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
+  const climate = sampleClimate(seed, x, z, surfaceHeight, noise2D, valueNoise2D);
+  const temperature = climate.temperature;
+  const moisture = climate.moisture;
+  const precipitation = climate.precipitation;
+  const aridity = climate.aridity;
   const continental = continentField(seed, x, z);
   const mountain = mountainFieldAt(seed, x, z);
   const volcanic = noise2D(seed, x, z, 76, 208) * 0.62 + noise2D(seed, x, z, 27, 209) * 0.38;
@@ -432,13 +490,13 @@ export function terrainBiome(seed: number, x: number, z: number, height: number)
   if (temperature > 0.14 && moisture < -0.12 && badlands > 0.04 && surfaceHeight > 7) return 'badlands';
   if (spawnDistance > 20 && moisture > 0.05 && moisture < 0.46 && fungal > 0.51 && surfaceHeight >= 8 && surfaceHeight < 17) return 'mushroom_fields';
   if (spawnDistance > 32 && temperature > -0.10 && temperature < 0.22 && moisture > 0.18 && moisture < 0.50 && surfaceHeight >= 12 && surfaceHeight < 24 && fungal < -0.20) return 'redwood_forest';
-  if (temperature > 0.20 && moisture > 0.38 && surfaceHeight < 20) return 'tropical_forest';
-  if (moisture > 0.30 && surfaceHeight < 15 && temperature > -0.12) return 'swamp';
+  if (temperature > 0.20 && moisture > 0.38 && precipitation > 0.44 && surfaceHeight < 20) return 'tropical_forest';
+  if (moisture > 0.30 && precipitation > 0.36 && surfaceHeight < 15 && temperature > -0.12) return 'swamp';
   if (moisture > 0.26 && temperature < 0.16 && surfaceHeight < 19) return 'birch_forest';
   if (spawnDistance > 14 && blossom > 0.30 && moisture > 0.05 && moisture < 0.35 && surfaceHeight >= 9 && surfaceHeight < 18) return 'cherry_grove';
   if (temperature > 0.20 && moisture > -0.14 && moisture < 0.14 && surfaceHeight < 19) return 'savanna';
   if (moisture > 0.14 && moisture < 0.30 && temperature > -0.15 && surfaceHeight < 18) return 'meadow';
-  if (temperature > 0.25 && moisture < 0.04) return 'desert';
+  if (temperature > 0.25 && moisture < 0.04 || temperature > 0.30 && aridity > 0.78) return 'desert';
   if (temperature < -0.28 || surfaceHeight >= 19) return 'snow';
   if (moisture > 0.24 && temperature > -0.15) return 'forest';
   return 'plains';
@@ -450,19 +508,63 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
   const startX = cx * size;
   const startZ = cz * size;
   const heights = new Int16Array(size * size);
+  const waterLevels = new Uint8Array(size * size);
+  const slopes = new Uint8Array(size * size);
+  const moistures = new Float32Array(size * size);
+  const surfaceClasses = new Array<ReturnType<typeof classifySurface>>(size * size);
   const biomes: TerrainBiome[] = new Array(size * size);
   const localIndex = (lx: number, y: number, lz: number) => terrainChunkIndex(lx, y, lz);
+  const extendedWidth = size + 2;
+  const extendedHeights = new Int16Array(extendedWidth * extendedWidth);
+  const extendedIndex = (lx: number, lz: number) => (lx + 1) * extendedWidth + (lz + 1);
 
-  // Generate a coherent height field from world coordinates so chunk edges always match.
+  // Sample a one-column border around the chunk. The neighbour heights give seamless
+  // surface slopes and allow the heightfield-terrain workflow to classify cliff, shore,
+  // floodplain and ordinary ground without needing adjacent chunks to be loaded.
+  for (let lx = -1; lx <= size; lx++) {
+    for (let lz = -1; lz <= size; lz++) {
+      extendedHeights[extendedIndex(lx, lz)] = terrainHeight(seed, startX + lx, startZ + lz);
+    }
+  }
   for (let lx = 0; lx < size; lx++) {
     for (let lz = 0; lz < size; lz++) {
       const x = startX + lx, z = startZ + lz;
-      const h = terrainHeight(seed, x, z);
-      const biome = terrainBiome(seed, x, z, h);
-      const waterLevel = terrainWaterLevel(seed, x, z, h);
+      const column = lx * size + lz;
+      const h = extendedHeights[extendedIndex(lx, lz)];
+      heights[column] = h;
+      biomes[column] = terrainBiome(seed, x, z, h);
+      waterLevels[column] = terrainWaterLevel(seed, x, z, h);
+    }
+  }
+  for (let lx = 0; lx < size; lx++) {
+    for (let lz = 0; lz < size; lz++) {
+      const x = startX + lx, z = startZ + lz;
+      const column = lx * size + lz;
+      const h = heights[column];
+      const slope = Math.max(
+        Math.abs(h - extendedHeights[extendedIndex(lx - 1, lz)]),
+        Math.abs(h - extendedHeights[extendedIndex(lx + 1, lz)]),
+        Math.abs(h - extendedHeights[extendedIndex(lx, lz - 1)]),
+        Math.abs(h - extendedHeights[extendedIndex(lx, lz + 1)]),
+      );
+      const climate = sampleClimate(seed, x, z, h - TERRAIN_VERTICAL_OFFSET, noise2D, valueNoise2D);
+      slopes[column] = Math.min(255, slope);
+      moistures[column] = climate.moisture;
+      surfaceClasses[column] = classifySurface(biomes[column], h, waterLevels[column], slope, climate.moisture);
+    }
+  }
+
+  // Generate voxel columns from the shared fields. All surface decisions are made from the
+  // same precomputed climate/slope samples used by the procedural props pass below.
+  for (let lx = 0; lx < size; lx++) {
+    for (let lz = 0; lz < size; lz++) {
+      const x = startX + lx, z = startZ + lz;
+      const column = lx * size + lz;
+      const h = heights[column];
+      const biome = biomes[column];
+      const waterLevel = waterLevels[column];
       const underwater = waterLevel > h + 1;
-      heights[lx * size + lz] = h;
-      biomes[lx * size + lz] = biome;
+      const surfaceClass = surfaceClasses[column];
       for (let y = 0; y <= h; y++) {
         const geologicalY = y - TERRAIN_VERTICAL_OFFSET;
         const geologicalSurfaceY = h - TERRAIN_VERTICAL_OFFSET;
@@ -471,7 +573,15 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         if (y === 0) type = BEDROCK_BLOCK;
         else if (y === h) {
           if (biome === 'desert' && hash01(seed, x, y, z, 601) < 0.012) type = SUSPICIOUS_SAND_BLOCK;
-          else if (underwater) type = SAND_BLOCK;
+          else if (underwater || surfaceClass === 'submerged') type = SAND_BLOCK;
+          else if (surfaceClass === 'shoreline') type = biome === 'badlands' ? RED_SAND_BLOCK : SAND_BLOCK;
+          else if (surfaceClass === 'alluvial') type = hash01(seed, x, y, z, 626) < 0.32 ? CLAY_BLOCK : MUD_BLOCK;
+          else if (surfaceClass === 'rocky') {
+            if (biome === 'volcanic') type = hash01(seed, x, y, z, 627) < 0.72 ? BASALT_BLOCK : TUFF_BLOCK;
+            else if (biome === 'alpine' || biome === 'glacier') type = hash01(seed, x, y, z, 628) < 0.34 ? MARBLE_BLOCK : STONE_BLOCK;
+            else if (biome === 'badlands') type = RED_SAND_BLOCK;
+            else type = hash01(seed, x, y, z, 629) < 0.28 ? GRANITE_BLOCK : STONE_BLOCK;
+          }
           else if (biome === 'salt_flats') type = LIMESTONE_BLOCK;
           else if ((biome === 'forest' || biome === 'swamp' || biome === 'tropical_forest') && hash01(seed, x, y, z, 222) < 0.12) type = MOSS_BLOCK;
           else if (biome === 'alpine' || biome === 'glacier') type = hash01(seed, x, y, z, 235) < 0.32 ? MARBLE_BLOCK : SNOW_BLOCK;
@@ -640,7 +750,9 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       if (blocks[localIndex(lx, y, lz)] !== AIR_BLOCK) continue;
       const roll = hash01(seed, x, 0, z, 95);
       const tallChance = biome === 'forest' || biome === 'birch_forest' ? 0.075 : biome === 'meadow' || biome === 'cherry_grove' ? 0.11 : 0.045;
-      const totalChance = biome === 'forest' || biome === 'birch_forest' ? 0.26 : biome === 'meadow' || biome === 'cherry_grove' ? 0.36 : 0.17;
+      let totalChance = biome === 'forest' || biome === 'birch_forest' ? 0.26 : biome === 'meadow' || biome === 'cherry_grove' ? 0.36 : 0.17;
+      const props = sampleVoxelProps(seed, x, z, biome, slopes[lx * size + lz], moistures[lx * size + lz], hash01);
+      if (props.grassPatch) totalChance = Math.max(totalChance, 0.64);
       if (roll < tallChance) blocks[localIndex(lx, y, lz)] = TALL_GRASS_BLOCK;
       else if (roll < totalChance) blocks[localIndex(lx, y, lz)] = SHORT_GRASS_BLOCK;
     }
@@ -678,6 +790,139 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       else if (biome === 'alpine' && h > 17 && roll < 0.015) blocks[at] = GLOWSTONE_BLOCK;
     }
   }
+  // Voxolith-style procedural props adapted to Moddcraft's existing block palette:
+  // small biome-aware boulders, shrubs, coherent grass patches, and rare low stone ruins.
+  // Every choice is keyed by absolute world coordinates, and writes are clipped to this chunk.
+  const isReplaceableDecoration = (block: number): boolean =>
+    block === SHORT_GRASS_BLOCK || block === TALL_GRASS_BLOCK || block === YELLOW_FLOWER_BLOCK || block === RED_FLOWER_BLOCK ||
+    block === BLUE_ORCHID_BLOCK || block === FERN_BLOCK || block === BROWN_MUSHROOM_BLOCK || block === RED_MUSHROOM_BLOCK ||
+    block === REDWOOD_LEAVES_BLOCK || block === MANGROVE_LEAVES_BLOCK ||
+    block === BIRCH_LEAVES_BLOCK || block === PINE_LEAVES_BLOCK || block === ACACIA_LEAVES_BLOCK || block === CHERRY_LEAVES_BLOCK || block === LEAVES_BLOCK;
+  const isLog = (block: number): boolean =>
+    block === LOG_BLOCK || block === REDWOOD_LOG_BLOCK || block === BIRCH_LOG_BLOCK || block === PINE_LOG_BLOCK ||
+    block === MANGROVE_LOG_BLOCK || block === ACACIA_LOG_BLOCK || block === CHERRY_LOG_BLOCK || block === BAMBOO_BLOCK;
+  const extraHeightCache = new Map<string, number>();
+  const readHeight = (x: number, z: number): number => {
+    const lx = x - startX, lz = z - startZ;
+    if (lx >= 0 && lx < size && lz >= 0 && lz < size) return heights[lx * size + lz];
+    if (lx >= -1 && lx <= size && lz >= -1 && lz <= size) return extendedHeights[extendedIndex(lx, lz)];
+    const key = `${x},${z}`;
+    const cached = extraHeightCache.get(key);
+    if (cached !== undefined) return cached;
+    const sampled = terrainHeight(seed, x, z);
+    extraHeightCache.set(key, sampled);
+    return sampled;
+  };
+  const readWaterLevel = (x: number, z: number, h: number): number => {
+    const lx = x - startX, lz = z - startZ;
+    return lx >= 0 && lx < size && lz >= 0 && lz < size ? waterLevels[lx * size + lz] : terrainWaterLevel(seed, x, z, h);
+  };
+  const placePropBlock = (x: number, y: number, z: number, block: number, allowDecoration = true): void => {
+    const lx = x - startX, lz = z - startZ;
+    if (lx < 0 || lx >= size || lz < 0 || lz >= size || y < 1 || y >= TERRAIN_WORLD_HEIGHT - 1) return;
+    const index = localIndex(lx, y, lz);
+    if (blocks[index] === AIR_BLOCK || (allowDecoration && isReplaceableDecoration(blocks[index]))) blocks[index] = block;
+  };
+
+  // Candidate centers extend beyond the chunk edges so a boulder/shrub clipped into this
+  // chunk matches the same world-space prop generated by its neighbour.
+  for (let x = startX - 2; x < startX + size + 2; x++) {
+    for (let z = startZ - 2; z < startZ + size + 2; z++) {
+      const rockGate = hash01(seed, x, 0, z, 941) < 0.115;
+      const shrubGate = hash01(seed, x, 0, z, 942) < 0.090;
+      if (!rockGate && !shrubGate) continue;
+      if (Math.sqrt(x * x + z * z) < 12) continue;
+      const h = readHeight(x, z);
+      const biome = terrainBiome(seed, x, z, h);
+      if (readWaterLevel(x, z, h) > h + 1) continue;
+      const lx = x - startX, lz = z - startZ;
+      const column = lx >= 0 && lx < size && lz >= 0 && lz < size ? lx * size + lz : -1;
+      const slope = column >= 0 ? slopes[column] : Math.max(
+        Math.abs(h - readHeight(x - 1, z)), Math.abs(h - readHeight(x + 1, z)),
+        Math.abs(h - readHeight(x, z - 1)), Math.abs(h - readHeight(x, z + 1)),
+      );
+      const moisture = column >= 0 ? moistures[column] : sampleClimate(seed, x, z, h - TERRAIN_VERTICAL_OFFSET, noise2D, valueNoise2D).moisture;
+      const prop = sampleVoxelProps(seed, x, z, biome, slope, moisture, hash01);
+
+      if (rockGate && prop.rock) {
+        const radius = prop.rockRadius;
+        const rockType = biome === 'volcanic' ? BASALT_BLOCK : biome === 'alpine' || biome === 'glacier' ? TUFF_BLOCK : hash01(seed, x, 0, z, 949) < 0.30 ? GRANITE_BLOCK : STONE_BLOCK;
+        for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
+          const distance = dx * dx + dz * dz;
+          if (distance > radius * radius) continue;
+          const tx = x + dx, tz = z + dz;
+          const lx = tx - startX, lz = tz - startZ;
+          if (lx < 0 || lx >= size || lz < 0 || lz >= size) continue;
+          const targetH = readHeight(tx, tz);
+          if (Math.abs(targetH - h) > 1 || readWaterLevel(tx, tz, targetH) > targetH + 1) continue;
+          const baseBlock = distance === radius * radius && radius === 2 ? TUFF_BLOCK : rockType;
+          placePropBlock(tx, targetH + 1, tz, baseBlock, true);
+          if (radius === 2 && distance <= 1 && hash01(seed, tx, 0, tz, 950) < 0.72) {
+            placePropBlock(tx, targetH + 2, tz, rockType, true);
+          }
+        }
+      }
+
+      if (shrubGate && prop.shrub) {
+        const leaves = biome === 'redwood_forest' ? REDWOOD_LEAVES_BLOCK : biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK :
+          biome === 'taiga' || biome === 'glacier' ? PINE_LEAVES_BLOCK : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK :
+          biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+          if (Math.abs(dx) + Math.abs(dz) > 2) continue;
+          const tx = x + dx, tz = z + dz;
+          const lx = tx - startX, lz = tz - startZ;
+          if (lx < 0 || lx >= size || lz < 0 || lz >= size) continue;
+          const targetH = readHeight(tx, tz);
+          if (Math.abs(targetH - h) > 1 || readWaterLevel(tx, tz, targetH) > targetH + 1) continue;
+          placePropBlock(tx, targetH + 1, tz, leaves, true);
+          if (prop.shrubHeight === 2 && dx === 0 && dz === 0) placePropBlock(tx, targetH + 2, tz, leaves, true);
+        }
+      }
+    }
+  }
+
+  // Rare, partly collapsed 5x5 ruins are a voxel equivalent of the Voxolith building
+  // generator. Their footprint stays inside one chunk; deterministic flatness checks stop
+  // walls from floating over hills or crossing a river/biome boundary.
+  const ruinCell = sampleVoxelProps(seed, startX + 4, startZ + 4, 'plains', 0, 0, hash01).ruinCell;
+  if (ruinCell && Math.sqrt((startX + 4) ** 2 + (startZ + 4) ** 2) > 24) {
+    const ruinX = startX + 1 + Math.floor(hash01(seed, cx, 0, cz, 947) * 3);
+    const ruinZ = startZ + 1 + Math.floor(hash01(seed, cx, 0, cz, 948) * 3);
+    let minY = TERRAIN_WORLD_HEIGHT, maxY = 0, validRuin = true;
+    for (let dx = -2; dx <= 2 && validRuin; dx++) for (let dz = -2; dz <= 2; dz++) {
+      const tx = ruinX + dx, tz = ruinZ + dz;
+      const targetH = readHeight(tx, tz);
+      minY = Math.min(minY, targetH); maxY = Math.max(maxY, targetH);
+      if (maxY - minY > 2 || !RUIN_BIOMES.has(terrainBiome(seed, tx, tz, targetH)) || readWaterLevel(tx, tz, targetH) > targetH + 1) { validRuin = false; break; }
+      const lx = tx - startX, lz = tz - startZ;
+      for (let dy = 1; dy <= 3; dy++) {
+        const above = blocks[localIndex(lx, targetH + dy, lz)];
+        if (isLog(above) || above !== AIR_BLOCK && !isReplaceableDecoration(above)) { validRuin = false; break; }
+      }
+      if (!validRuin) break;
+    }
+    if (validRuin) {
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+        const tx = ruinX + dx, tz = ruinZ + dz;
+        const lx = tx - startX, lz = tz - startZ;
+        const targetH = readHeight(tx, tz);
+        for (let dy = 1; dy <= 3; dy++) {
+          const perimeter = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+          if (!perimeter) continue;
+          const corner = Math.abs(dx) === 2 && Math.abs(dz) === 2;
+          const wallHeight = corner ? 2 + Math.floor(hash01(seed, tx, 0, tz, 951) * 2) : 1 + Math.floor(hash01(seed, tx, 0, tz, 952) * 3);
+          if (dy > wallHeight || hash01(seed, tx, dy, tz, 953) < (corner ? 0.05 : 0.24)) continue;
+          const block = corner && dy === wallHeight ? CHISELED_STONE_BLOCK : hash01(seed, tx, dy, tz, 954) < 0.32 ? MOSSY_STONE_BLOCK : COBBLESTONE_BLOCK;
+          placePropBlock(tx, targetH + dy, tz, block, true);
+        }
+        if (Math.abs(dx) < 2 && Math.abs(dz) < 2 && hash01(seed, tx, 0, tz, 955) < 0.23) {
+          const floor = hash01(seed, tx, 0, tz, 956) < 0.48 ? MOSSY_STONE_BLOCK : COBBLESTONE_BLOCK;
+          placePropBlock(tx, targetH + 1, tz, floor, true);
+        }
+      }
+    }
+  }
+
   return blocks;
 }
 

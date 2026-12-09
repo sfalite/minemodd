@@ -5,6 +5,7 @@
 import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
+import { chooseBiomeCreature } from './worldgen-voxolith-props.js';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
 import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, TERRAIN_VERTICAL_OFFSET, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, CLAY_BALL_ITEM, AMETHYST_SHARD_ITEM, SWEET_BERRIES_ITEM, CACTUS_FRUIT_ITEM, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, LIMESTONE_BLOCK, MARBLE_BLOCK, GLOWSTONE_BLOCK, AMBER_ORE_BLOCK, AMBER_ITEM, GLOW_BERRIES_ITEM, BLUE_ORCHID_BLOCK, PINE_CONE_ITEM, BROWN_MUSHROOM_BLOCK, RED_MUSHROOM_BLOCK, FERN_BLOCK, COPPER_INGOT_ITEM, SULFUR_CRYSTAL_ITEM, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, RAW_RABBIT_ITEM, RABBIT_HIDE_ITEM, BIRCH_PLANKS_ITEM, PINE_PLANKS_ITEM, MANGROVE_PLANKS_ITEM, ACACIA_PLANKS_ITEM, CHERRY_PLANKS_ITEM, BAMBOO_PLANKS_ITEM, FOX_PELT_ITEM, CRYSTAL_ITEM, FROST_BERRY_ITEM, LAVA_GEM_ITEM, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, TUFF_BLOCK, TUFF_BRICKS_BLOCK, REDWOOD_LOG_BLOCK, REDWOOD_PLANKS_ITEM, DRIPSTONE_BLOCK, POINTED_DRIPSTONE_BLOCK, MANGROVE_ROOTS_BLOCK, GLOW_LICHEN_BLOCK, SCULK_BLOCK, SCULK_SENSOR_BLOCK, SUSPICIOUS_SAND_BLOCK, CHISELED_STONE_BLOCK, COPPER_GRATE_BLOCK, BEETROOT_ITEM, BEETROOT_SEEDS_ITEM, AMETHYST_CLUSTER_BLOCK, DEER_ANTLER_ITEM, WOLF_PELT_ITEM, REDWOOD_LEAVES_BLOCK, terrainBiome, isLavaBlockType, isWaterBlockType, type TerrainModifications } from './worldgen.js';
 
@@ -643,12 +644,13 @@ function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: n
 }
 
 function seedStartingAnimals(state: ModdcraftState, rng: () => number): void {
-  const kinds: AnimalKind[] = ['pig', 'sheep', 'cow', 'chicken', 'rabbit', 'fox', 'wolf', 'deer'];
   let attempts = 0;
   while (state.animals.length < 10 && attempts < 200) {
     attempts++;
     const offset = randomGridOffset(rng, 9, 34);
-    const kind = kinds[Math.floor(rng() * kinds.length)];
+    const groundY = terrainHeight(state.blocks.seed, offset.x, offset.z);
+    const biome = terrainBiome(state.blocks.seed, offset.x, offset.z, groundY);
+    const kind = chooseBiomeCreature(biome, rng());
     trySpawnAnimal(state, kind, offset.x, offset.z, rng);
   }
 }
@@ -664,8 +666,10 @@ function spawnWildlifeNearPlayers(state: ModdcraftState, rng: () => number): voi
     const offset = randomGridOffset(rng, 9, 28);
     const x = Math.floor(player.x) + offset.x;
     const z = Math.floor(player.z) + offset.z;
-    const kinds: AnimalKind[] = ['pig', 'sheep', 'cow', 'chicken', 'rabbit', 'fox', 'wolf', 'deer'];
-    if (trySpawnAnimal(state, kinds[Math.floor(rng() * kinds.length)], x, z, rng)) return;
+    const groundY = terrainHeight(state.blocks.seed, x, z);
+    const biome = terrainBiome(state.blocks.seed, x, z, groundY);
+    const kind = chooseBiomeCreature(biome, rng());
+    if (trySpawnAnimal(state, kind, x, z, rng)) return;
   }
 }
 
