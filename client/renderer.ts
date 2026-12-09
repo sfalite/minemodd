@@ -2,13 +2,15 @@
 import * as THREE from 'three';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
-import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, VignetteEffect } from 'postprocessing';
+import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
 import { setAmbientSound } from './audio.js';
 import { disposeLocalNavigation, navigationHeading, rebuildLocalNavMesh } from './navigation.js';
 import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
 import { cloudVisualNoise } from './visual-noise.js';
+import { prefetchTerrainChunk } from './chunk-worker-client.js';
+import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
-import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
+import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
 
 // three-mesh-bvh accelerates Three.js raycasts over voxel chunk meshes. The server's
 // authoritative block targeting remains a voxel DDA, so client raycasts cannot desync edits.
@@ -48,13 +50,13 @@ type PlayerView = {
   slots?: number[]; counts?: number[]; selected?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type AnimalDeathView = { eventId: number; animalId: number; kind: AnimalView['kind']; x: number; y: number; z: number; yaw: number; time: number };
 type CriticalHitView = { eventId: number; x: number; y: number; z: number; time: number };
 type FallingSandView = { x: number; y: number; z: number; progress: number; block?: number };
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; animalDeathEvents?: AnimalDeathView[]; criticalHitEvents?: CriticalHitView[]; fallingSand?: FallingSandView[]; chunkVersions: Record<string, number>; breakEvents?: BreakEventView[]; time: number };
-type LookAngles = { yaw: number; pitch: number };
+type LookAngles = { yaw: number; pitch: number; thirdPerson?: boolean };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number; signature: string };
 type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
 type Point = [number, number, number];
@@ -128,6 +130,12 @@ const BLOCK_COLORS: Record<number, Color> = {
   69: [0.39, 0.66, 0.35], 70: [0.38, 0.26, 0.16], 71: [0.15, 0.36, 0.22],
   75: [0.78, 0.76, 0.66], 76: [0.84, 0.86, 0.89], 77: [1.0, 0.78, 0.34], 78: [0.62, 0.43, 0.24],
   81: [0.38, 0.55, 0.87], 83: [0.50, 0.30, 0.18], 84: [0.82, 0.18, 0.17], 85: [0.20, 0.52, 0.26],
+  88: [1.0, 0.22, 0.035], 89: [0.44, 0.12, 0.08], 90: [0.39, 0.25, 0.15], 91: [0.20, 0.43, 0.26],
+  92: [0.58, 0.37, 0.22], 93: [0.43, 0.62, 0.25], 94: [0.54, 0.34, 0.25], 95: [0.82, 0.49, 0.66],
+  96: [0.50, 0.66, 0.24], 97: [0.35, 0.80, 0.90], 100: [0.86,0.79,0.62], 101: [0.49,0.32,0.20],
+  102: [0.57,0.37,0.27], 103: [0.75,0.48,0.29], 104: [0.82,0.59,0.64], 105: [0.74,0.66,0.35],
+  98: [0.79,0.42,0.39], 99: [0.67,0.53,0.42], 106: [0.70,0.37,0.18], 108: [0.37,0.68,0.84],
+  110: [0.52,0.58,0.50], 111: [0.46,0.36,0.26],
 };
 
 const FACE_NORMALS: Point[] = [
@@ -157,7 +165,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 }
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 11;
+const ATLAS_ROWS = 14;
 const ATLAS_TILE_SIZE = 32;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
@@ -299,6 +307,15 @@ function appendGrassPlant(positions: number[], colors: number[], normals: number
 }
 
 function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
+  const blockLookupCache = new Map<string, number>();
+  const getBlockCached = (x: number, y: number, z: number): number => {
+    const key = `${x},${y},${z}`;
+    const cached = blockLookupCache.get(key);
+    if (cached !== undefined) return cached;
+    const value = getBlockAt(x, y, z);
+    blockLookupCache.set(key, value);
+    return value;
+  };
   const positions: number[] = [];
   const colors: number[] = [];
   const normals: number[] = [];
@@ -309,7 +326,7 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
   for (let y = 0; y < WORLD_H; y++) {
     for (let z = startZ; z < startZ + CHUNK; z++) {
       for (let x = startX; x < startX + CHUNK; x++) {
-        const type = getBlockAt(x, y, z);
+        const type = getBlockCached(x, y, z);
         if (type === 0 || isWaterBlockType(type)) continue;
         if (type === 19 || type === 20) {
           // Flowers are small non-blocking voxel props instead of full collision cubes.
@@ -338,6 +355,9 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
           const mushroom = type === 83 ? [0.49, 0.29, 0.16] as Color : [0.83, 0.16, 0.15] as Color;
           appendBox(positions, colors, normals, uvs, x + 0.43, y + 0.02, z + 0.43, x + 0.57, y + 0.34, z + 0.57, [0.88, 0.82, 0.68], type);
           appendBox(positions, colors, normals, uvs, x + 0.25, y + 0.28, z + 0.25, x + 0.75, y + 0.51, z + 0.75, mushroom, type);
+          if (type === 84) {
+            for (const dot of [[0.36,0.43,0.36],[0.58,0.45,0.42],[0.47,0.46,0.61]] as const) appendBox(positions, colors, normals, uvs, x+dot[0],y+dot[1],z+dot[2],x+dot[0]+0.055,y+dot[1]+0.015,z+dot[2]+0.055,[0.96,0.90,0.76],84);
+          }
           continue;
         }
         if (type === 19 || type === 20) {
@@ -351,29 +371,67 @@ function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => numb
           appendBox(positions, colors, normals, uvs, x + 0.34, y + 0.58, z + 0.34, x + 0.66, y + 0.86, z + 0.66, [1.0, 0.72, 0.28], 45);
           continue;
         }
-        const base = BLOCK_COLORS[type] || [0.5, 0.5, 0.5];
-        const neighbors = [
-          getBlockAt(x + 1, y, z), getBlockAt(x - 1, y, z),
-          getBlockAt(x, y + 1, z), getBlockAt(x, y - 1, z),
-          getBlockAt(x, y, z + 1), getBlockAt(x, y, z - 1),
-        ];
+        // Full cube faces are emitted by the greedy mesher below; special plants above
+        // retain their own geometry because they are non-cubic and partly transparent.
+        continue;
+      }
+    }
+  }
 
-        for (let face = 0; face < 6; face++) {
-          // Water and plants are non-solid: terrain faces bordering them remain visible.
-          if (neighbors[face] !== 0 && !isWaterBlockType(neighbors[face]) && neighbors[face] !== SHORT_GRASS_BLOCK && neighbors[face] !== TALL_GRASS_BLOCK && neighbors[face] !== 19 && neighbors[face] !== 20 && neighbors[face] !== 45 && neighbors[face] !== 81 && neighbors[face] !== 83 && neighbors[face] !== 84 && neighbors[face] !== 85) continue;
-          let textureId = type;
-          if (type === 1) textureId = face === 2 ? 34 : face === 3 ? 2 : 33;
-          if (type === 4 && (face === 2 || face === 3)) textureId = 35;
-          const points = facePoints(x, y, z, face);
-          const normal = FACE_NORMALS[face];
-          for (const pointIndex of TRIANGLE_ORDER) {
-            const point = points[pointIndex];
-            positions.push(point[0], point[1], point[2]);
-            colors.push(FACE_LIGHT[face], FACE_LIGHT[face], FACE_LIGHT[face]);
-            normals.push(normal[0], normal[1], normal[2]);
-            const uv = atlasUv(textureId, pointIndex); uvs.push(uv[0], uv[1]);
-          }
+  // Greedy meshing: merge coplanar faces with the same block ID into one quad. This
+  // materially cuts vertex count for large flat surfaces while preserving voxel edits.
+  const transparentForFaces = (id: number): boolean => id === 0 || isWaterBlockType(id) ||
+    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85;
+  const emitGreedyQuad = (face: number, slice: number, uStart: number, vStart: number, width: number, height: number, type: number) => {
+    const gx = startX, gz = startZ;
+    let points: Point[];
+    if (face === 0) { const px = gx + slice + 1, y = vStart, z = gz + uStart; points = [[px,y,z],[px,y+height,z],[px,y+height,z+width],[px,y,z+width]]; }
+    else if (face === 1) { const px = gx + slice, y = vStart, z = gz + uStart; points = [[px,y,z+width],[px,y+height,z+width],[px,y+height,z],[px,y,z]]; }
+    else if (face === 2) { const py = slice + 1, x = gx + uStart, z = gz + vStart; points = [[x,py,z],[x,py,z+height],[x+width,py,z+height],[x+width,py,z]]; }
+    else if (face === 3) { const py = slice, x = gx + uStart, z = gz + vStart; points = [[x,py,z+height],[x,py,z],[x+width,py,z],[x+width,py,z+height]]; }
+    else if (face === 4) { const pz = gz + slice + 1, x = gx + uStart, y = vStart; points = [[x+width,y,pz],[x+width,y+height,pz],[x,y+height,pz],[x,y,pz]]; }
+    else { const pz = gz + slice, x = gx + uStart, y = vStart; points = [[x,y,pz],[x,y+height,pz],[x+width,y+height,pz],[x+width,y,pz]]; }
+    let textureId = type;
+    if (type === 1) textureId = face === 2 ? 34 : face === 3 ? 2 : 33;
+    if (type === 4 && (face === 2 || face === 3)) textureId = 35;
+    const normal = FACE_NORMALS[face];
+    for (const corner of TRIANGLE_ORDER) {
+      const point = points[corner]; positions.push(point[0], point[1], point[2]);
+      const lighting = FACE_LIGHT[face]; colors.push(lighting, lighting, lighting);
+      normals.push(normal[0], normal[1], normal[2]);
+      const uv = atlasUv(textureId, corner); uvs.push(uv[0], uv[1]);
+    }
+  };
+  for (let face = 0; face < 6; face++) {
+    const slices = (face === 0 || face === 1 || face === 4 || face === 5) ? CHUNK : WORLD_H;
+    const maskWidth = CHUNK;
+    const maskHeight = (face === 0 || face === 1 || face === 4 || face === 5) ? WORLD_H : CHUNK;
+    for (let slice = 0; slice < slices; slice++) {
+      const mask = new Int16Array(maskWidth * maskHeight);
+      for (let v = 0; v < maskHeight; v++) for (let u = 0; u < maskWidth; u++) {
+        let x: number, y: number, z: number;
+        if (face === 0 || face === 1) { x = startX + slice; y = v; z = startZ + u; }
+        else if (face === 2 || face === 3) { x = startX + u; y = slice; z = startZ + v; }
+        else { x = startX + u; y = v; z = startZ + slice; }
+        const type = getBlockCached(x, y, z);
+        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85) continue;
+        let nx = x, ny = y, nz = z;
+        if (face === 0) nx++; else if (face === 1) nx--; else if (face === 2) ny++; else if (face === 3) ny--; else if (face === 4) nz++; else nz--;
+        if (transparentForFaces(getBlockCached(nx, ny, nz))) mask[v * maskWidth + u] = type;
+      }
+      for (let v = 0; v < maskHeight; v++) for (let u = 0; u < maskWidth;) {
+        const type = mask[v * maskWidth + u];
+        if (!type) { u++; continue; }
+        let width = 1;
+        while (u + width < maskWidth && mask[v * maskWidth + u + width] === type) width++;
+        let height = 1, expand = true;
+        while (v + height < maskHeight && expand) {
+          for (let k = 0; k < width; k++) if (mask[(v + height) * maskWidth + u + k] !== type) { expand = false; break; }
+          if (expand) height++;
         }
+        emitGreedyQuad(face, slice, u, v, width, height, type);
+        for (let dy = 0; dy < height; dy++) for (let dx = 0; dx < width; dx++) mask[(v + dy) * maskWidth + u + dx] = 0;
+        u += width;
       }
     }
   }
@@ -491,6 +549,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
+  let lastShadowRefresh = 0;
 
   const scene = new THREE.Scene();
   const daySky = new THREE.Color(0x72b6ea);
@@ -510,12 +569,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const composer = new EffectComposer(renderer);
   composer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
   composer.addPass(new RenderPass(scene, camera));
+  const ssao = new SSAOEffect(scene, camera, { samples: 8, rings: 3, radius: 2.2, intensity: 1.15, luminanceInfluence: 0.62 });
   composer.addPass(new EffectPass(
     camera,
-    new BloomEffect({ intensity: 0.19, luminanceThreshold: 0.9, luminanceSmoothing: 0.2, mipmapBlur: true }),
-    new BrightnessContrastEffect({ brightness: 0.002, contrast: 0.055 }),
-    new VignetteEffect({ offset: 0.5, darkness: 0.16 }),
+    ssao,
+    new BloomEffect({ intensity: 0.23, luminanceThreshold: 0.88, luminanceSmoothing: 0.24, mipmapBlur: true }),
+    new BrightnessContrastEffect({ brightness: 0.003, contrast: 0.065 }),
+    new VignetteEffect({ offset: 0.48, darkness: 0.18 }),
   ));
+  composer.addPass(new EffectPass(camera, new SMAAEffect()));
 
   // A compact, articulated voxel hand anchored in the lower-right of the view.
   // The cuff separates the sleeve from the skin and small fingers make the silhouette readable.
@@ -1033,6 +1095,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const chunks = new Map<string, ChunkCache>();
   const chunkData = new Map<string, ChunkDataCache>();
+  const generatedChunkPrefetch = new Map<string, Uint8Array>();
+  const pendingPrefetch = new Set<string>();
   const chunkSignatureCache = new WeakMap<object, Map<string, string>>();
   function chunkEditSignature(state: RenderState, key: string): string {
     const owner = state.modifiedChunks && typeof state.modifiedChunks === 'object' ? state.modifiedChunks : {};
@@ -1082,6 +1146,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let lastLocalHealth = -1;
   let lastLocalHurtTicks = 0;
   let cameraShakeUntil = 0;
+  let previousSelfDead = false;
+  let lastThirdPerson = false;
 
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
@@ -1101,10 +1167,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const signature = chunkEditSignature(state, key);
     let entry = chunkData.get(key);
     if (!entry || entry.version !== version || entry.signature !== signature) {
-      const blocks = generateTerrainChunk(state.worldSeed, chunkX, chunkZ);
+      const prefetched = generatedChunkPrefetch.get(key);
+      const blocks = prefetched ? prefetched.slice() : generateTerrainChunk(state.worldSeed, chunkX, chunkZ);
+      generatedChunkPrefetch.delete(key);
       applyTerrainModifications(blocks, chunkX, chunkZ, state.modifiedChunks);
       entry = { blocks, version, signature };
       chunkData.set(key, entry);
+      // Persistent storage contains the immutable base chunk, never player edits.
+      void putCachedTerrainChunk(state.worldSeed, chunkX, chunkZ, prefetched || generateTerrainChunk(state.worldSeed, chunkX, chunkZ));
     }
     return entry.blocks;
   }
@@ -1195,6 +1265,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const centerX = Math.floor(focusX / CHUNK);
     const centerZ = Math.floor(focusZ / CHUNK);
     const desired = new Set<string>();
+    // Pre-generate the next ring off the main thread. Comlink worker failure is harmless:
+    // getChunkData keeps the deterministic synchronous fallback.
+    for (let dz = -RENDER_CHUNK_RADIUS - 1; dz <= RENDER_CHUNK_RADIUS + 1; dz++) for (let dx = -RENDER_CHUNK_RADIUS - 1; dx <= RENDER_CHUNK_RADIUS + 1; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== RENDER_CHUNK_RADIUS + 1) continue;
+      const cx = centerX + dx, cz = centerZ + dz, key = terrainChunkKey(cx, cz);
+      if (chunkData.has(key) || generatedChunkPrefetch.has(key) || pendingPrefetch.has(key)) continue;
+      pendingPrefetch.add(key);
+      void getCachedTerrainChunk(state.worldSeed, cx, cz).then(async (cached) => {
+        if (cached) return cached;
+        return await prefetchTerrainChunk(state.worldSeed, cx, cz);
+      }).then((data) => {
+        if (!data || !data.length || data.length !== CHUNK * WORLD_H * CHUNK || chunkData.has(key)) return;
+        generatedChunkPrefetch.set(key, data);
+        while (generatedChunkPrefetch.size > 100) generatedChunkPrefetch.delete(generatedChunkPrefetch.keys().next().value as string);
+      }).catch(() => undefined).finally(() => pendingPrefetch.delete(key));
+    }
 
     for (let dz = -RENDER_CHUNK_RADIUS; dz <= RENDER_CHUNK_RADIUS; dz++) {
       for (let dx = -RENDER_CHUNK_RADIUS; dx <= RENDER_CHUNK_RADIUS; dx++) {
@@ -1444,6 +1530,26 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.07, 0.07, 0.04, 0x252525, -0.11, 0.98, -0.75);
       addPart(0.07, 0.07, 0.04, 0x252525, 0.11, 0.98, -0.75);
       legsFor(0x77736b, 0.35, 0.14, -0.30, 0.31);
+    } else if (kind === 'rabbit') {
+      addPart(0.40, 0.34, 0.48, 0xb8a58c, 0, 0.42, 0.03);
+      addPart(0.28, 0.27, 0.27, 0xd2c0a8, 0, 0.61, -0.25);
+      addPart(0.09, 0.36, 0.08, 0xb8a58c, -0.08, 0.91, -0.28);
+      addPart(0.09, 0.32, 0.08, 0xb8a58c, 0.08, 0.89, -0.27);
+      addPart(0.05, 0.05, 0.04, 0x222222, -0.07, 0.64, -0.393);
+      addPart(0.05, 0.05, 0.04, 0x222222, 0.07, 0.64, -0.393);
+      addPart(0.08, 0.07, 0.07, 0xd98792, 0, 0.55, -0.40);
+      legsFor(0x8c7b68, 0.24, 0.085, -0.14, 0.16);
+    } else if (kind === 'fox') {
+      addPart(0.52, 0.43, 0.72, 0xd87932, 0, 0.58, 0.06);
+      addPart(0.34, 0.34, 0.38, 0xe17e35, 0, 0.82, -0.39);
+      addPart(0.23, 0.19, 0.23, 0xf5ead7, 0, 0.69, -0.64);
+      addPart(0.11, 0.12, 0.08, 0x202020, -0.09, 0.88, -0.54);
+      addPart(0.11, 0.12, 0.08, 0x202020, 0.09, 0.88, -0.54);
+      addPart(0.11, 0.20, 0.12, 0xd87932, -0.12, 1.05, -0.44);
+      addPart(0.11, 0.20, 0.12, 0xd87932, 0.12, 1.05, -0.44);
+      addPart(0.24, 0.24, 0.42, 0xd87932, 0, 0.53, 0.57);
+      addPart(0.21, 0.20, 0.22, 0xf5ead7, 0, 0.53, 0.83);
+      legsFor(0x6d482f, 0.36, 0.11, -0.24, 0.26);
     } else {
       addPart(0.46, 0.44, 0.49, 0xf0eee5, 0, 0.52, 0.02);
       addPart(0.25, 0.25, 0.25, 0xf3f0e8, 0, 0.83, -0.23);
@@ -1621,9 +1727,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
-  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number, now: number) {
+  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number, now: number, showLocal = false) {
     for (const [id, avatar] of avatars) {
-      if (id in players && id !== localPlayerId) continue;
+      if (id in players && (id !== localPlayerId || showLocal) && !(id === localPlayerId && players[id]?.dead)) continue;
       scene.remove(avatar.root);
       for (const material of avatar.materials) material.dispose();
       for (const geometry of avatar.geometries) geometry.dispose();
@@ -1631,8 +1737,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
 
     for (const id of Object.keys(players).sort()) {
-      if (id === localPlayerId) continue;
+      if (id === localPlayerId && !showLocal) continue;
       const p = players[id];
+      if (id === localPlayerId && p.dead) continue;
       let avatar = avatars.get(id);
       if (!avatar) {
         avatar = createAvatar(id);
@@ -1663,12 +1770,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       avatar.root.rotation.y += yawDelta;
       const movement = p.move ? Math.min(1, Math.hypot(p.move[0], p.move[1])) : 0;
       const walking = movement > 0.04 && p.grounded !== false ? movement : 0;
+      const airborne = p.grounded === false ? 1 : 0;
       avatar.walkPhase += dt * (5 + walking * 9);
       const stride = Math.sin(avatar.walkPhase) * 0.58 * walking;
-      avatar.leftLeg.rotation.x = stride;
-      avatar.rightLeg.rotation.x = -stride;
-      avatar.leftArm.rotation.x = -stride * 0.7;
-      avatar.rightArm.rotation.x = stride * 0.7;
+      avatar.leftLeg.rotation.x = stride + airborne * 0.15;
+      avatar.rightLeg.rotation.x = -stride - airborne * 0.15;
+      avatar.leftArm.rotation.x = -stride * 0.7 - airborne * 0.32;
+      avatar.rightArm.rotation.x = stride * 0.7 - airborne * 0.32;
     }
   }
 
@@ -1758,7 +1866,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     camera.rotation.set(pitch, -yaw, 0, 'YXZ');
     const targetPosition = new THREE.Vector3(self.x, self.y, self.z);
     const respawnNotice = 'Respawned — inventory empty';
-    const newLocalRespawn = self.notice === respawnNotice && lastLocalNotice !== respawnNotice;
+    const newLocalRespawn = (self.notice === respawnNotice && lastLocalNotice !== respawnNotice) || (previousSelfDead && !self.dead);
+    previousSelfDead = !!self.dead;
     if (hasLocalTarget) {
       const correctionDistance = targetPosition.distanceTo(localLastTarget);
       const normalFrameDistance = Math.max(0.22, dt * 9.5 + 0.06);
@@ -1793,17 +1902,23 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       camera.translateX(Math.sin(now * 0.079) * shake);
       camera.translateY(Math.cos(now * 0.103) * shake * 0.72);
     }
+    const thirdPerson = !!localLook?.thirdPerson;
+    lastThirdPerson = thirdPerson;
     const deathCameraActive = !!localDeathAvatar && self.dead;
     if (deathCameraActive && localDeathAvatar) {
       const corpse = localDeathAvatar.deathOrigin;
       const yawAtDeath = localDeathAvatar.deathYaw;
       camera.position.set(corpse.x + Math.sin(yawAtDeath) * 3.4, corpse.y + 2.25, corpse.z + Math.cos(yawAtDeath) * 3.4);
       camera.lookAt(corpse.x, corpse.y + 0.72, corpse.z);
+    } else if (thirdPerson && !self.dead) {
+      const back = 4.4;
+      camera.position.set(visualX - Math.sin(yaw) * back, visualY + 2.0, visualZ + Math.cos(yaw) * back);
+      camera.lookAt(visualX, visualY + 1.15, visualZ);
     }
 
     const swingAge = (now - lastHandSwingAt) / 220;
     const swing = swingAge >= 0 && swingAge < 1 ? Math.sin(swingAge * Math.PI) : 0;
-    handRoot.visible = !self.dead;
+    handRoot.visible = !self.dead && !thirdPerson;
     handRoot.position.set(
       0.48 + Math.sin(walkPhase) * 0.018 * walkAmount,
       -0.52 + Math.abs(Math.sin(walkPhase)) * 0.026 * walkAmount + Math.sin(now * 0.0014) * 0.004 + swing * 0.035,
@@ -1820,7 +1935,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const selectedCount = self.counts?.[selectedIndex] || 0;
     const selectedItemId = selectedCount > 0 ? (self.slots?.[selectedIndex] || 0) : 0;
     syncLocalHeldItem(selectedItemId);
-    heldItemRoot.visible = !self.dead && selectedItemId > 0;
+    heldItemRoot.visible = !self.dead && !thirdPerson && selectedItemId > 0;
 
     const phase = (state.time % DAY_TICKS) / DAY_TICKS;
     const sunAngle = (phase + 0.25) * Math.PI * 2;
@@ -1832,18 +1947,21 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const weatherHash = (Math.imul((state.worldSeed ^ weatherCycle) | 0, 1664525) + 1013904223) >>> 0;
     const weatherRoll = weatherHash / 4294967296;
     const weatherPhase = state.time % 4800;
-    const raining = weatherRoll > 0.82 && weatherPhase >= 650 && weatherPhase <= 4150;
-    const storm = raining && weatherRoll > 0.965;
+    const raining = weatherRoll > 0.91 && weatherPhase >= 850 && weatherPhase <= 3850;
+    const storm = raining && weatherRoll > 0.982;
     setAmbientSound('rain', raining);
     setAmbientSound('storm', storm);
     const lightning = storm && ((state.time + ((state.worldSeed >>> 0) % 1123)) % 1120) < 2;
     skyColor.copy(nightSky).lerp(daySky, daylight);
+    const horizonWarmth = Math.max(0, 1 - Math.abs(sunHeight) / 0.24);
+    if (sunHeight > -0.04 && sunHeight < 0.25) skyColor.lerp(new THREE.Color(0xffa064), horizonWarmth * (1 - Math.max(0, sunHeight) * 0.5));
     if (raining) skyColor.lerp(stormSky, storm ? 0.48 : 0.26);
     if (lightning) skyColor.lerp(lightningSky, 0.76);
     scene.background = skyColor;
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
     cloudMaterial.color.setHex(storm ? 0x48535f : raining ? 0x74818e : daylight < 0.2 ? 0x687487 : 0xffffff);
     hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
+    sun.color.setRGB(1.0, 0.92 - horizonWarmth * 0.18, 0.80 - horizonWarmth * 0.30);
     sun.intensity = (0.04 + 1.95 * daylight) * (raining ? (storm ? 0.42 : 0.68) : 1) + (lightning ? 1.7 : 0);
     rainDrops.visible = raining;
     rainMaterial.opacity = storm ? 0.82 : 0.62;
@@ -1947,7 +2065,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
 
     updateTargetOutline(state, self);
-    syncAvatars(state.players, localPlayerId, dt, now);
+    syncAvatars(state.players, localPlayerId, dt, now, thirdPerson);
     syncAnimals(state.animals || [], state.animalDeathEvents || [], camera.position.x, camera.position.z, dt);
     syncDrops(state.drops || [], now, dt);
     syncFallingSandVisuals(state.fallingSand || []);

@@ -1,7 +1,7 @@
 import { ITEMS, itemInfo } from './items.js';
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 11;
+const ATLAS_ROWS = 14;
 const TILE_SIZE = 32;
 const BLOCK_ATLAS_OVERRIDES: Record<number, string> = {
   33: '#765037', // grass block side (top border painted green)
@@ -106,6 +106,26 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
   } else if (id === 78) {
     pixelNoise(ctx, id + 29, parseHex('#9a6b41'), size, Math.max(2, Math.floor(s)));
     ctx.fillStyle = '#f0a541'; for (let i = 0; i < 6; i++) ctx.fillRect(((i * 5 + 2) % 14) * s, ((i * 9 + 1) % 14) * s, s * 2, s * 2);
+  } else if (id === 88) {
+    ctx.fillStyle = '#ff5a13'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+201,parseHex('#ff5a13'),size,Math.max(2,Math.floor(s)));
+    ctx.fillStyle='#ffd34d'; for(let i=0;i<7;i++) ctx.fillRect(((i*5+2)%14)*s,((i*7+1)%14)*s,s*2,s*2);
+  } else if (id === 89) {
+    ctx.fillStyle='#3d2926'; ctx.fillRect(0,0,size,size); ctx.strokeStyle='#fb5621'; ctx.lineWidth=s*1.5; for(let i=0;i<6;i++){ctx.beginPath();ctx.moveTo((i*3%15)*s,0);ctx.lineTo((i*5+4)%16*s,size);ctx.stroke();}
+  } else if (id >= 90 && id <= 95) {
+    const bases: Record<number,string> = {90:'#674932',91:'#397a4d',92:'#a66b3e',93:'#78a94a',94:'#906046',95:'#e48db1'};
+    ctx.fillStyle=bases[id] || '#777777'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+207,parseHex(bases[id] || '#777777'),size,Math.max(2,Math.floor(s)));
+    if ([90,92,94].includes(id)) {ctx.strokeStyle='#49352a';ctx.lineWidth=s;for(let i=2;i<15;i+=4){ctx.beginPath();ctx.moveTo(i*s,0);ctx.lineTo(i*s,size);ctx.stroke();}}
+    if (id===95) {ctx.fillStyle='#ffd4e6';for(let i=0;i<6;i++)ctx.fillRect(((i*5+1)%14)*s,((i*7+3)%14)*s,s*2,s*2);}
+  } else if (id === 96) {
+    ctx.fillStyle='#8eb64b';ctx.fillRect(0,0,size,size);ctx.fillStyle='#d4d986';for(let y=0;y<size;y+=s*4)ctx.fillRect(s*6,y,s*3,s*2);ctx.fillStyle='#54762f';ctx.fillRect(s*4,0,s,size);ctx.fillRect(s*11,0,s,size);
+  } else if (id === 97 || id === 107 || id === 109) {
+    ctx.fillStyle=id===109?'#ff4d14':'#2e6974';ctx.fillRect(0,0,size,size);pixelNoise(ctx,id+217,parseHex(id===109?'#ff4d14':'#2e6974'),size,Math.max(2,Math.floor(s)));
+    ctx.fillStyle=id===109?'#ffce4f':'#9df8ff';for(let i=0;i<7;i++)ctx.fillRect(((i*5+2)%15)*s,((i*9+1)%15)*s,s*2,s*2);
+  } else if (id >= 100 && id <= 105) {
+    const bases: Record<number,string> = {100:'#ded0a5',101:'#795239',102:'#92614b',103:'#c7814b',104:'#d89aa8',105:'#c2b36b'};
+    ctx.fillStyle=bases[id];ctx.fillRect(0,0,size,size);ctx.strokeStyle='#5f4630';ctx.lineWidth=Math.max(1,s);for(let y=s*4;y<size;y+=s*4){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(size,y);ctx.stroke();}
+  } else if (id === 110 || id === 111) {
+    ctx.fillStyle=id===110?'#9eab9a':'#826b56';ctx.fillRect(0,0,size,size);pixelNoise(ctx,id+231,parseHex(id===110?'#9eab9a':'#826b56'),size,Math.max(2,Math.floor(s)));
   } else if (id === 81 || id === 83 || id === 84 || id === 85) {
     ctx.clearRect(0,0,size,size); ctx.fillStyle = id === 81 ? '#4b9c4f' : id === 85 ? '#3d8c4b' : '#478a3b';
     for (let i = 0; i < 5; i++) { const xx = (3 + i * 3) * s; ctx.fillRect(xx, (id === 85 ? 4 : 8) * s, s, (id === 85 ? 12 : 7) * s); }

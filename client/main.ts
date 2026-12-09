@@ -13,7 +13,7 @@ type PlayerView = {
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; breakEvents?: BreakEventView[]; time: number };
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -70,6 +70,7 @@ let inventoryActionMode = 0;
 let interactSequence = 0;
 let closeCraftSequence = 0;
 let respawnSequence = 0;
+let thirdPersonMode = false;
 let localDead = false;
 let touchMine = false;
 let touchPlace = false;
@@ -275,6 +276,12 @@ document.addEventListener('keydown', (event) => {
       keyboardDown.add(' ');
       jumpLatchUntil = Math.max(jumpLatchUntil, performance.now() + 140);
     }
+  }
+  if (!isTyping && (event.key === 'v' || event.key === 'V') && !event.repeat) {
+    event.preventDefault();
+    thirdPersonMode = !thirdPersonMode;
+    statusElement.textContent = thirdPersonMode ? 'Third person (V to switch)' : 'First person (V to switch)';
+    return;
   }
   if (!isTyping && (event.key === 'm' || event.key === 'M') && !event.repeat) {
     event.preventDefault();
@@ -640,7 +647,7 @@ game.onFrame(({ state }) => {
   // Draw it here directly instead of scheduling a second RAF that can render a
   // one-frame-stale snapshot beside the SDK's own interpolation loop.
   const drawStartedAt = performance.now();
-  renderer.draw(merged, localPlayerId, { yaw, pitch });
+  renderer.draw(merged, localPlayerId, { yaw, pitch, thirdPerson: thirdPersonMode });
   lastDrawMs = performance.now() - drawStartedAt;
   maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
 

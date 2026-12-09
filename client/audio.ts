@@ -1,6 +1,6 @@
 import { Howl, Howler } from 'howler';
 
-type SoundKey = 'mine' | 'break' | 'place' | 'jump' | 'hurt' | 'pickup' | 'craft' | 'attack' | 'water' | 'bubble' | 'footstep' | 'rain' | 'storm';
+type SoundKey = 'mine' | 'break' | 'place' | 'jump' | 'hurt' | 'pickup' | 'craft' | 'attack' | 'water' | 'bubble' | 'footstep' | 'rain' | 'storm' | 'music';
 
 type SoundDefinition = { src: string; volume: number; loop?: boolean };
 const definitions: Record<SoundKey, SoundDefinition> = {
@@ -17,6 +17,7 @@ const definitions: Record<SoundKey, SoundDefinition> = {
   footstep: { src: 'assets/sfx/footstep.wav', volume: 0.16 },
   rain:   { src: 'assets/sfx/rain.wav', volume: 0.11, loop: true },
   storm:  { src: 'assets/sfx/storm.wav', volume: 0.18, loop: true },
+  music:  { src: 'assets/music/ambient.wav', volume: 0.12, loop: true },
 };
 
 const sounds = new Map<SoundKey, Howl>();
@@ -86,6 +87,8 @@ export function unlockGameAudio(): void {
   }
   syncAmbient('rain');
   syncAmbient('storm');
+  const music = getSound('music');
+  if (!music.playing()) { const id = music.play(); music.fade(0, definitions.music.volume, 1800, id); }
 }
 
 export function playSfx(key: Exclude<SoundKey, 'rain' | 'storm'>): void {
