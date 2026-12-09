@@ -17,7 +17,7 @@ type CachedChunk = {
 class ModdcraftChunkDatabase extends Dexie {
   chunks!: Table<CachedChunk, string>;
   constructor() {
-    super('moddcraft-terrain-cache-c43');
+    super('moddcraft-terrain-cache-c46');
     this.version(1).stores({ chunks: '&key, seed, updatedAt' });
   }
 }
@@ -36,6 +36,13 @@ function keyFor(seed: number, cx: number, cz: number): string {
 }
 
 async function encodeVoxelIds(blocks: Uint8Array): Promise<{ format: CachedChunk['format']; payload: ArrayBuffer }> {
+  // A typical 8x64x8 voxel chunk is only 4 KiB. Running a 4-byte float vertex codec on
+  // those tiny byte IDs costs more CPU than the storage it saves, so keep small chunks raw.
+  if (blocks.length < 16_384) {
+    const payload = new ArrayBuffer(blocks.byteLength);
+    new Uint8Array(payload).set(blocks);
+    return { format: 'raw', payload };
+  }
   // meshoptimizer's vertex codec expects at least one 4-byte component per vertex.
   // Represent each voxel ID as an exact f32 value for the cache only; the authoritative
   // world and all client chunk buffers continue to use Uint8Array IDs.

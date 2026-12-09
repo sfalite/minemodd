@@ -166,7 +166,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 
 const ATLAS_COLUMNS = 8;
 const ATLAS_ROWS = 16;
-const ATLAS_TILE_SIZE = 32;
+const ATLAS_TILE_SIZE = 64;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
 
@@ -307,15 +307,9 @@ function appendGrassPlant(positions: number[], colors: number[], normals: number
 }
 
 function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): THREE.BufferGeometry {
-  const blockLookupCache = new Map<string, number>();
-  const getBlockCached = (x: number, y: number, z: number): number => {
-    const key = `${x},${y},${z}`;
-    const cached = blockLookupCache.get(key);
-    if (cached !== undefined) return cached;
-    const value = getBlockAt(x, y, z);
-    blockLookupCache.set(key, value);
-    return value;
-  };
+  // The caller supplies a compact typed-array sampler for the chunk plus its cardinal border.
+  // Avoid allocating a string-keyed Map entry for every block coordinate during meshing.
+  const getBlockCached = getBlockAt;
   const positions: number[] = [];
   const colors: number[] = [];
   const normals: number[] = [];
@@ -539,14 +533,24 @@ function createAvatar(id: string): Avatar {
 }
 
 export function createRenderer(canvas: HTMLCanvasElement) {
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const hardwareThreads = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
+  const deviceMemory = typeof navigator !== 'undefined' ? ((navigator as Navigator & { deviceMemory?: number }).deviceMemory || 4) : 4;
+  const cssPixels = Math.max(1, window.innerWidth) * Math.max(1, window.innerHeight);
+  const maxQualityTier = !coarsePointer && hardwareThreads >= 8 && deviceMemory >= 8 ? 2 : 1;
+  const initialQualityTier = (coarsePointer || hardwareThreads <= 4 || deviceMemory <= 3) ? 0 : (maxQualityTier === 2 && cssPixels <= 3_800_000 ? 2 : 1);
+  let activeQualityTier = initialQualityTier; // 0=eco, 1=balanced, 2=high
+  const lowPowerDevice = initialQualityTier === 0;
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    // SMAA runs in the composer. Avoid extra MSAA on low-power devices where it doubles
+    // part of the anti-aliasing cost without a meaningful benefit at voxel resolution.
+    antialias: !lowPowerDevice,
     alpha: false,
     powerPreference: 'high-performance',
   });
-  // Keep the internal render target modest on integrated GPUs; CSS resolution stays full-size.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  // Cap internal render resolution adaptively; CSS resolution stays full-size.
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialQualityTier === 0 ? 0.82 : initialQualityTier === 1 ? 1.0 : 1.25));
   renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   // Real directional shadows are updated in small time/position batches below instead of
@@ -599,7 +603,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let composer: EffectComposer;
   let composerFailed = false;
   try {
-    composer = buildComposer(true);
+    const useSsao = !lowPowerDevice && window.innerWidth * window.innerHeight <= 3_200_000;
+    composer = buildComposer(useSsao);
   } catch (error) {
     console.warn('Moddcraft: SSAO initialization failed; using fallback postprocessing.', error);
     composer = buildComposer(false);
@@ -643,7 +648,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.position.set(32, 34, -10);
   sun.target.position.set(32, 0, 32);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(activeQualityTier === 0 ? 256 : activeQualityTier === 1 ? 512 : 1024, activeQualityTier === 0 ? 256 : activeQualityTier === 1 ? 512 : 1024);
   sun.shadow.camera.left = -20;
   sun.shadow.camera.right = 20;
   sun.shadow.camera.top = 20;
@@ -652,7 +657,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.shadow.camera.far = 95;
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.00025;
-  sun.shadow.normalBias = 0.025;
+  sun.shadow.normalBias = activeQualityTier === 0 ? 0.035 : 0.018;
+  sun.shadow.radius = activeQualityTier === 0 ? 1.5 : activeQualityTier === 1 ? 2.0 : 2.8;
   scene.add(sun, sun.target);
   let lastShadowUpdateBucket = -1;
   let lastShadowAnchorX = Number.NaN;
@@ -809,6 +815,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const rainImpact = new Uint8Array(RAIN_COUNT);
   const rainLastY = new Float32Array(RAIN_COUNT); rainLastY.fill(Number.NaN);
   let rainClock = 0;
+  let rainCollisionFrame = 0;
 
   type WaterSplashParticle = { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; maxLife: number };
   const MAX_RAIN_SPLASH_PARTICLES = 384;
@@ -1123,6 +1130,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const chunks = new Map<string, ChunkCache>();
   const chunkData = new Map<string, ChunkDataCache>();
+  const baseChunkData = new Map<string, Uint8Array>();
   const generatedChunkPrefetch = new Map<string, Uint8Array>();
   const pendingPrefetch = new Set<string>();
   const chunkSignatureCache = new WeakMap<object, Map<string, string>>();
@@ -1189,20 +1197,88 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     camera.updateProjectionMatrix();
   }
 
+  let qualitySampleSeconds = 0;
+  let qualitySampleFrames = 0;
+  let lowFpsSeconds = 0;
+  let highFpsSeconds = 0;
+  let lastQualityChangeAt = performance.now();
+
+  function applyQualityTier(nextTier: number): void {
+    const tier = Math.max(0, Math.min(maxQualityTier, Math.trunc(nextTier)));
+    if (tier === activeQualityTier) return;
+    activeQualityTier = tier;
+    const pixelRatioCap = tier === 0 ? 0.82 : tier === 1 ? 1.0 : 1.25;
+    const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
+    const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+    renderer.setSize(width, height, false);
+    composer.setSize(width, height);
+    canvasWidth = width;
+    canvasHeight = height;
+    const shadowSize = tier === 0 ? 256 : tier === 1 ? 512 : 1024;
+    if (sun.shadow.mapSize.x !== shadowSize || sun.shadow.mapSize.y !== shadowSize) {
+      sun.shadow.mapSize.set(shadowSize, shadowSize);
+      sun.shadow.camera.updateProjectionMatrix();
+    }
+    sun.shadow.normalBias = tier === 0 ? 0.035 : 0.018;
+    sun.shadow.radius = tier === 0 ? 1.5 : tier === 1 ? 2.0 : 2.8;
+    sun.shadow.needsUpdate = true;
+    lastShadowUpdateBucket = -1;
+    lastShadowAnchorX = Number.NaN;
+    lastShadowAnchorZ = Number.NaN;
+  }
+
+  /** Adapt resolution and shadow cost to real frame times, using hysteresis to avoid flicker. */
+  function updateAdaptiveQuality(frameSeconds: number): void {
+    qualitySampleSeconds += Math.max(0.001, Math.min(0.25, frameSeconds));
+    qualitySampleFrames++;
+    if (qualitySampleSeconds < 3.0) return;
+    const fps = qualitySampleFrames / qualitySampleSeconds;
+    if (fps < 38) {
+      lowFpsSeconds += qualitySampleSeconds;
+      highFpsSeconds = 0;
+    } else if (fps > 57) {
+      highFpsSeconds += qualitySampleSeconds;
+      lowFpsSeconds = Math.max(0, lowFpsSeconds - qualitySampleSeconds * 0.6);
+    } else {
+      lowFpsSeconds = Math.max(0, lowFpsSeconds - qualitySampleSeconds * 0.5);
+      highFpsSeconds = Math.max(0, highFpsSeconds - qualitySampleSeconds * 0.8);
+    }
+    const now = performance.now();
+    if (now - lastQualityChangeAt >= 5.0 * 1000 && lowFpsSeconds >= 4.0 && activeQualityTier > 0) {
+      applyQualityTier(activeQualityTier - 1);
+      lastQualityChangeAt = now;
+      lowFpsSeconds = 0; highFpsSeconds = 0;
+    } else if (now - lastQualityChangeAt >= 10.0 * 1000 && highFpsSeconds >= 12.0 && activeQualityTier < maxQualityTier) {
+      applyQualityTier(activeQualityTier + 1);
+      lastQualityChangeAt = now;
+      lowFpsSeconds = 0; highFpsSeconds = 0;
+    }
+    qualitySampleSeconds = 0;
+    qualitySampleFrames = 0;
+  }
+
   function getChunkData(state: RenderState, chunkX: number, chunkZ: number): Uint8Array {
     const key = terrainChunkKey(chunkX, chunkZ);
     const version = Math.round(state.chunkVersions?.[key] || 0);
     const signature = chunkEditSignature(state, key);
     let entry = chunkData.get(key);
     if (!entry || entry.version !== version || entry.signature !== signature) {
-      const prefetched = generatedChunkPrefetch.get(key);
-      const blocks = prefetched ? prefetched.slice() : generateTerrainChunk(state.worldSeed, chunkX, chunkZ);
-      generatedChunkPrefetch.delete(key);
-      applyTerrainModifications(blocks, chunkX, chunkZ, state.modifiedChunks);
+      // The immutable base survives block edits. Previously every changed chunk regenerated
+      // its entire procedural terrain before applying the new edit, causing avoidable spikes.
+      let baseBlocks = baseChunkData.get(key);
+      if (!baseBlocks) {
+        const prefetched = generatedChunkPrefetch.get(key);
+        baseBlocks = prefetched || generateTerrainChunk(state.worldSeed, chunkX, chunkZ);
+        generatedChunkPrefetch.delete(key);
+        baseChunkData.set(key, baseBlocks);
+        // Persistent storage contains immutable base terrain, never player edits.
+        void putCachedTerrainChunk(state.worldSeed, chunkX, chunkZ, baseBlocks);
+      }
+      const blocks = signature ? baseBlocks.slice() : baseBlocks;
+      if (signature) applyTerrainModifications(blocks, chunkX, chunkZ, state.modifiedChunks);
       entry = { blocks, version, signature };
       chunkData.set(key, entry);
-      // Persistent storage contains the immutable base chunk, never player edits.
-      void putCachedTerrainChunk(state.worldSeed, chunkX, chunkZ, prefetched || generateTerrainChunk(state.worldSeed, chunkX, chunkZ));
     }
     return entry.blocks;
   }
@@ -1215,8 +1291,51 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return blocks[getLocalIndex(x, y, z)] || 0;
   }
 
+  function createChunkBlockSampler(state: RenderState, chunkX: number, chunkZ: number): (x: number, y: number, z: number) => number {
+    // A chunk mesh only queries the chunk itself and its six face-neighbour borders.
+    // Load those five chunk arrays once, then copy a one-voxel shell into a compact volume.
+    // This removes thousands of Map/string/signature lookups from each geometry build.
+    const centre = getChunkData(state, chunkX, chunkZ);
+    const west = getChunkData(state, chunkX - 1, chunkZ);
+    const east = getChunkData(state, chunkX + 1, chunkZ);
+    const north = getChunkData(state, chunkX, chunkZ - 1);
+    const south = getChunkData(state, chunkX, chunkZ + 1);
+    const adjacent: Uint8Array[] = [west, centre, east, north, south];
+    const width = CHUNK + 2;
+    const strideY = width * width;
+    const volume = new Uint8Array((WORLD_H + 2) * strideY);
+    for (let y = 0; y < WORLD_H; y++) {
+      const yOffset = (y + 1) * strideY;
+      for (let zLocal = -1; zLocal <= CHUNK; zLocal++) {
+        for (let xLocal = -1; xLocal <= CHUNK; xLocal++) {
+          const dx = xLocal < 0 ? -1 : xLocal >= CHUNK ? 1 : 0;
+          const dz = zLocal < 0 ? -1 : zLocal >= CHUNK ? 1 : 0;
+          // Corner neighbours are not queried by face culling; leave those shell cells air.
+          if (dx !== 0 && dz !== 0) continue;
+          let source: Uint8Array;
+          if (dz === 0 && dx === -1) source = adjacent[0];
+          else if (dz === 0 && dx === 1) source = adjacent[2];
+          else if (dx === 0 && dz === -1) source = adjacent[3];
+          else if (dx === 0 && dz === 1) source = adjacent[4];
+          else source = centre;
+          const lx = xLocal < 0 ? CHUNK - 1 : xLocal >= CHUNK ? 0 : xLocal;
+          const lz = zLocal < 0 ? CHUNK - 1 : zLocal >= CHUNK ? 0 : zLocal;
+          const sourceIndex = (y * CHUNK + lz) * CHUNK + lx;
+          volume[yOffset + (zLocal + 1) * width + xLocal + 1] = source[sourceIndex] || 0;
+        }
+      }
+    }
+    const startX = chunkX * CHUNK, startZ = chunkZ * CHUNK;
+    return (x: number, y: number, z: number): number => {
+      const lx = x - startX, lz = z - startZ;
+      if (y < -1 || y > WORLD_H || lx < -1 || lx > CHUNK || lz < -1 || lz > CHUNK) return 0;
+      return volume[(y + 1) * strideY + (lz + 1) * width + lx + 1] || 0;
+    };
+  }
+
   let navLastSignature = '';
   let navBuildStartedAt = -10000;
+  let navLastSignatureCheckAt = -10000;
   let navBuildPending = false;
   function isNavWalkableSolid(block: number): boolean {
     return block !== 0 && !isWaterBlockType(block) && block !== SHORT_GRASS_BLOCK && block !== TALL_GRASS_BLOCK &&
@@ -1226,13 +1345,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // Build a bounded client-only Recast mesh around the player. It is only a steering hint;
   // the deterministic server remains the authority for animal positions and collisions.
   function updateLocalNavigation(state: RenderState, focusX: number, focusZ: number, now: number): void {
+    // Navigation only steers cosmetic client-side animal hints; poll versions at 2 Hz instead
+    // of concatenating 25 chunk signatures on every render frame.
+    if (navBuildPending || now - navLastSignatureCheckAt < 500) return;
+    navLastSignatureCheckAt = now;
     const centerX = Math.floor(focusX / CHUNK), centerZ = Math.floor(focusZ / CHUNK);
     let signature = `${state.worldSeed}:${centerX}:${centerZ}`;
     for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
       const key = `${centerX + dx},${centerZ + dz}`;
       signature += `|${state.chunkVersions?.[key] || 0}`;
     }
-    if (signature === navLastSignature || navBuildPending || now - navBuildStartedAt < 1800) return;
+    if (signature === navLastSignature || now - navBuildStartedAt < 1800) return;
 
     const positions: number[] = [];
     const indices: number[] = [];
@@ -1289,25 +1412,44 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
+  const desiredChunkKeys = new Set<string>();
+  const pendingChunkBuilds: { key: string; cx: number; cz: number; distance: number; version: number; signature: string; entry: ChunkCache }[] = [];
+  let activeWorldSeed: number | null = null;
   function syncChunks(state: RenderState, focusX: number, focusZ: number) {
+    // A renderer can survive a room/seed change. Never reuse meshes or voxel buffers from
+    // the previous world, and dispose GPU resources before loading the new seed.
+    if (activeWorldSeed !== state.worldSeed) {
+      activeWorldSeed = state.worldSeed;
+      for (const entry of chunks.values()) disposeChunkMesh(entry);
+      chunks.clear();
+      chunkData.clear();
+      baseChunkData.clear();
+      generatedChunkPrefetch.clear();
+      pendingPrefetch.clear();
+      desiredChunkKeys.clear();
+      pendingChunkBuilds.length = 0;
+    }
     const centerX = Math.floor(focusX / CHUNK);
     const centerZ = Math.floor(focusZ / CHUNK);
-    const desired = new Set<string>();
+    const desired = desiredChunkKeys;
+    desired.clear();
     // Pre-generate the next ring off the main thread. Comlink worker failure is harmless:
     // getChunkData keeps the deterministic synchronous fallback.
     for (let dz = -RENDER_CHUNK_RADIUS - 1; dz <= RENDER_CHUNK_RADIUS + 1; dz++) for (let dx = -RENDER_CHUNK_RADIUS - 1; dx <= RENDER_CHUNK_RADIUS + 1; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dz)) !== RENDER_CHUNK_RADIUS + 1) continue;
       const cx = centerX + dx, cz = centerZ + dz, key = terrainChunkKey(cx, cz);
-      if (chunkData.has(key) || generatedChunkPrefetch.has(key) || pendingPrefetch.has(key)) continue;
-      pendingPrefetch.add(key);
-      void getCachedTerrainChunk(state.worldSeed, cx, cz).then(async (cached) => {
+      const seed = state.worldSeed;
+      const prefetchKey = `${seed}:${key}`;
+      if (chunkData.has(key) || generatedChunkPrefetch.has(key) || pendingPrefetch.has(prefetchKey)) continue;
+      pendingPrefetch.add(prefetchKey);
+      void getCachedTerrainChunk(seed, cx, cz).then(async (cached) => {
         if (cached) return cached;
-        return await prefetchTerrainChunk(state.worldSeed, cx, cz);
+        return await prefetchTerrainChunk(seed, cx, cz);
       }).then((data) => {
-        if (!data || !data.length || data.length !== CHUNK * WORLD_H * CHUNK || chunkData.has(key)) return;
+        if (seed !== activeWorldSeed || !data || !data.length || data.length !== CHUNK * WORLD_H * CHUNK || chunkData.has(key)) return;
         generatedChunkPrefetch.set(key, data);
         while (generatedChunkPrefetch.size > 100) generatedChunkPrefetch.delete(generatedChunkPrefetch.keys().next().value as string);
-      }).catch(() => undefined).finally(() => pendingPrefetch.delete(key));
+      }).catch(() => undefined).finally(() => pendingPrefetch.delete(prefetchKey));
     }
 
     for (let dz = -RENDER_CHUNK_RADIUS; dz <= RENDER_CHUNK_RADIUS; dz++) {
@@ -1339,12 +1481,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     for (const key of chunkData.keys()) {
       const [cx, cz] = key.split(',').map(Number);
       const distance = Math.max(Math.abs(cx - centerX), Math.abs(cz - centerZ));
-      if (distance > KEEP_CHUNK_RADIUS + 2) chunkData.delete(key);
+      if (distance > KEEP_CHUNK_RADIUS + 2) {
+        chunkData.delete(key);
+        baseChunkData.delete(key);
+      }
     }
 
     // Build only a few meshes per display frame. This avoids freezing the tab when a new
     // biome region streams in and prioritizes the chunks nearest the camera.
-    const pending: { key: string; cx: number; cz: number; distance: number; version: number; signature: string; entry: ChunkCache }[] = [];
+    const pending = pendingChunkBuilds;
+    pending.length = 0;
     for (const key of desired) {
       const entry = chunks.get(key);
       if (!entry || entry.mesh) continue;
@@ -1352,8 +1498,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       pending.push({ key, cx, cz, distance: (cx - centerX) ** 2 + (cz - centerZ) ** 2, version: Math.round(state.chunkVersions?.[key] || 0), signature: chunkEditSignature(state, key), entry });
     }
     pending.sort((a, b) => a.distance - b.distance || a.key.localeCompare(b.key));
-    for (const item of pending.slice(0, MAX_CHUNK_BUILDS_PER_FRAME)) {
-      const getBlockAt = (x: number, y: number, z: number) => getWorldBlock(state, x, y, z);
+    const maxBuilds = activeQualityTier === 0 ? 1 : activeQualityTier === 1 ? 2 : MAX_CHUNK_BUILDS_PER_FRAME;
+    for (let buildIndex = 0; buildIndex < Math.min(pending.length, maxBuilds); buildIndex++) {
+      const item = pending[buildIndex];
+      const getBlockAt = createChunkBlockSampler(state, item.cx, item.cz);
       const geometry = makeChunkGeometry(getBlockAt, item.cx, item.cz);
       buildChunkRaycastIndex(geometry);
       const mesh = new THREE.Mesh(geometry, blockMaterial);
@@ -1361,7 +1509,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       item.entry.mesh = mesh;
-      if (geometry.getAttribute('position').count > 0) scene.add(mesh);
+      if (geometry.getAttribute('position').count > 0) {
+        scene.add(mesh);
+        // Newly loaded terrain participates immediately in the directional shadow map.
+        sun.shadow.needsUpdate = true;
+      }
 
       const waterGeometry = makeWaterGeometry(getBlockAt, item.cx, item.cz);
       if (waterGeometry.getAttribute('position').count > 0) {
@@ -1384,7 +1536,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function textureForDrop(itemId: number): THREE.CanvasTexture {
     let texture = dropTextures.get(itemId);
     if (!texture) {
-      texture = new THREE.CanvasTexture(createItemIconCanvas(itemId, 32));
+      texture = new THREE.CanvasTexture(createItemIconCanvas(itemId, 64));
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.magFilter = THREE.NearestFilter;
       texture.minFilter = THREE.NearestFilter;
@@ -1680,6 +1832,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         entry = createAnimalMesh(event.kind);
         animalMeshes.set(event.animalId, entry);
         scene.add(entry.root);
+        sun.shadow.needsUpdate = true;
       }
       beginAnimalDeath(entry, event, now);
     }
@@ -1693,6 +1846,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         entry = createAnimalMesh(animal.kind);
         animalMeshes.set(animal.id, entry);
         scene.add(entry.root);
+        sun.shadow.needsUpdate = true;
       }
       let agent = animalSteering.get(animal.id);
       if (!agent) {
@@ -1773,6 +1927,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         avatar = createAvatar(id);
         avatars.set(id, avatar);
         scene.add(avatar.root);
+        sun.shadow.needsUpdate = true;
       }
       const target = new THREE.Vector3(p.x, p.y, p.z);
       const heldIndex = Math.max(0, Math.min(8, Math.trunc(p.selected || 0)));
@@ -1871,8 +2026,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     lastLocalHurtTicks = self.hurtTicks || 0;
     const localHurt = (self.hurtTicks || 0) > 0;
     for (let i = 0; i < handMaterials.length; i++) (handMaterials[i] as THREE.MeshLambertMaterial).color.setHex(localHurt ? 0xff2828 : handBaseColors[i]);
-    const dt = Math.max(0.001, Math.min(0.05, (now - lastDrawTime) / 1000));
+    const rawFrameSeconds = Math.max(0.001, Math.min(0.25, (now - lastDrawTime) / 1000));
+    const dt = Math.max(0.001, Math.min(0.05, rawFrameSeconds));
     lastDrawTime = now;
+    updateAdaptiveQuality(rawFrameSeconds);
     updateLocalDeathAvatar(self, localPlayerId, now);
 
     // onFrame already interpolates simulation ticks. A second smoothed follow added latency
@@ -1995,6 +2152,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     rainMaterial.opacity = storm ? 0.82 : 0.62;
     rainMaterial.size = storm ? 0.30 : 0.23;
     if (raining) {
+      // Visual collision may run at half display rate; the vertical sweep spans all skipped
+      // motion, so drops still cannot tunnel through a block during a slower frame.
+      const checkRainCollisions = ((rainCollisionFrame++ & 1) === 0);
       const goldenAngle = 2.399963229728653;
       const seedPhase = ((state.worldSeed >>> 0) % 10007) * 0.00017;
       rainClock += dt;
@@ -2016,14 +2176,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           rainCycleIndex[i] = cycle; rainImpact[i] = 0; rainLastY[i] = wy;
         }
         const offset = i * 3;
-        if (!rainImpact[i]) {
+        if (!rainImpact[i] && checkRainCollisions) {
           const bx = Math.floor(wx), bz = Math.floor(wz);
           const previousY = Number.isFinite(rainLastY[i]) ? rainLastY[i] : wy;
           const highCell = Math.floor(Math.max(previousY, wy));
           const lowCell = Math.floor(Math.min(previousY, wy));
           let hitY = -1;
-          // Sweep every vertical voxel crossed since the previous frame. At high frame times
-          // this prevents fast rain particles from tunnelling through one-block roofs.
+          // Sweep from the last collision sample (not last render frame) to avoid tunnelling
+          // while halving the number of terrain lookups required by the rain field.
           for (let by = highCell; by >= lowCell; by--) {
             if (getWorldBlock(state, bx, by, bz) !== 0) { hitY = by; break; }
           }
@@ -2032,7 +2192,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
             spawnRainSplash(bx + 0.5, hitY + 1.015, bz + 0.5, i + cycle * RAIN_COUNT);
             rainImpact[i] = 1;
           }
-        } else {
+        } else if (rainImpact[i]) {
           rainLastY[i] = wy;
         }
         rainPositions[offset] = wx;
@@ -2074,11 +2234,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
     // Refresh the shadow map on a small cadence or after moving the shadow anchor several blocks.
     // Geometry still renders at display rate; only the costly shadow pass is throttled.
-    const shadowBucket = Math.floor(state.time / 8);
+    const shadowUpdateInterval = activeQualityTier === 0 ? 14 : activeQualityTier === 1 ? 8 : 4;
+    const shadowAnchorThreshold = activeQualityTier === 0 ? 4 : activeQualityTier === 1 ? 3 : 1.8;
+    const shadowBucket = Math.floor(state.time / shadowUpdateInterval);
     if (shadowBucket !== lastShadowUpdateBucket ||
         !Number.isFinite(lastShadowAnchorX) ||
-        Math.abs(camera.position.x - lastShadowAnchorX) > 3 ||
-        Math.abs(camera.position.z - lastShadowAnchorZ) > 3) {
+        Math.abs(camera.position.x - lastShadowAnchorX) > shadowAnchorThreshold ||
+        Math.abs(camera.position.z - lastShadowAnchorZ) > shadowAnchorThreshold) {
       sun.shadow.needsUpdate = true;
       lastShadowUpdateBucket = shadowBucket;
       lastShadowAnchorX = camera.position.x;

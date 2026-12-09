@@ -2,7 +2,7 @@ import { ITEMS, itemInfo } from './items.js';
 
 const ATLAS_COLUMNS = 8;
 const ATLAS_ROWS = 16;
-const TILE_SIZE = 32;
+const TILE_SIZE = 64;
 const BLOCK_ATLAS_OVERRIDES: Record<number, string> = {
   33: '#765037', // grass block side (top border painted green)
   34: '#67a94b', // grass block top
@@ -33,6 +33,84 @@ function pixelNoise(ctx: CanvasRenderingContext2D, id: number, base: [number, nu
   }
 }
 
+const TRANSPARENT_BLOCK_TEXTURES = new Set([19, 20, 29, 30, 45, 81, 83, 84, 85]);
+const SOLID_BLOCK_TEXTURES = new Set([
+  1,2,3,4,5,6,7,8,9,10,11,17,18,21,33,34,35,40,41,42,43,44,46,47,
+  50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,88,89,
+  90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111
+]);
+function textureHash(id: number, x: number, y: number): number {
+  let n = Math.imul((id + 1) | 0, 0x9e3779b1) ^ Math.imul((x + 17) | 0, 0x85ebca6b) ^ Math.imul((y + 29) | 0, 0xc2b2ae35);
+  n = Math.imul(n ^ (n >>> 16), 0x7feb352d);
+  n = Math.imul(n ^ (n >>> 15), 0x846ca68b);
+  return (n ^ (n >>> 16)) >>> 0;
+}
+
+/** Adds finer-grained material cues while keeping all atlas drawing deterministic. */
+function paintFineMaterialDetails(ctx: CanvasRenderingContext2D, id: number, size: number): void {
+  if (!SOLID_BLOCK_TEXTURES.has(id) || TRANSPARENT_BLOCK_TEXTURES.has(id) || size < 32) return;
+  const step = size >= 64 ? 2 : 1;
+  const wood = [4,35,68,70,90,92,94,9,100,101,102,103,104,105].includes(id);
+  const stone = [3,7,11,17,41,43,44,46,47,50,51,52,53,59,63,75,76,78,97,110].includes(id);
+  const sand = [6,40,61].includes(id);
+  const foliage = [5,69,71,91,93,95,60].includes(id);
+  for (let y = step; y < size - step; y += step) {
+    for (let x = step; x < size - step; x += step) {
+      const h = textureHash(id, x, y) % 1000;
+      if (h < 24) {
+        ctx.fillStyle = 'rgba(15,19,20,0.18)';
+        ctx.fillRect(x, y, step, step);
+      } else if (h > 965) {
+        ctx.fillStyle = 'rgba(255,255,235,0.20)';
+        ctx.fillRect(x, y, step, step);
+      } else if (stone && h > 850 && h < 872) {
+        ctx.fillStyle = id === 52 || id === 97 ? 'rgba(125,255,245,0.60)' : 'rgba(40,43,47,0.26)';
+        ctx.fillRect(x, y, step * 2, step);
+      } else if (sand && h > 830 && h < 855) {
+        ctx.fillStyle = 'rgba(255,245,194,0.36)';
+        ctx.fillRect(x, y, step, step);
+      } else if (foliage && h > 820 && h < 845) {
+        ctx.fillStyle = (h & 1) ? 'rgba(22,74,36,0.34)' : 'rgba(183,229,106,0.28)';
+        ctx.fillRect(x, y, step * 2, step);
+      } else if (wood && h > 900 && h < 910) {
+        ctx.fillStyle = 'rgba(49,29,16,0.26)';
+        ctx.fillRect(x, y, step, Math.min(size - y, step * 4));
+      }
+    }
+  }
+  // Material-specific fine features that remain visible at ordinary viewing distance.
+  if (wood) {
+    ctx.strokeStyle = 'rgba(52,31,18,0.30)';
+    ctx.lineWidth = Math.max(1, size / 64);
+    if (id === 35) {
+      // Log end grain: concentric rings, not vertical bark streaks.
+      ctx.strokeStyle = 'rgba(93,59,31,0.42)';
+      for (let r = size * 0.10; r < size * 0.48; r += size * 0.105) {
+        ctx.beginPath(); ctx.ellipse(size * 0.50, size * 0.50, r, r * (0.88 + (r % 3) * 0.02), 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(80,48,26,0.35)'; ctx.fillRect(size * 0.47, size * 0.46, size * 0.07, size * 0.08);
+    } else if ([9,100,101,102,103,104,105].includes(id)) {
+      for (let y = size * 0.23; y < size; y += size * 0.25) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.bezierCurveTo(size * 0.22, y - 2, size * 0.68, y + 2, size, y); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(240,209,145,0.30)';
+      ctx.strokeRect(size * 0.18, size * 0.20, size * 0.22, size * 0.13);
+    } else {
+      for (let x = size * 0.18; x < size; x += size * 0.22) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + (x % 5), size); ctx.stroke();
+      }
+    }
+  }
+  if (stone) {
+    ctx.strokeStyle = 'rgba(27,31,35,0.24)'; ctx.lineWidth = Math.max(1, size / 64);
+    const paths = [
+      [[size * 0.13, size * 0.26], [size * 0.24, size * 0.34], [size * 0.20, size * 0.46]],
+      [[size * 0.66, size * 0.57], [size * 0.74, size * 0.66], [size * 0.86, size * 0.62]],
+    ];
+    for (const path of paths) { ctx.beginPath(); ctx.moveTo(path[0][0], path[0][1]); for (const point of path.slice(1)) ctx.lineTo(point[0], point[1]); ctx.stroke(); }
+  }
+}
+
 function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: number, forcedColor?: string): void {
   const info = itemInfo(id);
   const base = parseHex(forcedColor || info.color);
@@ -42,7 +120,17 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
   pixelNoise(ctx, id, base, size, Math.max(2, Math.floor(size / 16)));
 
   const s = size / 16;
-  if (id === 1 || id === 34) {
+  if (id === 33) {
+    // Grass side: lush cap over a layered dirt face, with tiny soil flecks.
+    ctx.fillStyle = '#765037'; ctx.fillRect(0, 0, size, size);
+    pixelNoise(ctx, id + 331, parseHex('#765037'), size, Math.max(2, Math.floor(size / 32)));
+    ctx.fillStyle = '#4e8935'; ctx.fillRect(0, 0, size, size * 0.12);
+    ctx.fillStyle = '#72b84a'; ctx.fillRect(0, 0, size, size * 0.075);
+    ctx.fillStyle = '#8bc957';
+    for (let x = 2; x < size; x += 9) ctx.fillRect(x, size * 0.08, 3, 4 + (x % 3));
+    ctx.fillStyle = '#9b6b3a';
+    for (let i = 0; i < 24; i++) { const x = (i * 17 + 3) % size; const y = size * 0.18 + ((i * 11 + 9) % Math.max(1, Math.floor(size * 0.76))); ctx.fillRect(x, y, 2 + (i % 3), 2); }
+  } else if (id === 1 || id === 34) {
     ctx.fillStyle = '#73ba4b'; ctx.fillRect(0, 0, size, size);
     pixelNoise(ctx, id + 91, parseHex('#69ad43'), size, Math.max(2, Math.floor(s)));
     if (id === 1) {
@@ -239,9 +327,10 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
   } else if (id === 69 || id === 71) {
     const leaf=id===69?'#64a95b':'#255c39'; ctx.fillStyle=leaf; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+47,parseHex(leaf),size,Math.max(2,Math.floor(s))); ctx.fillStyle=id===69?'#83c56a':'#17472e'; for(let i=0;i<8;i++) ctx.fillRect(((i*5+2)%15)*s,((i*11+1)%15)*s,s*2,s*2);
   }
+  paintFineMaterialDetails(ctx, id, size);
 }
 
-function paintItemIcon(ctx: CanvasRenderingContext2D, id: number, size: number): void {
+function paintItemIconBase(ctx: CanvasRenderingContext2D, id: number, size: number): void {
   const info = itemInfo(id);
   // Block items keep their complete voxel tile. Hand-held/collected items have a transparent background.
   const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85,112,113,114,115]);
@@ -334,7 +423,36 @@ function paintItemIcon(ctx: CanvasRenderingContext2D, id: number, size: number):
   paintBlockTexture(ctx, id, size, info.color);
 }
 
-export function createItemIconCanvas(id: number, size = 32): HTMLCanvasElement {
+/** Adds a crisp outline and directional pixel shading to every item icon. */
+function paintItemIcon(ctx: CanvasRenderingContext2D, id: number, size: number): void {
+  paintItemIconBase(ctx, id, size);
+  if (size < 24) return;
+  const image = ctx.getImageData(0, 0, size, size);
+  const data = image.data;
+  const original = new Uint8ClampedArray(data);
+  const index = (x: number, y: number) => (y * size + x) * 4;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = index(x, y);
+      if (original[i + 3] === 0) continue;
+      const left = x > 0 ? original[index(x - 1, y) + 3] : 0;
+      const right = x + 1 < size ? original[index(x + 1, y) + 3] : 0;
+      const up = y > 0 ? original[index(x, y - 1) + 3] : 0;
+      const down = y + 1 < size ? original[index(x, y + 1) + 3] : 0;
+      const edge = left === 0 || right === 0 || up === 0 || down === 0;
+      let factor = 1;
+      if (up === 0 || left === 0) factor = 1.08;
+      if (down === 0 || right === 0) factor = 0.78;
+      if (edge && (id % 3 === 0)) factor *= 0.94;
+      data[i] = Math.max(0, Math.min(255, Math.round(original[i] * factor)));
+      data[i + 1] = Math.max(0, Math.min(255, Math.round(original[i + 1] * factor)));
+      data[i + 2] = Math.max(0, Math.min(255, Math.round(original[i + 2] * factor)));
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+}
+
+export function createItemIconCanvas(id: number, size = 64): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = size; canvas.height = size;
   const ctx = canvas.getContext('2d');
@@ -347,7 +465,7 @@ export function createItemIconCanvas(id: number, size = 32): HTMLCanvasElement {
 export function itemIconDataUrl(id: number): string {
   const cached = urlCache.get(id);
   if (cached) return cached;
-  const url = createItemIconCanvas(id, 32).toDataURL('image/png');
+  const url = createItemIconCanvas(id, 64).toDataURL('image/png');
   urlCache.set(id, url);
   return url;
 }
