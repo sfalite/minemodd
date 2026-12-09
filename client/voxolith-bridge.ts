@@ -16,11 +16,12 @@ export type VoxolithChunkSnapshot = {
   editSignature: string;
 };
 export type VoxolithEntitySnapshot = {
-  players: Array<{ id: string; x: number; y: number; z: number; yaw: number; pitch?: number; vx?: number; vy?: number; vz?: number; health: number; hunger?: number; dead: boolean; heldItem: number; heldCount?: number }>;
+  players: Array<{ id: string; x: number; y: number; z: number; yaw: number; pitch?: number; vx?: number; vy?: number; vz?: number; health: number; hunger?: number; dead: boolean; heldItem: number; heldCount?: number; hurtTicks?: number; isLocal?: boolean }>;
   animals: Array<{ id: number; kind: string; x: number; y: number; z: number; yaw: number; dirX?: number; dirZ?: number; speed?: number; hurtTicks: number }>;
   drops: Array<{ id: number; item: number; count: number; x: number; y: number; z: number; age?: number }>;
   deaths?: Array<{ eventId: number; entityId: number; kind: string; x: number; y: number; z: number; time: number }>;
   criticalHits?: Array<{ eventId: number; x: number; y: number; z: number; time: number }>;
+  breakEvents?: Array<{ id: number; block: number; x: number; y: number; z: number; time: number }>;
   fallingSand?: Array<{ x: number; y: number; z: number; progress: number; block?: number }>;
 };
 export type VoxolithSnapshot = {
@@ -54,6 +55,14 @@ export type VoxolithCameraFrame = {
   pixelRatio: number;
   daylight: number;
   sky: [number, number, number];
+  timeOfDay?: number;
+  tick?: number;
+  raining?: boolean;
+  storm?: boolean;
+  thirdPerson?: boolean;
+  cameraForward?: [number, number, number];
+  cameraRight?: [number, number, number];
+  cameraUp?: [number, number, number];
 };
 export type VoxolithHost = {
   protocolVersion?: number;
@@ -70,9 +79,12 @@ export type VoxolithHost = {
   setTextureAtlas?: (source: CanvasImageSource) => void;
   /** Fixed world-space cloud puffs as x,y,z,sx,sy,sz tuples (six floats each). */
   setClouds?: (clouds: Float32Array) => void;
+  /** Fast per-frame entity stream; chunk snapshots remain revisioned and much less frequent. */
+  setEntities?: (entities: VoxolithEntitySnapshot) => void;
   isRendering?: () => boolean;
-  /** Only true when the host is a complete, validated primary renderer for opaque terrain.
-   * Compatibility/preview hosts must return false so Three.js keeps textured terrain visible. */
+  /** True only when the host currently draws a complete scene (terrain plus the sky/entities
+   * it is responsible for) and the bridge has recent valid frame submissions. Partial previews
+   * must return false so Three.js keeps the textured scene visible. */
   isPrimaryRenderer?: () => boolean;
   getStatus?: () => string;
   dispose?: () => void;
@@ -92,12 +104,14 @@ let initializedHost: VoxolithHost | null = null;
 let lastHostError = '';
 let latestTextureAtlas: CanvasImageSource | null = null;
 let latestCloudTransforms: Float32Array | null = null;
+let latestEntities: VoxolithEntitySnapshot | null = null;
 export function registerVoxolithHost(host: VoxolithHost | null): void {
   registeredHost = host;
   if (initializedHost !== host) initializedHost = null;
   try {
     if (host && latestTextureAtlas) host.setTextureAtlas?.(latestTextureAtlas);
     if (host && latestCloudTransforms) host.setClouds?.(latestCloudTransforms.slice());
+    if (host && latestEntities) host.setEntities?.(latestEntities);
   } catch { /* optional Voxolith host must not block WebGL boot */ }
 }
 function currentHost(): VoxolithHost | undefined {
@@ -150,6 +164,11 @@ export function setVoxolithTextureAtlas(source: CanvasImageSource): void {
 export function setVoxolithClouds(clouds: Float32Array): void {
   latestCloudTransforms = clouds.slice();
   try { currentHost()?.setClouds?.(latestCloudTransforms.slice()); } catch (error) { lastHostError = error instanceof Error ? error.message : String(error); }
+}
+export function setVoxolithEntities(entities: VoxolithEntitySnapshot): void {
+  latestEntities = entities;
+  try { currentHost()?.setEntities?.(entities); }
+  catch (error) { lastHostError = error instanceof Error ? error.message : String(error); }
 }
 export function setVoxolithCameraFrame(frame: VoxolithCameraFrame): void {
   try { currentHost()?.setFrame?.(frame); } catch (error) {

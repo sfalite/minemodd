@@ -1,16 +1,21 @@
 /**
- * Experimental WebGPU terrain host for the Moddcraft <-> Voxolith snapshot protocol.
+ * Experimental full-scene WebGPU host for the Moddcraft <-> Voxolith snapshot protocol.
  *
- * This is a small native WebGPU compatibility renderer, not a vendored copy of the upstream
- * Voxolith raymarcher. It lets us validate WebGPU device/canvas setup and consume the same
- * deterministic voxel snapshots while the official Voxolith packages still require their own
- * Bun/Vite workspace. It is opt-in (F8 or ?webgpu=1) and always leaves Three.js/WebGL as fallback.
+ * This is a native WebGPU compatibility renderer, not a vendored copy of the upstream Voxolith
+ * raymarcher. It renders textured voxels, sky, clouds and simplified dynamic entities from the
+ * authoritative snapshots. The official upstream sources still require their Bun/Vite workspace;
+ * Three.js/WebGL remains the startup and failure fallback.
  */
-import type { VoxolithCameraFrame, VoxolithHost, VoxolithSnapshot } from './voxolith-bridge.js';
+import type { VoxolithCameraFrame, VoxolithEntitySnapshot, VoxolithHost, VoxolithSnapshot } from './voxolith-bridge.js';
 
 type ChunkRecord = VoxolithSnapshot['chunks'][number];
 type GpuChunk = { source: ChunkRecord; vertexBuffer: any | null; vertexCount: number; min: [number, number, number]; max: [number, number, number] };
-type GpuContext = { gpu: any; adapter: any; device: any; context: any; format: string; pipeline: any; uniformBuffer: any; bindGroup: any; depthTexture: any | null; atlasTexture: any; atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number };
+type GpuContext = {
+  gpu: any; adapter: any; device: any; context: any; format: string; pipeline: any;
+  uniformBuffer: any; bindGroup: any; depthTexture: any | null; atlasTexture: any;
+  atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number;
+  sceneBuffer: any | null; sceneBufferCapacity: number; sceneVertexCount: number;
+};
 
 const SHADER = /* wgsl */ `
 struct FrameUniforms {
@@ -34,16 +39,19 @@ struct VertexOut {
 }
 @fragment fn fsMain(@location(0) uv: vec2<f32>, @location(1) tint: vec3<f32>) -> @location(0) vec4<f32> {
   let daylight = clamp(frame.skyAndDay.w, 0.0, 1.0);
-  let isCloud = uv.x < 0.0;
+  let isCloud = uv.x < 0.0 && uv.x > -1.5;
+  let isSolidTint = uv.x <= -1.5;
   var texel = vec3<f32>(1.0, 1.0, 1.0);
-  if (!isCloud) {
+  if (uv.x >= 0.0) {
     texel = textureSample(blockAtlas, blockSampler, uv).rgb;
-  } else {
-    // Clouds use solid voxel puffs in the same WebGPU depth pass as the blocks,
-    // so a roof or mountain reliably hides the cloud behind it.
-    texel = mix(vec3<f32>(0.48, 0.54, 0.63), vec3<f32>(1.0, 1.0, 1.0), clamp(daylight + 0.22, 0.0, 1.0));
+  } else if (isCloud) {
+    // Cloud puffs and their depth test share the exact terrain pass.
+    texel = mix(vec3<f32>(0.42, 0.48, 0.58), vec3<f32>(1.0, 1.0, 1.0), clamp(daylight + 0.24, 0.0, 1.0));
   }
-  let light = select(0.24 + daylight * 0.72, 0.78 + daylight * 0.22, isCloud);
+  let normalLight = 0.22 + daylight * 0.78;
+  let entityLight = 0.48 + daylight * 0.52;
+  let cloudLight = 0.78 + daylight * 0.22;
+  let light = select(select(normalLight, entityLight, isSolidTint), cloudLight, isCloud);
   return vec4<f32>(texel * tint * light, 1.0);
 }
 `;
@@ -60,6 +68,17 @@ const TRIANGLE_CORNERS = [0, 1, 2, 0, 2, 3] as const;
 
 function chunkKey(cx: number, cz: number): string { return `${cx},${cz}`; }
 function floorMod(n: number, m: number): number { return ((n % m) + m) % m; }
+function isWaterBlockId(id: number): boolean { return id === 32 || id === 72 || id === 73 || id === 74; }
+function waterFillForId(id: number): number {
+  if (id === 72) return 0.75;
+  if (id === 73) return 0.5;
+  if (id === 74) return 0.25;
+  return id === 32 ? 1 : 0;
+}
+function linearToSrgb(value: number): number {
+  const c = Math.max(0, Math.min(1, value));
+  return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+}
 
 export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): VoxolithHost & {
   setEnabled: (enabled: boolean) => void;
@@ -72,7 +91,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   const canvas = document.createElement('canvas');
   canvas.id = 'moddcraft-webgpu-terrain';
   canvas.setAttribute('aria-hidden', 'true');
-  canvas.style.cssText = 'position:fixed;inset:0;display:none;width:100vw;height:100vh;pointer-events:none;z-index:0;';
+  // The GPU canvas sits above the fallback 3D canvas, below the HTML HUD. If it stayed
+  // behind #c, an opaque WebGPU sky could be covered by the transparent WebGL canvas stack.
+  canvas.style.cssText = 'position:fixed;inset:0;display:none;width:100vw;height:100vh;pointer-events:none;z-index:2;';
   const canvasParent = referenceCanvas.parentElement || document.body;
   canvasParent.insertBefore(canvas, referenceCanvas);
 
@@ -98,14 +119,28 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   const visibleChunksToDraw: GpuChunk[] = [];
   let atlasSource: CanvasImageSource | null = null;
   let cloudTransforms: Float32Array | null = null;
+  let currentEntities: VoxolithEntitySnapshot | null = null;
+  let lastSceneBufferBuiltAt = 0;
+
+  function hasTerrainGeometry(): boolean {
+    for (const chunk of gpuChunks.values()) {
+      if (chunk.vertexBuffer && chunk.vertexCount > 0) return true;
+    }
+    return false;
+  }
 
   function updateCanvasVisibility(): void {
     // Never cover the proven WebGL terrain until WebGPU has a real atlas and has
     // successfully submitted at least one visible, non-empty terrain chunk. Merely
     // owning empty GPU buffers used to make the scene transparent and appear black.
     const frameFresh = lastSubmittedFrame > 0 && performance.now() - lastSubmittedFrame < 600;
-    const show = enabled && pageVisible && ready && atlasUploaded &&
-      lastVisibleChunkDrawCount > 0 && lastVisibleVertexCount > 0 && frameFresh && !failed;
+    // A valid scene frame includes sky/cloud/celestial geometry even if the camera currently
+    // points above the loaded terrain. Do not make the sky vanish just because zero chunks
+    // intersect the current view frustum.
+    const sceneFresh = lastSceneBufferBuiltAt > 0 && performance.now() - lastSceneBufferBuiltAt < 600;
+    const show = enabled && pageVisible && ready && atlasUploaded && currentEntities !== null &&
+      !!gpu?.sceneBuffer && gpu.sceneVertexCount > 0 && sceneFresh &&
+      hasTerrainGeometry() && lastSubmittedFrame > 0 && frameFresh && !failed;
     canvas.style.display = show ? 'block' : 'none';
   }
 
@@ -157,9 +192,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           { binding: 1, resource: atlasTexture.createView() },
           { binding: 2, resource: atlasSampler },
         ] });
-        gpu = { gpu: nav.gpu, adapter, device, context, format, pipeline, uniformBuffer, bindGroup, depthTexture: null, atlasTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0 };
+        gpu = { gpu: nav.gpu, adapter, device, context, format, pipeline, uniformBuffer, bindGroup, depthTexture: null, atlasTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0 };
         if (atlasSource) uploadTextureAtlas(atlasSource);
         if (cloudTransforms) uploadCloudGeometry(cloudTransforms);
+        if (currentEntities && frame) uploadSceneGeometry(currentEntities, frame);
         device.lost?.then(() => {
           failed = true; ready = false; devicePromise = null;
           initMessage = 'WebGPU device was lost; use Three.js/WebGL or press F8 to retry.';
@@ -191,7 +227,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     if (gpu?.depthTexture) gpu.depthTexture.destroy?.();
     if (gpu?.atlasTexture) gpu.atlasTexture.destroy?.();
     if (gpu?.cloudBuffer) gpu.cloudBuffer.destroy?.();
-    gpu = gpu ? { ...gpu, depthTexture: null, cloudBuffer: null, cloudVertexCount: 0 } : null;
+    if (gpu?.sceneBuffer) gpu.sceneBuffer.destroy?.();
+    gpu = gpu ? { ...gpu, depthTexture: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0 } : null;
   }
 
   function resizeCanvas(): void {
@@ -269,10 +306,230 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     gpu.cloudVertexCount = data.length / 8;
   }
 
+  function pushVertex(values: number[], p: readonly number[], uv: readonly number[], tint: readonly number[]): void {
+    values.push(p[0], p[1], p[2], uv[0], uv[1], tint[0], tint[1], tint[2]);
+  }
+
+  function appendQuad(values: number[], points: readonly (readonly number[])[], tint: readonly number[], uv: readonly number[] = [-2, -2]): void {
+    for (const corner of TRIANGLE_CORNERS) pushVertex(values, points[corner], uv, tint);
+  }
+
+  /** A compact box builder used for GPU-rendered players, mobs, held items and drops. */
+  function appendBox(
+    values: number[], center: readonly [number, number, number], size: readonly [number, number, number],
+    yaw: number, color: readonly [number, number, number], tileId: number | null = null,
+  ): void {
+    const cs = Math.cos(yaw), sn = Math.sin(yaw);
+    for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
+      const face = FACE_DATA[faceIndex];
+      for (const corner of TRIANGLE_CORNERS) {
+        const point = face.p[corner];
+        const lx = (point[0] - 0.5) * size[0];
+        const ly = (point[1] - 0.5) * size[1];
+        const lz = (point[2] - 0.5) * size[2];
+        const p: [number, number, number] = [center[0] + lx * cs + lz * sn, center[1] + ly, center[2] - lx * sn + lz * cs];
+        const uv = tileId === null ? [-2, -2] as const : atlasUvForFace(tileForBlock(tileId, faceIndex), point, faceIndex);
+        pushVertex(values, p, uv, [color[0] * face.shade, color[1] * face.shade, color[2] * face.shade]);
+      }
+    }
+  }
+
+  function appendBillboard(values: number[], center: readonly [number, number, number], halfSize: number,
+    right: readonly number[], up: readonly number[], color: readonly [number, number, number]): void {
+    const points: [number, number, number][] = [];
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      points.push([
+        center[0] + right[0] * halfSize * sx + up[0] * halfSize * sy,
+        center[1] + right[1] * halfSize * sx + up[1] * halfSize * sy,
+        center[2] + right[2] * halfSize * sx + up[2] * halfSize * sy,
+      ]);
+    }
+    appendQuad(values, [points[0], points[1], points[2], points[3]], color);
+  }
+
+  function hash01(seed: number): number {
+    let n = Math.imul((seed | 0) ^ 0x9e3779b9, 0x85ebca6b);
+    n ^= n >>> 13; n = Math.imul(n, 0xc2b2ae35); n ^= n >>> 16;
+    return (n >>> 0) / 4294967296;
+  }
+
+  function buildSceneVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): Float32Array {
+    const values: number[] = [];
+    const cam = currentFrame.cameraPosition;
+    const right = currentFrame.cameraRight || [1, 0, 0];
+    const up = currentFrame.cameraUp || [0, 1, 0];
+    const forward = currentFrame.cameraForward || [0, 0, -1];
+    const cameraYaw = Math.atan2(forward[0], -forward[2]);
+    const phase = ((currentFrame.timeOfDay || 0) % 1 + 1) % 1;
+    const sunAngle = (phase + 0.25) * Math.PI * 2;
+    const celestialDistance = 82;
+    const sunCenter: [number, number, number] = [
+      cam[0] + Math.cos(sunAngle) * celestialDistance,
+      52 + Math.sin(sunAngle) * 44,
+      cam[2] + Math.sin(sunAngle) * celestialDistance,
+    ];
+    const moonAngle = sunAngle + Math.PI;
+    const moonCenter: [number, number, number] = [
+      cam[0] + Math.cos(moonAngle) * celestialDistance,
+      52 + Math.sin(moonAngle) * 44,
+      cam[2] + Math.sin(moonAngle) * celestialDistance,
+    ];
+    // The sky no longer depends on a black/transparent WebGL clear. Sun and moon are GPU
+    // billboards depth-tested against the voxel world and stay at a distant world direction.
+    appendBillboard(values, sunCenter, 3.0, right, up, [1.0, 0.78, 0.38]);
+    appendBillboard(values, moonCenter, 2.15, right, up, [0.70, 0.80, 1.0]);
+
+    for (const player of entities.players || []) {
+      if (player.dead) {
+        appendBox(values, [player.x, player.y + 0.16, player.z], [0.78, 0.22, 0.42], player.yaw, [0.72, 0.16, 0.16]);
+        continue;
+      }
+      const hurt = (player.hurtTicks || 0) > 0;
+      const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.28, 0.52, 0.76];
+      const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.86, 0.67, 0.51];
+      const pants: [number, number, number] = hurt ? [0.9, 0.12, 0.12] : [0.19, 0.28, 0.42];
+      if (player.isLocal && !currentFrame.thirdPerson) {
+        // First-person arm and held object are also rendered in the WebGPU scene.
+        const armCenter: [number, number, number] = [cam[0] + forward[0] * 0.86 + right[0] * 0.40 + up[0] * -0.32,
+          cam[1] + forward[1] * 0.86 + right[1] * 0.40 + up[1] * -0.32,
+          cam[2] + forward[2] * 0.86 + right[2] * 0.40 + up[2] * -0.32];
+        appendBox(values, armCenter, [0.18, 0.42, 0.18], cameraYaw, skin);
+        if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
+          const itemCenter: [number, number, number] = [cam[0] + forward[0] * 0.92 + right[0] * 0.28 + up[0] * -0.21,
+            cam[1] + forward[1] * 0.92 + right[1] * 0.28 + up[1] * -0.21,
+            cam[2] + forward[2] * 0.92 + right[2] * 0.28 + up[2] * -0.21];
+          if (player.heldItem <= 127) appendBox(values, itemCenter, [0.24, 0.24, 0.24], cameraYaw, [1, 1, 1], player.heldItem);
+          else appendBox(values, itemCenter, [0.11, 0.48, 0.11], cameraYaw, [0.75, 0.76, 0.78]);
+        }
+        continue;
+      }
+      const x = player.x, y = player.y, z = player.z, yaw = player.yaw || 0;
+      appendBox(values, [x, y + 1.00, z], [0.48, 0.76, 0.30], yaw, shirt);
+      appendBox(values, [x, y + 1.55, z], [0.38, 0.38, 0.38], yaw, skin);
+      appendBox(values, [x - Math.cos(yaw) * 0.32, y + 1.00, z + Math.sin(yaw) * 0.32], [0.17, 0.60, 0.19], yaw, shirt);
+      appendBox(values, [x + Math.cos(yaw) * 0.32, y + 1.00, z - Math.sin(yaw) * 0.32], [0.17, 0.60, 0.19], yaw, shirt);
+      appendBox(values, [x - 0.13, y + 0.30, z], [0.19, 0.58, 0.21], yaw, pants);
+      appendBox(values, [x + 0.13, y + 0.30, z], [0.19, 0.58, 0.21], yaw, pants);
+      if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
+        const held: [number, number, number] = [x + Math.sin(yaw) * 0.43 + 0.30, y + 1.06, z + Math.cos(yaw) * 0.43];
+        if (player.heldItem <= 127) appendBox(values, held, [0.22, 0.22, 0.22], yaw, [1, 1, 1], player.heldItem);
+        else appendBox(values, held, [0.10, 0.43, 0.10], yaw, [0.70, 0.72, 0.76]);
+      }
+    }
+
+    const mobColors: Record<string, [number, number, number]> = {
+      pig: [0.86, 0.47, 0.53], sheep: [0.82, 0.80, 0.72], cow: [0.45, 0.30, 0.20],
+      chicken: [0.92, 0.88, 0.69], rabbit: [0.66, 0.54, 0.43], fox: [0.85, 0.34, 0.10],
+    };
+    for (const animal of entities.animals || []) {
+      const base = mobColors[animal.kind] || [0.64, 0.62, 0.54];
+      const bodyColor: [number, number, number] = animal.hurtTicks > 0 ? [1.0, 0.12, 0.12] : base;
+      const small = animal.kind === 'chicken' || animal.kind === 'rabbit';
+      const bodySize: [number, number, number] = small ? [0.42, 0.34, 0.50] : [0.64, 0.52, 0.82];
+      const headSize: [number, number, number] = small ? [0.25, 0.24, 0.25] : [0.34, 0.34, 0.34];
+      const yaw = animal.yaw || 0;
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      appendBox(values, [animal.x, animal.y + bodySize[1] * 0.70, animal.z], bodySize, yaw, bodyColor);
+      appendBox(values, [animal.x + fx * (bodySize[2] * 0.53), animal.y + bodySize[1] * 1.35, animal.z + fz * (bodySize[2] * 0.53)], headSize, yaw, bodyColor);
+      const legY = animal.y + (small ? 0.12 : 0.18);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        appendBox(values, [animal.x + sx * bodySize[0] * 0.31, legY, animal.z + sz * bodySize[2] * 0.29], [0.12, small ? 0.24 : 0.34, 0.12], yaw, [0.29, 0.25, 0.21]);
+      }
+    }
+
+    for (const drop of entities.drops || []) {
+      if (drop.item > 0 && drop.item <= 127) appendBox(values, [drop.x, drop.y + 0.10, drop.z], [0.22, 0.22, 0.22], (drop.age || 0) * 0.05, [1, 1, 1], drop.item);
+      else {
+        const tint = [0.45 + hash01(drop.item) * 0.45, 0.35 + hash01(drop.item + 19) * 0.50, 0.25 + hash01(drop.item + 43) * 0.60] as [number, number, number];
+        appendBox(values, [drop.x, drop.y + 0.12, drop.z], [0.20, 0.20, 0.20], (drop.age || 0) * 0.05, tint);
+      }
+    }
+    for (const sand of entities.fallingSand || []) {
+      const block = sand.block || 6;
+      appendBox(values, [sand.x + 0.5, sand.y + 0.5 - Math.max(0, Math.min(1, sand.progress || 0)), sand.z + 0.5], [0.98, 0.98, 0.98], 0, [1, 1, 1], block <= 127 ? block : 6);
+    }
+
+    const tick = currentFrame.tick || 0;
+    for (const hit of entities.criticalHits || []) {
+      const age = tick - hit.time;
+      if (age < 0 || age > 12) continue;
+      for (let i = 0; i < 7; i++) {
+        const a = hash01(hit.eventId * 31 + i * 3) * Math.PI * 2;
+        const r = 0.20 + age * 0.025 + hash01(hit.eventId + i * 11) * 0.25;
+        appendBox(values, [hit.x + Math.cos(a) * r, hit.y + 0.75 + hash01(i + hit.eventId) * 0.6 + age * 0.02, hit.z + Math.sin(a) * r], [0.055, 0.055, 0.055], 0, [1.0, 0.68, 0.10]);
+      }
+    }
+    for (const event of entities.breakEvents || []) {
+      const age = tick - event.time;
+      if (age < 0 || age > 9) continue;
+      const color = event.block >= 32 && event.block <= 35 ? [0.55, 0.80, 1.0] as [number, number, number] : paletteColor(event.block);
+      for (let i = 0; i < 6; i++) {
+        const dx = (hash01(event.id * 17 + i) - 0.5) * (0.5 + age * 0.08);
+        const dy = hash01(event.id * 23 + i * 3) * (0.35 + age * 0.06);
+        const dz = (hash01(event.id * 29 + i * 7) - 0.5) * (0.5 + age * 0.08);
+        appendBox(values, [event.x + 0.5 + dx, event.y + 0.5 + dy, event.z + 0.5 + dz], [0.055, 0.055, 0.055], 0, color);
+      }
+    }
+    for (const death of entities.deaths || []) {
+      const age = tick - death.time;
+      if (age < 0 || age > 20) continue;
+      for (let i = 0; i < 10; i++) {
+        const a = hash01(death.eventId * 5 + i * 13) * Math.PI * 2;
+        const r = 0.15 + age * 0.028 + hash01(i + death.eventId) * 0.20;
+        appendBox(values, [death.x + Math.cos(a) * r, death.y + 0.15 + hash01(i * 7 + death.eventId) * 0.7 + age * 0.015, death.z + Math.sin(a) * r], [0.05, 0.05, 0.05], 0, [0.94, 0.96, 1.0]);
+      }
+    }
+
+    // GPU rain uses deterministic world-space streaks and block-height checks, so the GPU
+    // viewport still has precipitation when it covers the Three.js canvas.
+    if (currentFrame.raining) {
+      const particleCount = currentFrame.storm ? 240 : 140;
+      const rightVec = right;
+      for (let i = 0; i < particleCount; i++) {
+        const seed = i * 101 + Math.floor(tick / 2) * 7;
+        const x = cam[0] + (hash01(seed + 1) - 0.5) * 42;
+        const z = cam[2] + (hash01(seed + 2) - 0.5) * 42;
+        const fall = (tick * (currentFrame.storm ? 0.72 : 0.44) + i * 13.17) % 26;
+        const y = cam[1] + 10 - fall;
+        const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+        if (getWorldBlock(ix, iy, iz) > 0) {
+          const splashY = iy + 1.015;
+          appendBillboard(values, [x, splashY, z], 0.035, rightVec, up, [0.58, 0.84, 1.0]);
+        } else {
+          const start: [number, number, number] = [x - rightVec[0] * 0.018, y, z - rightVec[2] * 0.018];
+          const end: [number, number, number] = [x + rightVec[0] * 0.018, y - (currentFrame.storm ? 0.58 : 0.40), z + rightVec[2] * 0.018];
+          const p0: [number, number, number] = [start[0], start[1], start[2]];
+          const p1: [number, number, number] = [end[0], end[1], end[2]];
+          const p2: [number, number, number] = [end[0] + rightVec[0] * 0.036, end[1], end[2] + rightVec[2] * 0.036];
+          const p3: [number, number, number] = [start[0] + rightVec[0] * 0.036, start[1], start[2] + rightVec[2] * 0.036];
+          appendQuad(values, [p0, p1, p2, p3], [0.52, 0.76, 1.0]);
+        }
+      }
+    }
+    return new Float32Array(values);
+  }
+
+  function uploadSceneGeometry(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): void {
+    if (!gpu) return;
+    const data = buildSceneVertices(entities, currentFrame);
+    const bytes = Math.max(4, data.byteLength);
+    if (!gpu.sceneBuffer || gpu.sceneBufferCapacity < bytes) {
+      const old = gpu.sceneBuffer;
+      let capacity = Math.max(4096, gpu.sceneBufferCapacity || 0);
+      while (capacity < bytes) capacity *= 2;
+      gpu.sceneBuffer = gpu.device.createBuffer({ size: capacity, usage: 0x20 | 0x08 }); // VERTEX | COPY_DST
+      gpu.sceneBufferCapacity = capacity;
+      old?.destroy?.();
+    }
+    if (data.length) gpu.device.queue.writeBuffer(gpu.sceneBuffer, 0, data);
+    gpu.sceneVertexCount = data.length / 8;
+    lastSceneBufferBuiltAt = performance.now();
+  }
+
   function tileForBlock(id: number, faceIndex: number): number {
-    // IDs 33-35 are flowing-water levels in worldgen, but atlas cells 33-35 are
-    // reserved for grass/log variants; tile 116 contains dedicated water texture.
-    if (id >= 32 && id <= 35) return 116;
+    // Only the explicit water IDs are fluid; atlas cells 33-35 are reserved for
+    // grass side, grass top, and log-end textures and are not block IDs.
+    if (isWaterBlockId(id)) return 116;
     if (id === 1) return faceIndex === 2 ? 34 : faceIndex === 3 ? 2 : 33;
     if (id === 4 && (faceIndex === 2 || faceIndex === 3)) return 35;
     return Math.max(0, Math.min(127, id));
@@ -319,17 +576,49 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         for (let x = 0; x < size; x++) {
           const id = chunk.blocks[(y * size + z) * size + x] || 0;
           if (!id) continue;
-          const currentIsWater = id >= 32 && id <= 35;
+          const currentIsWater = isWaterBlockId(id);
+          const currentWaterFill = waterFillForId(id);
           const isLava = id === 88 || id === 89;
           const tint: [number, number, number] = currentIsWater ? [0.53, 0.78, 1.0] : isLava ? [1.0, 0.64, 0.36] : [1, 1, 1];
           for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
             const face = FACE_DATA[faceIndex];
             const neighbour = getWorldBlock(startX + x + face.d[0], y + face.d[1], startZ + z + face.d[2]);
-            const neighbourIsWater = neighbour >= 32 && neighbour <= 35;
-            // Keep exposed voxel faces only, but never cull the terrain shore next to water.
-            if (currentIsWater ? neighbour !== 0 : (neighbour !== 0 && !neighbourIsWater)) continue;
+            const neighbourIsWater = isWaterBlockId(neighbour);
+            let faceVisible = true;
+            let waterSideLower = 0;
+            if (currentIsWater) {
+              if (faceIndex === 2) {
+                // Partial-flow surfaces sit below the block top, so their top face stays visible
+                // even when a solid/flow block occupies the next voxel cell above it.
+                faceVisible = neighbour === 0 || currentWaterFill < 0.999;
+              } else if (faceIndex === 3) {
+                faceVisible = neighbour === 0;
+              } else if (neighbour === 0) {
+                faceVisible = true;
+              } else if (neighbourIsWater) {
+                // Render only the exposed upper strip where a stronger flow meets a lower flow.
+                const neighbourFill = waterFillForId(neighbour);
+                faceVisible = currentWaterFill > neighbourFill + 0.001;
+                waterSideLower = neighbourFill;
+              } else {
+                faceVisible = false;
+              }
+            } else {
+              // Keep terrain faces at the shoreline; the water surface is built separately.
+              faceVisible = neighbour === 0 || neighbourIsWater;
+            }
+            if (!faceVisible) continue;
             const tile = tileForBlock(id, faceIndex);
-            const worldPoints = face.p.map((point) => [startX + x + point[0], y + point[1], startZ + z + point[2]] as const);
+            const worldPoints = face.p.map((point) => {
+              let localY: number = point[1];
+              if (currentIsWater) {
+                if (faceIndex === 2) localY = currentWaterFill;
+                else if (faceIndex === 0 || faceIndex === 1 || faceIndex === 4 || faceIndex === 5) {
+                  localY = waterSideLower + point[1] * Math.max(0, currentWaterFill - waterSideLower);
+                }
+              }
+              return [startX + x + point[0], y + localY, startZ + z + point[2]] as const;
+            });
             for (const corner of TRIANGLE_CORNERS) {
               const point = worldPoints[corner];
               const uv = atlasUvForFace(tile, face.p[corner], faceIndex);
@@ -414,7 +703,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   }
 
   function renderFrame(): void {
-    if (!gpu || !frame || !enabled || !pageVisible || failed || !gpuChunks.size || !atlasUploaded) {
+    if (!gpu || !frame || !enabled || !pageVisible || failed || !hasTerrainGeometry() || !atlasUploaded) {
       lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       updateCanvasVisibility(); return;
     }
@@ -437,15 +726,6 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         visibleChunksToDraw.push(chunk);
         visibleVertices += chunk.vertexCount;
       }
-      const projectedTerrainExists = visibleChunksToDraw.some((chunk) => hasProjectedTerrain(chunk, frame!.viewProjection));
-      // Empty/out-of-view chunk buffers or a matrix that projects all terrain away from the
-      // viewport are not proof that the WebGPU terrain is usable. Keep the legacy renderer
-      // visible until at least one non-empty chunk is projected into the current view.
-      if (!visibleChunksToDraw.length || visibleVertices <= 0 || !projectedTerrainExists) {
-        lastSubmittedFrame = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
-        initMessage = `WebGPU has ${gpuChunks.size} chunk buffers but no projected terrain for this camera; using Three.js/WebGL for this view.`;
-        updateCanvasVisibility(); return;
-      }
       const uniformData = new Float32Array(20);
       uniformData.set(frame.viewProjection, 0);
       uniformData.set([frame.sky[0], frame.sky[1], frame.sky[2], frame.daylight], 16);
@@ -453,13 +733,26 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const command = device.createCommandEncoder({ label: 'Moddcraft WebGPU voxel frame' });
       const view = context.getCurrentTexture().createView();
       const pass = command.beginRenderPass({
-        colorAttachments: [{ view, clearValue: { r: Math.max(0.015, Math.min(1, frame.sky[0])), g: Math.max(0.02, Math.min(1, frame.sky[1])), b: Math.max(0.03, Math.min(1, frame.sky[2])), a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+        colorAttachments: [{ view, clearValue: {
+          // THREE.Color components are linear; the swapchain's unorm surface expects display
+          // encoded channels. Keeping the linear values directly here made daylight look black.
+          r: Math.max(0.08, Math.min(1, linearToSrgb(frame.sky[0]))),
+          g: Math.max(0.10, Math.min(1, linearToSrgb(frame.sky[1]))),
+          b: Math.max(0.14, Math.min(1, linearToSrgb(frame.sky[2]))), a: 1,
+        }, loadOp: 'clear', storeOp: 'store' }],
         depthStencilAttachment: { view: gpu.depthTexture.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
       });
       pass.setPipeline(pipeline); pass.setBindGroup(0, bindGroup);
       for (const chunk of visibleChunksToDraw) {
         pass.setVertexBuffer(0, chunk.vertexBuffer);
         pass.draw(chunk.vertexCount, 1, 0, 0);
+      }
+      // Dynamic scene stream contains sun/moon, voxel characters, held items, drops, falling
+      // sand, impact/death particles and GPU rain. Every object shares the terrain depth buffer,
+      // so entities are actually hidden behind the blocks rather than merely painted on top.
+      if (gpu.sceneBuffer && gpu.sceneVertexCount > 0) {
+        pass.setVertexBuffer(0, gpu.sceneBuffer);
+        pass.draw(gpu.sceneVertexCount, 1, 0, 0);
       }
       // Clouds share the exact WebGPU depth buffer with blocks, so solid voxels occlude them.
       if (gpu.cloudBuffer && gpu.cloudVertexCount > 0) {
@@ -470,7 +763,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       lastVisibleChunkDrawCount = visibleChunksToDraw.length;
       lastVisibleVertexCount = visibleVertices;
       lastSubmittedFrame = performance.now();
-      initMessage = `WebGPU terrain active: ${lastVisibleChunkDrawCount} visible chunks, ${lastVisibleVertexCount.toLocaleString()} vertices, textured atlas.`;
+      initMessage = `WebGPU full-scene compatibility renderer active: ${lastVisibleChunkDrawCount} visible chunks, ${lastVisibleVertexCount.toLocaleString()} terrain vertices, ${gpu.sceneVertexCount.toLocaleString()} entity/sky vertices, textured atlas and clouds.`;
       updateCanvasVisibility();
     } catch (error) {
       failed = true; lastSubmittedFrame = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
@@ -479,7 +772,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
   }
 
-  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; isRendering: () => boolean; isPrimaryRenderer: () => boolean; getStatus: () => string } = {
+  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; setEntities: (entities: VoxolithEntitySnapshot) => void; isRendering: () => boolean; isPrimaryRenderer: () => boolean; getStatus: () => string } = {
     protocolVersion: 2,
     canRender: () => enabled && ready && !failed && !!gpu,
     initialize: (config) => { if (config.protocolVersion !== 2) throw new Error(`Unsupported Voxolith bridge protocol ${config.protocolVersion}`); },
@@ -491,6 +784,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         lastSubmittedFrame = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       }
       snapshot = next;
+      if (next.entities) currentEntities = next.entities;
       const incoming = new Map<string, ChunkRecord>();
       for (const chunk of next.chunks) incoming.set(chunkKey(chunk.cx, chunk.cz), chunk);
       const changed: Array<[number, number]> = [];
@@ -517,18 +811,29 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       updateCanvasVisibility();
     },
     setVisible: (value) => { pageVisible = value; updateCanvasVisibility(); },
-    setFrame: (nextFrame) => { frame = nextFrame; if (enabled && !ready && !failed) void initGpu(); if (ready && enabled) renderFrame(); },
+    setFrame: (nextFrame) => {
+      frame = nextFrame;
+      if (enabled && !ready && !failed) void initGpu();
+      if (ready && enabled) {
+        if (currentEntities) uploadSceneGeometry(currentEntities, nextFrame);
+        renderFrame();
+      }
+    },
     setTextureAtlas: (source) => { atlasSource = source; if (gpu) uploadTextureAtlas(source); },
     setClouds: (transforms) => { uploadCloudGeometry(transforms); },
-    isRendering: () => enabled && pageVisible && ready && !failed && atlasUploaded &&
-      lastVisibleChunkDrawCount > 0 && lastVisibleVertexCount > 0 && lastSubmittedFrame > 0 &&
+    setEntities: (entities) => { currentEntities = entities; },
+    isRendering: () => enabled && pageVisible && ready && !failed && atlasUploaded && hasTerrainGeometry() &&
+      !!currentEntities && !!gpu?.sceneBuffer && gpu.sceneVertexCount > 0 &&
+      performance.now() - lastSceneBufferBuiltAt < 600 && lastSubmittedFrame > 0 &&
       performance.now() - lastSubmittedFrame < 600,
-    // This in-package renderer is an experimental compatibility pass, not the full upstream
-    // @voxolith/renderer. Never let it suppress the textured Three.js voxel meshes.
-    isPrimaryRenderer: () => false,
+    // This adapter handles the visible world/sky/cloud/entity pass. The upstream Voxolith
+    // package itself still is not vendored; this local WebGPU host follows its snapshot contract.
+    isPrimaryRenderer: () => enabled && pageVisible && ready && !failed && atlasUploaded && hasTerrainGeometry() && !!currentEntities &&
+      !!gpu?.sceneBuffer && gpu.sceneVertexCount > 0 && performance.now() - lastSceneBufferBuiltAt < 600 &&
+      lastSubmittedFrame > 0 && performance.now() - lastSubmittedFrame < 600,
     getStatus: () => {
       const text = initMessage;
-      return text.includes('terrain active') ? `${text}\nHybrid safety: Three.js textured terrain remains enabled.` : text;
+      return text.includes('full-scene compatibility renderer active') ? `${text}\nNative WebGPU compatibility scene is drawing terrain, sky, clouds, entities and effects. Three.js remains the safe fallback; the upstream Voxolith source package is not bundled.` : text;
     },
     dispose: () => {
       enabled = false; updateCanvasVisibility();

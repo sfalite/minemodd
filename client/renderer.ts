@@ -10,7 +10,7 @@ import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
 import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
 import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
-import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, isVoxolithRendering, setVoxolithTextureAtlas, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
+import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, isVoxolithRendering, setVoxolithTextureAtlas, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -53,7 +53,7 @@ type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number; dead?: boolean;
   air?: number; jumpSerial?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
-  slots?: number[]; counts?: number[]; selected?: number;
+  slots?: number[]; counts?: number[]; selected?: number; hunger?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
 type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
@@ -1230,6 +1230,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const voxolithViewProjection = new THREE.Matrix4();
   const voxolithGpuProjection = new THREE.Matrix4();
   const voxolithFrustumPlanes = new Float32Array(24);
+  const voxolithCameraForward = new THREE.Vector3();
+  const voxolithCameraRight = new THREE.Vector3();
+  const voxolithCameraUp = new THREE.Vector3();
   const reusableChunkBounds = new THREE.Box3();
   let chunkViewFrustumReady = false;
   let lastDrawFrameMs = 16.7;
@@ -2374,7 +2377,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
             id, x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
             vx: player.vx, vy: player.vy, vz: player.vz, health: player.health,
             hunger: (player as PlayerView & { hunger?: number }).hunger,
-            dead: !!player.dead, heldItem: player.slots?.[player.selected ?? 0] || 0,
+            dead: !!player.dead, hurtTicks: player.hurtTicks || 0, isLocal: id === localPlayerId,
+            heldItem: player.slots?.[player.selected ?? 0] || 0,
             heldCount: player.counts?.[player.selected ?? 0] || 0,
           })),
           animals: state.animals.map((animal) => ({
@@ -2384,12 +2388,31 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           drops: state.drops.map((drop) => ({ id: drop.id, item: drop.item, count: drop.count || 1, x: drop.x, y: drop.y, z: drop.z, age: drop.age })),
           deaths: (state.animalDeathEvents || []).map((event) => ({ eventId: event.eventId, entityId: event.animalId, kind: event.kind, x: event.x, y: event.y, z: event.z, time: event.time })),
           criticalHits: (state.criticalHitEvents || []).map((event) => ({ eventId: event.eventId, x: event.x, y: event.y, z: event.z, time: event.time })),
+          breakEvents: (state.breakEvents || []).map((event) => ({ id: event.id, block: event.block, x: event.x, y: event.y, z: event.z, time: event.time })),
           fallingSand: (state.fallingSand || []).map((sand) => ({ x: sand.x, y: sand.y, z: sand.z, progress: sand.progress, block: sand.block })),
         },
       };
       forwardVoxolithSnapshot(snapshot);
       }
     }
+    // Dynamic entity transforms are sent independently from the chunk stream so players,
+    // mobs, held items, drops, sand and hit effects don't wait for the slower terrain snapshot.
+    setVoxolithEntities({
+      players: Object.entries(state.players).map(([id, player]) => ({
+        id, x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
+        vx: player.vx, vy: player.vy, vz: player.vz, health: player.health,
+        hunger: player.hunger, dead: !!player.dead, hurtTicks: player.hurtTicks || 0,
+        isLocal: id === localPlayerId,
+        heldItem: player.slots?.[player.selected ?? 0] || 0,
+        heldCount: player.counts?.[player.selected ?? 0] || 0,
+      })),
+      animals: (state.animals || []).map((animal) => ({ id: animal.id, kind: animal.kind, x: animal.x, y: animal.y, z: animal.z, yaw: animal.yaw, dirX: animal.dirX, dirZ: animal.dirZ, speed: animal.speed, hurtTicks: animal.hurtTicks })),
+      drops: (state.drops || []).map((drop) => ({ id: drop.id, item: drop.item, count: drop.count || 1, x: drop.x, y: drop.y, z: drop.z, age: drop.age })),
+      deaths: (state.animalDeathEvents || []).map((event) => ({ eventId: event.eventId, entityId: event.animalId, kind: event.kind, x: event.x, y: event.y, z: event.z, time: event.time })),
+      criticalHits: (state.criticalHitEvents || []).map((event) => ({ eventId: event.eventId, x: event.x, y: event.y, z: event.z, time: event.time })),
+      breakEvents: (state.breakEvents || []).map((event) => ({ id: event.id, block: event.block, x: event.x, y: event.y, z: event.z, time: event.time })),
+      fallingSand: (state.fallingSand || []).map((sand) => ({ x: sand.x, y: sand.y, z: sand.z, progress: sand.progress, block: sand.block })),
+    });
     updateLocalNavigation(state, self.x, self.z, now);
     if ((lastLocalHealth >= 0 && self.health < lastLocalHealth) || (self.hurtTicks || 0) > lastLocalHurtTicks) cameraShakeUntil = now + 260;
     lastLocalHealth = self.health;
@@ -2516,12 +2539,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (lightning) skyColor.lerp(lightningSky, 0.76);
     const voxolithHostActive = isVoxolithRendering();
     const voxolithTerrainPrimary = isVoxolithPrimaryRenderer();
-    // The local WebGPU host is still a compatibility renderer, not a full upstream Voxolith
-    // replacement. Keep the WebGL canvas transparent so WebGPU sky/clouds can sit underneath,
-    // but ALWAYS draw textured Three.js terrain unless a host explicitly certifies that it can
-    // replace opaque terrain end-to-end. This prevents the black/untextured map regression.
-    scene.background = voxolithHostActive ? null : skyColor;
-    renderer.setClearColor(0x000000, voxolithHostActive ? 0 : 1);
+    // The WebGPU canvas is now an opaque foreground scene. Keep a normal sky/cloud fallback
+    // until the host has a valid, current full-scene frame; a merely initialized device must
+    // never make the Three.js clear transparent and cause a black sky.
+    const voxolithFullScenePrimary = voxolithHostActive && voxolithTerrainPrimary;
+    scene.background = voxolithFullScenePrimary ? null : skyColor;
+    renderer.setClearColor(0x000000, voxolithFullScenePrimary ? 0 : 1);
     blockMaterial.colorWrite = !voxolithTerrainPrimary;
     blockMaterial.depthTest = true;
     blockMaterial.depthWrite = true;
@@ -2634,7 +2657,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // The grid keys are absolute world coordinates, so clouds stay put as the player walks past them.
     rebuildCloudField(Math.floor(camera.position.x / CLOUD_CELL_SIZE), Math.floor(camera.position.z / CLOUD_CELL_SIZE));
     cloudRoot.position.set(0, 0, 0);
-    cloudRoot.visible = !voxolithHostActive;
+    cloudRoot.visible = !voxolithFullScenePrimary;
 
     updateTargetOutline(state, self);
     syncAvatars(state.players, localPlayerId, dt, now, thirdPerson);
@@ -2649,6 +2672,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // can update view uniforms every display frame while chunk data remains revisioned and
     // sampled only periodically. Convert OpenGL's -1..1 depth projection to WebGPU's 0..1.
     camera.updateMatrixWorld(true);
+    camera.getWorldDirection(voxolithCameraForward).normalize();
+    const cameraWorldElements = camera.matrixWorld.elements;
+    voxolithCameraRight.set(cameraWorldElements[0], cameraWorldElements[1], cameraWorldElements[2]).normalize();
+    voxolithCameraUp.set(cameraWorldElements[4], cameraWorldElements[5], cameraWorldElements[6]).normalize();
     voxolithGpuProjection.copy(camera.projectionMatrix);
     const pe = voxolithGpuProjection.elements;
     pe[2] = 0.5 * pe[2] + 0.5 * pe[3];
@@ -2676,13 +2703,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         pixelRatio: renderer.getPixelRatio(),
         daylight,
         sky: [skyColor.r, skyColor.g, skyColor.b],
+        timeOfDay: phase,
+        tick: state.time,
+        raining,
+        storm,
+        thirdPerson,
+        cameraForward: [voxolithCameraForward.x, voxolithCameraForward.y, voxolithCameraForward.z],
+        cameraRight: [voxolithCameraRight.x, voxolithCameraRight.y, voxolithCameraRight.z],
+        cameraUp: [voxolithCameraUp.x, voxolithCameraUp.y, voxolithCameraUp.z],
       };
       setVoxolithCameraFrame(voxolithFrame);
     }
-    if (voxolithHostActive) {
-      // Preserve the transparent composite while the compatibility WebGPU host supplies sky/clouds.
-      // The textured Three.js terrain remains color-writing unless an upstream host explicitly
-      // declares isPrimaryRenderer() after a validated complete render.
+    if (voxolithFullScenePrimary) {
+      // The foreground WebGPU canvas now draws terrain, sky, clouds, players, mobs, held items,
+      // drops, falling sand, precipitation and hit particles. Skip rendering the hidden Three.js
+      // world to avoid doing the same heavy scene work twice per frame.
+    } else if (voxolithHostActive) {
       renderer.render(scene, camera);
     } else if (!composerFailed) {
       try {
