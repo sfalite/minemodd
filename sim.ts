@@ -6,10 +6,12 @@ import RAPIER from '@dimforge/rapier3d-deterministic-compat';
 import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
-import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, CLAY_BALL_ITEM, AMETHYST_SHARD_ITEM, SWEET_BERRIES_ITEM, CACTUS_FRUIT_ITEM, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, LIMESTONE_BLOCK, MARBLE_BLOCK, GLOWSTONE_BLOCK, AMBER_ORE_BLOCK, AMBER_ITEM, GLOW_BERRIES_ITEM, BLUE_ORCHID_BLOCK, PINE_CONE_ITEM, BROWN_MUSHROOM_BLOCK, RED_MUSHROOM_BLOCK, FERN_BLOCK, COPPER_INGOT_ITEM, SULFUR_CRYSTAL_ITEM, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, RAW_RABBIT_ITEM, RABBIT_HIDE_ITEM, BIRCH_PLANKS_ITEM, PINE_PLANKS_ITEM, MANGROVE_PLANKS_ITEM, ACACIA_PLANKS_ITEM, CHERRY_PLANKS_ITEM, BAMBOO_PLANKS_ITEM, FOX_PELT_ITEM, CRYSTAL_ITEM, FROST_BERRY_ITEM, LAVA_GEM_ITEM, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, TUFF_BLOCK, TUFF_BRICKS_BLOCK, REDWOOD_LOG_BLOCK, REDWOOD_PLANKS_ITEM, DRIPSTONE_BLOCK, POINTED_DRIPSTONE_BLOCK, MANGROVE_ROOTS_BLOCK, GLOW_LICHEN_BLOCK, SCULK_BLOCK, SCULK_SENSOR_BLOCK, SUSPICIOUS_SAND_BLOCK, CHISELED_STONE_BLOCK, COPPER_GRATE_BLOCK, BEETROOT_ITEM, BEETROOT_SEEDS_ITEM, AMETHYST_CLUSTER_BLOCK, DEER_ANTLER_ITEM, WOLF_PELT_ITEM, REDWOOD_LEAVES_BLOCK, terrainBiome, isLavaBlockType, isWaterBlockType, type TerrainModifications } from './worldgen.js';
+import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, TERRAIN_VERTICAL_OFFSET, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, CLAY_BALL_ITEM, AMETHYST_SHARD_ITEM, SWEET_BERRIES_ITEM, CACTUS_FRUIT_ITEM, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, LIMESTONE_BLOCK, MARBLE_BLOCK, GLOWSTONE_BLOCK, AMBER_ORE_BLOCK, AMBER_ITEM, GLOW_BERRIES_ITEM, BLUE_ORCHID_BLOCK, PINE_CONE_ITEM, BROWN_MUSHROOM_BLOCK, RED_MUSHROOM_BLOCK, FERN_BLOCK, COPPER_INGOT_ITEM, SULFUR_CRYSTAL_ITEM, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, RAW_RABBIT_ITEM, RABBIT_HIDE_ITEM, BIRCH_PLANKS_ITEM, PINE_PLANKS_ITEM, MANGROVE_PLANKS_ITEM, ACACIA_PLANKS_ITEM, CHERRY_PLANKS_ITEM, BAMBOO_PLANKS_ITEM, FOX_PELT_ITEM, CRYSTAL_ITEM, FROST_BERRY_ITEM, LAVA_GEM_ITEM, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, TUFF_BLOCK, TUFF_BRICKS_BLOCK, REDWOOD_LOG_BLOCK, REDWOOD_PLANKS_ITEM, DRIPSTONE_BLOCK, POINTED_DRIPSTONE_BLOCK, MANGROVE_ROOTS_BLOCK, GLOW_LICHEN_BLOCK, SCULK_BLOCK, SCULK_SENSOR_BLOCK, SUSPICIOUS_SAND_BLOCK, CHISELED_STONE_BLOCK, COPPER_GRATE_BLOCK, BEETROOT_ITEM, BEETROOT_SEEDS_ITEM, AMETHYST_CLUSTER_BLOCK, DEER_ANTLER_ITEM, WOLF_PELT_ITEM, REDWOOD_LEAVES_BLOCK, terrainBiome, isLavaBlockType, isWaterBlockType, type TerrainModifications } from './worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK_SIZE = TERRAIN_CHUNK_SIZE;
+const SPAWN_GROUND_Y = TERRAIN_VERTICAL_OFFSET + 10;
+const SPAWN_FEET_Y = SPAWN_GROUND_Y + 1;
 const TICK_RATE = 20;
 const DAY_TICKS = TICK_RATE * 60 * 20; // 20-minute day at the actual room tick rate
 const WALK_SPEED = 6.2;
@@ -516,8 +518,8 @@ function ensureSpawnPlatform(state: ModdcraftState): void {
   // A maintained 9x9 spawn pad guarantees a stable support surface even if players edited
   // the original terrain; clearance above it is kept empty before join/respawn selection.
   for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) {
-    setWorldBlock(state, x, 10, z, STONE_BRICKS, false);
-    for (let y = 11; y <= 14; y++) if (blockAt(state.blocks, x, y, z) !== AIR) setWorldBlock(state, x, y, z, AIR, false);
+    setWorldBlock(state, x, SPAWN_GROUND_Y, z, STONE_BRICKS, false);
+    for (let y = SPAWN_FEET_Y; y <= SPAWN_GROUND_Y + 4; y++) if (blockAt(state.blocks, x, y, z) !== AIR) setWorldBlock(state, x, y, z, AIR, false);
   }
 }
 
@@ -532,7 +534,7 @@ function findSpawnPosition(state: ModdcraftState, ignorePlayerId?: string, avoid
     return !!other && !other.dead && Math.abs(other.x - x) < threshold && Math.abs(other.z - z) < threshold;
   });
   for (const [dx, dz] of preferred) {
-    const x = dx + 0.5, z = dz + 0.5, y = 11;
+    const x = dx + 0.5, z = dz + 0.5, y = SPAWN_FEET_Y;
     const distance = distanceFromAvoid(x, z);
     if (occupiedAt(x, z) || !canOccupy(state.blocks, x, y, z)) continue;
     if (!bestUnoccupied || distance > bestUnoccupied.distance) bestUnoccupied = { x, y, z, distance };
@@ -568,7 +570,7 @@ function findSpawnPosition(state: ModdcraftState, ignorePlayerId?: string, avoid
   if (avoidPosition) {
     let farthest: { x: number; y: number; z: number; distance: number } | null = null;
     for (const [dx, dz] of preferred) {
-      const x = dx + 0.5, z = dz + 0.5, y = 11;
+      const x = dx + 0.5, z = dz + 0.5, y = SPAWN_FEET_Y;
       const distance = distanceFromAvoid(x, z);
       if (canOccupy(state.blocks, x, y, z) && (!farthest || distance > farthest.distance)) farthest = { x, y, z, distance };
     }

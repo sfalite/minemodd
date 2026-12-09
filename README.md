@@ -1,6 +1,22 @@
-# Moddcraft Alpha 0.1.58 (C58)
+# Moddcraft Alpha 0.1.60 (C60)
 
-## C58 — WebGPU adapter recovery, clearer capability diagnostics and advanced terrain
+## C60 — WebGPU iframe policy diagnosis and recovery
+
+- Adds diagnostics for Permissions Policy denials that can cause embedded WebGPU adapter requests to return `null`. If the modd.io parent iframe does not grant `allow="webgpu"`, the game source cannot grant that permission to itself.
+- Tries core and compatibility-mode WebGPU adapters and provides a visible retry button for a fresh user-initiated attempt.
+- Sends camera/chunk snapshots while GPU initialization is pending; the experimental canvas is still hidden until validated GPU frames contain terrain.
+- Keeps Three.js/WebGL active whenever WebGPU cannot initialize or render safely.
+
+## C59 — expanded vertical world and deeper geology
+
+- Expands the world’s vertical block range from 40 to 96 levels and moves the original landform band up by 24 blocks. This adds both substantially more space above high terrain and more mineable depth below the surface while keeping the engine’s non-negative Y coordinate model.
+- Raises sea/lake level with the landform band, so coastlines, rivers and lakes remain aligned instead of being left at the old altitude.
+- Keeps biome classification tied to the original local surface altitude, shifts the established ore strata upward with the terrain, and adds a sparse deep-rock band with rare diamond/crystal deposits, tuff and volcanic magma pockets.
+- Moves the central spawn platform to the raised terrain and bumps the IndexedDB cache namespace to C59 so chunks generated with the old vertical layout are not reused.
+
+## Previous version: C58
+
+### C58 — WebGPU adapter recovery, clearer capability diagnostics and advanced terrain
 
 - WebGPU is attempted automatically unless the URL includes `?webgpu=0`; the status panel now reports why it failed instead of silently leaving the optional renderer dormant.
 - Initialization retries high-performance, default, low-power, then fallback adapters before declaring failure. It checks the first swapchain texture and reports adapter/pipeline failures while leaving Three.js/WebGL visible.

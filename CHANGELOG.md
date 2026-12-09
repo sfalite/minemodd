@@ -1,3 +1,18 @@
+Moddcraft Alpha 0.1.60 (C60) — WebGPU iframe policy diagnosis and retry
+
+- Audited the full project path from entry-point setup through the bridge, adapter/device acquisition, shaders, canvas context, and primary-renderer promotion.
+- Added Permissions Policy inspection; when the embedding frame explicitly denies WebGPU, the in-game status now explains the required parent-iframe permission instead of making shader/terrain changes look like a fix.
+- Added WebGPU Compatibility Mode adapter attempts in addition to default/high-performance/low-power options, with each failure retained in the error report.
+- Allows snapshot and camera data to reach the host while GPU initialization is pending; visibility still requires completed, validated frames and real terrain.
+- Added a clickable retry action that restarts failed GPU initialization from a user gesture while preserving the WebGL fallback.
+
+Moddcraft Alpha 0.1.59 (C59) — extended vertical build and mining range
+
+- Expands terrain world height from 40 to 96 voxel levels and elevates the original surface band by 24 blocks, increasing the space above hills/mountains and the depth down to bedrock.
+- Lifts sea/lake levels and the historic ore layers alongside the landform band, preserving relative terrain/water/geology behavior.
+- Normalizes biome thresholds after the elevation shift and adds sparse deep-stratum resources and volcanic pockets.
+- Relocates the spawn platform/clearance to the new altitude and uses a C59 terrain cache namespace.
+
 Moddcraft Alpha 0.1.58 (C58) — WebGPU adapter retries and advanced terrain generation
 
 - Starts a WebGPU capability attempt by default (except `?webgpu=0`) so unsupported iframe/context states show a real diagnostic rather than remaining dormant.

@@ -1,6 +1,9 @@
 /** Shared deterministic voxel terrain generation used by the sim and client renderer. */
 export const TERRAIN_CHUNK_SIZE = 8;
-export const TERRAIN_WORLD_HEIGHT = 40;
+export const TERRAIN_WORLD_HEIGHT = 96;
+/** Elevates the original landform band to reserve 24 additional blocks below it for deeper geology. */
+export const TERRAIN_VERTICAL_OFFSET = 24;
+const LEGACY_TERRAIN_HEIGHT = 40;
 export const AIR_BLOCK = 0;
 export const GRASS_BLOCK = 1;
 export const DIRT_BLOCK = 2;
@@ -106,8 +109,8 @@ export const AMETHYST_CLUSTER_BLOCK = 159;
 export const DEER_ANTLER_ITEM = 160;
 export const WOLF_PELT_ITEM = 161;
 export const REDWOOD_LEAVES_BLOCK = 162;
-export const SEA_LEVEL = 8;
-export const LAKE_LEVEL = 8;
+export const SEA_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
+export const LAKE_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 
 export type TerrainModifications = Record<string, Record<string, number>>;
 
@@ -282,7 +285,7 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const valleyCarve = Math.max(0, 0.22 - valueNoise2D(seed, terrainX, terrainZ, 82, 16)) * 4.2;
   const ravineField = Math.abs(valueNoise2D(seed, terrainX, terrainZ, 42, 250) * 0.72 + noise2D(seed, terrainX, terrainZ, 17, 251) * 0.28);
   const ravineCut = ravineField < 0.038 ? (1 - smooth(ravineField / 0.038)) * (5 + hash01(seed, x, 0, z, 252) * 7) : 0;
-  let landHeight = Math.max(4, Math.min(TERRAIN_WORLD_HEIGHT - 4, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve - ravineCut)));
+  let landHeight = Math.max(4, Math.min(LEGACY_TERRAIN_HEIGHT - 4, Math.round(10 + broad + hills + detail + mountains + ridgeDetail - valleyCarve - ravineCut)));
   const continental = continentField(seed, x, z);
   const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, landHeight - 13) * 0.035;
   const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
@@ -356,7 +359,7 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
       const riverBed = 2 + Math.floor(hash01(seed, x, 0, z, 85) * 2);
       if (lane < 0.052) {
         // The channel floor deepens toward the centre, but reaches the waterline at the edge.
-        // This keeps the last wet voxel's surface level aligned with the dry bank at y=8.
+        // In the legacy local band the bank top is y=8; the exported world level is SEA_LEVEL after the +24 offset.
         const channelDepth = smooth(lane / 0.052);
         height = Math.round(riverBed * (1 - channelDepth) + 7 * channelDepth);
       } else {
@@ -373,7 +376,9 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
     const t = smooth((spawnDistance - 5) / 7);
     height = Math.round(10 * (1 - t) + height * t);
   }
-  return Math.max(2, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
+  // Keep all the original noise/biome/river math in its legacy vertical band, then lift it
+  // into the expanded world. That creates extra mineable depth without clipping peaks.
+  return Math.max(2, Math.min(LEGACY_TERRAIN_HEIGHT - 4, height)) + TERRAIN_VERTICAL_OFFSET;
 }
 
 /**
@@ -398,11 +403,12 @@ export function terrainHeight(seed: number, x: number, z: number): number {
       height = Math.max(height, neighbourWaterLevel - 1);
     }
   }
-  return Math.max(2, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
+  return Math.max(TERRAIN_VERTICAL_OFFSET + 2, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
 }
 
 export function terrainBiome(seed: number, x: number, z: number, height: number): TerrainBiome {
-  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, height - 13) * 0.035;
+  const surfaceHeight = height - TERRAIN_VERTICAL_OFFSET;
+  const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, surfaceHeight - 13) * 0.035;
   const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
   const continental = continentField(seed, x, z);
   const mountain = mountainFieldAt(seed, x, z);
@@ -415,25 +421,25 @@ export function terrainBiome(seed: number, x: number, z: number, height: number)
   const glacier = noise2D(seed, x, z, 74, 262) * 0.65 + noise2D(seed, x, z, 29, 263) * 0.35;
   const flowers = noise2D(seed, x, z, 48, 264) * 0.65 + noise2D(seed, x, z, 17, 265) * 0.35;
   const spawnDistance = Math.sqrt(x * x + z * z);
-  if (spawnDistance > 28 && temperature > 0.05 && volcanic > 0.56 && height >= 14) return 'volcanic';
-  if (height >= 26 && temperature < -0.12 && glacier > -0.1) return 'glacier';
-  if (height >= 21 && temperature > -0.36) return 'alpine';
-  if (temperature > 0.18 && moisture > 0.24 && bamboo > 0.28 && height < 22) return 'bamboo_jungle';
-  if (temperature > -0.05 && moisture > 0.13 && flowers > 0.40 && height >= 8 && height < 20) return 'flower_fields';
+  if (spawnDistance > 28 && temperature > 0.05 && volcanic > 0.56 && surfaceHeight >= 14) return 'volcanic';
+  if (surfaceHeight >= 26 && temperature < -0.12 && glacier > -0.1) return 'glacier';
+  if (surfaceHeight >= 21 && temperature > -0.36) return 'alpine';
+  if (temperature > 0.18 && moisture > 0.24 && bamboo > 0.28 && surfaceHeight < 22) return 'bamboo_jungle';
+  if (temperature > -0.05 && moisture > 0.13 && flowers > 0.40 && surfaceHeight >= 8 && surfaceHeight < 20) return 'flower_fields';
   if (temperature < -0.34) return moisture > -0.10 ? 'taiga' : 'snow';
-  if (height >= 8 && height <= 10 && continental < -0.50 && continental > -0.68) return 'beach';
-  if (temperature > 0.18 && moisture < -0.12 && salt > 0.45 && height <= 12 && spawnDistance > 22) return 'salt_flats';
-  if (temperature > 0.14 && moisture < -0.12 && badlands > 0.04 && height > 7) return 'badlands';
-  if (spawnDistance > 20 && moisture > 0.05 && moisture < 0.46 && fungal > 0.51 && height >= 8 && height < 17) return 'mushroom_fields';
-  if (spawnDistance > 32 && temperature > -0.10 && temperature < 0.22 && moisture > 0.18 && moisture < 0.50 && height >= 12 && height < 24 && fungal < -0.20) return 'redwood_forest';
-  if (temperature > 0.20 && moisture > 0.38 && height < 20) return 'tropical_forest';
-  if (moisture > 0.30 && height < 15 && temperature > -0.12) return 'swamp';
-  if (moisture > 0.26 && temperature < 0.16 && height < 19) return 'birch_forest';
-  if (spawnDistance > 14 && blossom > 0.30 && moisture > 0.05 && moisture < 0.35 && height >= 9 && height < 18) return 'cherry_grove';
-  if (temperature > 0.20 && moisture > -0.14 && moisture < 0.14 && height < 19) return 'savanna';
-  if (moisture > 0.14 && moisture < 0.30 && temperature > -0.15 && height < 18) return 'meadow';
+  if (surfaceHeight >= 8 && surfaceHeight <= 10 && continental < -0.50 && continental > -0.68) return 'beach';
+  if (temperature > 0.18 && moisture < -0.12 && salt > 0.45 && surfaceHeight <= 12 && spawnDistance > 22) return 'salt_flats';
+  if (temperature > 0.14 && moisture < -0.12 && badlands > 0.04 && surfaceHeight > 7) return 'badlands';
+  if (spawnDistance > 20 && moisture > 0.05 && moisture < 0.46 && fungal > 0.51 && surfaceHeight >= 8 && surfaceHeight < 17) return 'mushroom_fields';
+  if (spawnDistance > 32 && temperature > -0.10 && temperature < 0.22 && moisture > 0.18 && moisture < 0.50 && surfaceHeight >= 12 && surfaceHeight < 24 && fungal < -0.20) return 'redwood_forest';
+  if (temperature > 0.20 && moisture > 0.38 && surfaceHeight < 20) return 'tropical_forest';
+  if (moisture > 0.30 && surfaceHeight < 15 && temperature > -0.12) return 'swamp';
+  if (moisture > 0.26 && temperature < 0.16 && surfaceHeight < 19) return 'birch_forest';
+  if (spawnDistance > 14 && blossom > 0.30 && moisture > 0.05 && moisture < 0.35 && surfaceHeight >= 9 && surfaceHeight < 18) return 'cherry_grove';
+  if (temperature > 0.20 && moisture > -0.14 && moisture < 0.14 && surfaceHeight < 19) return 'savanna';
+  if (moisture > 0.14 && moisture < 0.30 && temperature > -0.15 && surfaceHeight < 18) return 'meadow';
   if (temperature > 0.25 && moisture < 0.04) return 'desert';
-  if (temperature < -0.28 || height >= 19) return 'snow';
+  if (temperature < -0.28 || surfaceHeight >= 19) return 'snow';
   if (moisture > 0.24 && temperature > -0.15) return 'forest';
   return 'plains';
 }
@@ -458,6 +464,8 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       heights[lx * size + lz] = h;
       biomes[lx * size + lz] = biome;
       for (let y = 0; y <= h; y++) {
+        const geologicalY = y - TERRAIN_VERTICAL_OFFSET;
+        const geologicalSurfaceY = h - TERRAIN_VERTICAL_OFFSET;
         let type = STONE_BLOCK;
         const sandyBiome = biome === 'desert' || biome === 'beach' || biome === 'savanna' || biome === 'badlands' || biome === 'salt_flats';
         if (y === 0) type = BEDROCK_BLOCK;
@@ -473,7 +481,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
           else if (biome === 'beach' || biome === 'desert' || biome === 'savanna') type = SAND_BLOCK;
           else if (biome === 'badlands') type = RED_SAND_BLOCK;
           else if (biome === 'snow' && h <= SEA_LEVEL + 2 && hash01(seed, x, y, z, 225) < 0.16) type = ICE_BLOCK;
-          else if (biome === 'snow' || biome === 'taiga' && h >= 13) type = SNOW_BLOCK;
+          else if (biome === 'snow' || biome === 'taiga' && geologicalSurfaceY >= 13) type = SNOW_BLOCK;
           else if (biome === 'swamp') type = MUD_BLOCK;
           else if (biome === 'volcanic') type = (hash01(seed, x, y, z, 270) < 0.03 ? MAGMA_BLOCK : BASALT_BLOCK);
           else if (biome === 'meadow' && hash01(seed, x, y, z, 223) < 0.12) type = PACKED_DIRT_BLOCK;
@@ -486,32 +494,38 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         else if (biome === 'mushroom_fields' && y >= h - 3) type = hash01(seed, x, y, z, 238) < 0.18 ? MUD_BLOCK : MOSS_BLOCK;
         else if (biome === 'volcanic' && y >= h - 5) type = BASALT_BLOCK;
         else if (biome === 'desert' && y >= h - 7) type = SANDSTONE_BLOCK;
-        else if (y >= 3 && y < h - 3 && y <= 6 && hash01(seed, x, y, z, 152) < 0.003) type = OBSIDIAN_BLOCK;
-        else if (y >= 3 && y < h - 3 && y <= 7 && hash01(seed, x, y, z, 151) < 0.005) type = DIAMOND_ORE_BLOCK;
-        else if (y >= 3 && y < h - 3 && y <= 9 && valueNoise3D(seed, x, y, z, 6, 3, 6, 216) > 0.37 && hash01(seed, x, y, z, 217) < 0.016) type = AMETHYST_ORE_BLOCK;
-        else if (y >= 3 && y < h - 3 && y <= 18 && valueNoise3D(seed, x, y, z, 7, 4, 7, 153) > 0.16 && hash01(seed, x, y, z, 154) < 0.06) type = COPPER_ORE_BLOCK;
-        else if (y >= 4 && y < h - 3 && (biome === 'badlands' || biome === 'salt_flats') && valueNoise3D(seed, x, y, z, 9, 5, 9, 239) > 0.20 && hash01(seed, x, y, z, 240) < 0.022) type = AMBER_ORE_BLOCK;
-        else if (y >= 3 && y < h - 3 && biome !== 'volcanic' && hash01(seed, x, y, z, 241) < 0.055) type = LIMESTONE_BLOCK;
-        else if (y >= 4 && y < h - 3 && (biome === 'alpine' || biome === 'mushroom_fields') && hash01(seed, x, y, z, 242) < 0.045) type = MARBLE_BLOCK;
-        else if (y >= 3 && y < h - 3 && hash01(seed, x, y, z, 155) < 0.085) type = GRANITE_BLOCK;
-        else if (y >= 3 && y < h - 3 && valueNoise3D(seed, x, y, z, 9, 5, 9, 271) > 0.42 && hash01(seed, x, y, z, 272) < 0.014) type = CRYSTAL_ORE_BLOCK;
-        else if (y >= 3 && y < h - 3 && y <= 9 && valueNoise3D(seed, x, y, z, 5, 3, 5, 104) > 0.42 && hash01(seed, x, y, z, 105) < 0.075) type = GOLD_ORE_BLOCK;
-        else if (y >= 3 && y < h - 3 && valueNoise3D(seed, x, y, z, 6, 3, 6, 102) > 0.34 && hash01(seed, x, y, z, 103) < 0.09) type = IRON_ORE_BLOCK;
-        else if (y >= 3 && y < h - 3 && y <= 12 && hash01(seed, x, y, z, 106) < 0.0035) type = MOSSY_STONE_BLOCK;
-        else if (y >= 3 && y < h - 3 && hash01(seed, x, y, z, 31) > 0.988) type = COAL_ORE_BLOCK;
-        else if (y >= 5 && y < h - 3 && y <= 15 && type === STONE_BLOCK && hash01(seed, x, y, z, 602) < 0.13) type = TUFF_BLOCK;
-        else if (y >= 4 && y < h - 3 && y <= 12 && type === STONE_BLOCK && hash01(seed, x, y, z, 603) < 0.045) type = DRIPSTONE_BLOCK;
-        else if (y >= 4 && y < h - 3 && y <= 10 && type === STONE_BLOCK && hash01(seed, x, y, z, 604) < 0.032) type = SCULK_BLOCK;
-        else if (y >= 5 && y < h - 3 && y <= 12 && type === AMETHYST_ORE_BLOCK && hash01(seed, x, y, z, 605) < 0.16) type = AMETHYST_CLUSTER_BLOCK;
+        // The newly added bottom 24-block band has its own sparse deep geology instead of being an empty slab.
+        else if (y >= 3 && y < TERRAIN_VERTICAL_OFFSET && y <= 7 && biome === 'volcanic' && hash01(seed, x, y, z, 620) < 0.035) type = MAGMA_BLOCK;
+        else if (y >= 3 && y < TERRAIN_VERTICAL_OFFSET && y <= 12 && valueNoise3D(seed, x, y, z, 6, 4, 6, 621) > 0.39 && hash01(seed, x, y, z, 622) < 0.012) type = DIAMOND_ORE_BLOCK;
+        else if (y >= 3 && y < TERRAIN_VERTICAL_OFFSET && y <= 20 && valueNoise3D(seed, x, y, z, 8, 5, 8, 623) > 0.35 && hash01(seed, x, y, z, 624) < 0.019) type = CRYSTAL_ORE_BLOCK;
+        else if (y >= 3 && y < TERRAIN_VERTICAL_OFFSET && hash01(seed, x, y, z, 625) < 0.075) type = TUFF_BLOCK;
+        // Shift the historic ore bands with the landform band, preserving their depth profile.
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 6 && hash01(seed, x, geologicalY, z, 152) < 0.003) type = OBSIDIAN_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 7 && hash01(seed, x, geologicalY, z, 151) < 0.005) type = DIAMOND_ORE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 9 && valueNoise3D(seed, x, geologicalY, z, 6, 3, 6, 216) > 0.37 && hash01(seed, x, geologicalY, z, 217) < 0.016) type = AMETHYST_ORE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 18 && valueNoise3D(seed, x, geologicalY, z, 7, 4, 7, 153) > 0.16 && hash01(seed, x, geologicalY, z, 154) < 0.06) type = COPPER_ORE_BLOCK;
+        else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && (biome === 'badlands' || biome === 'salt_flats') && valueNoise3D(seed, x, geologicalY, z, 9, 5, 9, 239) > 0.20 && hash01(seed, x, geologicalY, z, 240) < 0.022) type = AMBER_ORE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && biome !== 'volcanic' && hash01(seed, x, geologicalY, z, 241) < 0.055) type = LIMESTONE_BLOCK;
+        else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && (biome === 'alpine' || biome === 'mushroom_fields') && hash01(seed, x, geologicalY, z, 242) < 0.045) type = MARBLE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && hash01(seed, x, geologicalY, z, 155) < 0.085) type = GRANITE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && valueNoise3D(seed, x, geologicalY, z, 9, 5, 9, 271) > 0.42 && hash01(seed, x, geologicalY, z, 272) < 0.014) type = CRYSTAL_ORE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 9 && valueNoise3D(seed, x, geologicalY, z, 5, 3, 5, 104) > 0.42 && hash01(seed, x, geologicalY, z, 105) < 0.075) type = GOLD_ORE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && valueNoise3D(seed, x, geologicalY, z, 6, 3, 6, 102) > 0.34 && hash01(seed, x, geologicalY, z, 103) < 0.09) type = IRON_ORE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 12 && hash01(seed, x, geologicalY, z, 106) < 0.0035) type = MOSSY_STONE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && hash01(seed, x, geologicalY, z, 31) > 0.988) type = COAL_ORE_BLOCK;
+        else if (geologicalY >= 5 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 15 && type === STONE_BLOCK && hash01(seed, x, geologicalY, z, 602) < 0.13) type = TUFF_BLOCK;
+        else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 12 && type === STONE_BLOCK && hash01(seed, x, geologicalY, z, 603) < 0.045) type = DRIPSTONE_BLOCK;
+        else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 10 && type === STONE_BLOCK && hash01(seed, x, geologicalY, z, 604) < 0.032) type = SCULK_BLOCK;
+        else if (geologicalY >= 5 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 12 && type === AMETHYST_ORE_BLOCK && hash01(seed, x, geologicalY, z, 605) < 0.16) type = AMETHYST_CLUSTER_BLOCK;
         if (y >= 3 && y < h - 3) {
           const caveWide = valueNoise3D(seed, x, y, z, 8, 4, 8, 41);
           const caveFine = valueNoise3D(seed, x, y, z, 4, 3, 4, 42);
           const cavePocket = valueNoise3D(seed, x, y, z, 17, 7, 17, 43);
           // Fine tunnels and rarer broader chambers add underground variation without opening caves onto the surface.
           if ((caveWide > 0.58 && caveFine > 0.24) || (cavePocket > 0.74 && caveFine > 0.02)) {
-            if (y <= 5 && biome === 'volcanic' && hash01(seed, x, y, z, 273) < 0.28) blocks[localIndex(lx, y, lz)] = LAVA_BLOCK;
+            if ((y <= 5 || (geologicalY >= 3 && geologicalY <= 5)) && biome === 'volcanic' && hash01(seed, x, y, z, 273) < 0.28) blocks[localIndex(lx, y, lz)] = LAVA_BLOCK;
             else if (hash01(seed, x, y, z, 606) < 0.025) blocks[localIndex(lx, y, lz)] = GLOW_LICHEN_BLOCK;
-            else if (y <= 13 && hash01(seed, x, y, z, 607) < 0.012) blocks[localIndex(lx, y, lz)] = POINTED_DRIPSTONE_BLOCK;
+            else if ((y <= 13 || (geologicalY >= 3 && geologicalY <= 13)) && hash01(seed, x, y, z, 607) < 0.012) blocks[localIndex(lx, y, lz)] = POINTED_DRIPSTONE_BLOCK;
             continue;
           }
         }
