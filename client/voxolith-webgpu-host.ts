@@ -53,13 +53,15 @@ struct VertexOut {
   let daylight = clamp(frame.skyAndDay.w, 0.0, 1.0);
   let isCloud = uv.x < 0.0 && uv.x > -1.5;
   let isSolidTint = uv.x <= -1.5;
-  var texel = vec3<f32>(1.0, 1.0, 1.0);
-  if (uv.x >= 0.0) {
-    texel = textureSample(blockAtlas, blockSampler, uv).rgb;
-  } else if (isCloud) {
-    // Cloud puffs and their depth test share the exact terrain pass.
-    texel = mix(vec3<f32>(0.42, 0.48, 0.58), vec3<f32>(1.0, 1.0, 1.0), clamp(daylight + 0.24, 0.0, 1.0));
-  }
+  // Texture sampling is deliberately unconditional. uv also carries negative sentinel
+  // values for clouds and solid-tint entities; branching around textureSample on this
+  // per-fragment value violates WGSL's uniform-control-flow rule. An explicit mip level
+  // avoids implicit derivatives, and the sampled value is selected only after the call.
+  let safeUv = clamp(uv, vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0));
+  let sampledAtlas = textureSampleLevel(blockAtlas, blockSampler, safeUv, 0.0).rgb;
+  let cloudTint = mix(vec3<f32>(0.42, 0.48, 0.58), vec3<f32>(1.0, 1.0, 1.0), clamp(daylight + 0.24, 0.0, 1.0));
+  var texel = select(vec3<f32>(1.0, 1.0, 1.0), sampledAtlas, uv.x >= 0.0);
+  texel = select(texel, cloudTint, isCloud);
   let normalLight = 0.22 + daylight * 0.78;
   let entityLight = 0.48 + daylight * 0.52;
   let cloudLight = 0.78 + daylight * 0.22;
@@ -125,7 +127,7 @@ fn cloudAmount(rd: vec3<f32>) -> f32 {
   let cloudCover = frame.skyHorizonCloud.w;
   if (cloudCover <= 0.001) { return 0.0; }
   let h = max(rd.y, 0.04);
-  var p = rd.xz / h * 1.6 + frame.viewportWind.zw * frame.cloudColorTime.w * 0.02;
+  var p = rd.xz / h * 2.0 + frame.viewportWind.zw * frame.cloudColorTime.w * 0.02;
   var n = 0.0;
   var amp = 0.55;
   for (var i = 0; i < 3; i = i + 1) {

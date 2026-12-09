@@ -582,7 +582,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   scene.background = daySky.clone();
   scene.fog = new THREE.Fog(daySky, FOG_NEAR, FOG_FAR);
 
-  const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, 100);
+  const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, 190);
   // Keep camera-attached first-person equipment in the scene graph so it is rendered.
   scene.add(camera);
   // A stable first-person Euler order avoids the old lookAt/up-vector instability.
@@ -729,9 +729,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   type CloudPuffTransform = { anchorIndex: number; ox: number; oy: number; oz: number; sx: number; sy: number; sz: number };
   const cloudAnchors: CloudAnchor[] = [];
   const cloudPuffTransforms: CloudPuffTransform[] = [];
-  const CLOUD_CELL_SIZE = 96;
-  const CLOUD_CELL_RADIUS = 8;
-  const MAX_CLOUD_PUFFS = 1650; // (17x17 cells x max 5 puffs) plus the fixed origin cloud set.
+  const CLOUD_CELL_SIZE = 72;
+  const CLOUD_CELL_RADIUS = 9;
+  const MAX_CLOUD_PUFFS = 1650; // Dense 19x19 streaming field, still rendered in one instanced draw.
   const cloudDummy = new THREE.Object3D();
   let cloudInstances: THREE.InstancedMesh | null = null;
   let cloudRegionX = Number.NaN;
@@ -784,17 +784,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudRegionX = centerCellX; cloudRegionZ = centerCellZ;
     cloudAnchors.length = 0;
     cloudPuffTransforms.length = 0;
-    // Keep several original clouds near the original spawn as persistent landmarks.
-    for (const seed of cloudBaseSeeds) appendCloudSeed(seed);
+    // Persistent spawn landmarks use the same high-altitude layer as streamed clouds.
+    for (const seed of cloudBaseSeeds) appendCloudSeed([seed[0], seed[1] + 70, seed[2], seed[3], seed[4]]);
     // The visible set streams around the player, but every generated cloud has an absolute,
     // deterministic world-grid position. Moving the player never translates existing clouds.
     for (let gx = centerCellX - CLOUD_CELL_RADIUS; gx <= centerCellX + CLOUD_CELL_RADIUS; gx++) {
       for (let gz = centerCellZ - CLOUD_CELL_RADIUS; gz <= centerCellZ + CLOUD_CELL_RADIUS; gz++) {
-        if (cloudGridHash(gx, gz, 0) < 0.42) continue;
+        if (cloudGridHash(gx, gz, 0) < 0.27) continue; // ~73% cell coverage instead of ~58%.
         const scaleRand = cloudGridHash(gx, gz, 1);
-        const x = gx * CLOUD_CELL_SIZE + (cloudGridHash(gx, gz, 2) - 0.5) * 50;
-        const z = gz * CLOUD_CELL_SIZE + (cloudGridHash(gx, gz, 3) - 0.5) * 50;
-        const y = 28 + cloudGridHash(gx, gz, 4) * 13;
+        const x = gx * CLOUD_CELL_SIZE + (cloudGridHash(gx, gz, 2) - 0.5) * 32;
+        const z = gz * CLOUD_CELL_SIZE + (cloudGridHash(gx, gz, 3) - 0.5) * 32;
+        const y = 98 + cloudGridHash(gx, gz, 4) * 24; // Cloud deck at Y=98..122, well above terrain.
         const scale = 0.72 + scaleRand * 1.1;
         const shape = Math.min(7, Math.floor(cloudGridHash(gx, gz, 5) * 8));
         appendCloudSeed([x, y, z, scale, shape]);
@@ -2761,7 +2761,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         nightFactor: atmosphereNight,
         sunIntensity: atmosphereDay,
         moonIntensity: atmosphereNight * 0.7,
-        cloudCover: storm ? 0.90 : raining ? 0.68 : 0.12,
+        cloudCover: storm ? 0.96 : raining ? 0.78 : 0.26,
         cloudColor: storm ? [0.38, 0.43, 0.51] : raining ? [0.56, 0.62, 0.70] : [0.82, 0.87, 0.94],
         cloudDrift: storm ? [0.55, 0.32] : raining ? [0.32, 0.16] : [0.10, -0.06],
         timeOfDay: phase,
