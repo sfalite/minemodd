@@ -512,17 +512,23 @@ function ensureSpawnPlatform(state: ModdcraftState): void {
   }
 }
 
-function findSpawnPosition(state: ModdcraftState, ignorePlayerId?: string): { x: number; y: number; z: number } {
+function findSpawnPosition(state: ModdcraftState, ignorePlayerId?: string, avoidPosition?: { x: number; z: number }): { x: number; y: number; z: number } {
   ensureSpawnPlatform(state);
   const preferred = [[0,0], [2,0], [-2,0], [0,2], [0,-2], [2,2], [-2,2], [2,-2], [-2,-2], [4,0], [-4,0], [0,4], [0,-4], [4,4], [-4,4], [4,-4], [-4,-4]];
+  let bestUnoccupied: { x: number; y: number; z: number; distance: number } | null = null;
+  const distanceFromAvoid = (x: number, z: number) => avoidPosition ? Math.hypot(x - avoidPosition.x, z - avoidPosition.z) : Infinity;
+  const occupiedAt = (x: number, z: number, threshold = 1.0) => Object.keys(state.players).sort().some((id) => {
+    if (id === ignorePlayerId) return false;
+    const other = state.players[id];
+    return !!other && !other.dead && Math.abs(other.x - x) < threshold && Math.abs(other.z - z) < threshold;
+  });
   for (const [dx, dz] of preferred) {
     const x = dx + 0.5, z = dz + 0.5, y = 11;
-    const occupied = Object.keys(state.players).sort().some((id) => {
-      if (id === ignorePlayerId) return false;
-      const other = state.players[id];
-      return !!other && !other.dead && Math.abs(other.x - x) < 1.0 && Math.abs(other.z - z) < 1.0;
-    });
-    if (!occupied && canOccupy(state.blocks, x, y, z)) return { x, y, z };
+    const distance = distanceFromAvoid(x, z);
+    if (occupiedAt(x, z) || !canOccupy(state.blocks, x, y, z)) continue;
+    if (!bestUnoccupied || distance > bestUnoccupied.distance) bestUnoccupied = { x, y, z, distance };
+    // Prefer a clearly different location after death, even if the player died on the spawn pad.
+    if (!avoidPosition || distance >= 2.5) return { x, y, z };
   }
   for (let radius = 0; radius <= 8; radius++) {
     for (let dx = -radius; dx <= radius; dx++) {
@@ -539,14 +545,25 @@ function findSpawnPosition(state: ModdcraftState, ignorePlayerId?: string): { x:
           break;
         }
         if (feetY < 0) continue;
-        const occupied = Object.keys(state.players).sort().some((id) => {
-          if (id === ignorePlayerId) return false;
-          const other = state.players[id];
-          return !!other && !other.dead && Math.abs(other.x - (x + 0.5)) < 1.2 && Math.abs(other.z - (z + 0.5)) < 1.2;
-        });
-        if (!occupied) return { x: x + 0.5, y: feetY, z: z + 0.5 };
+        const px = x + 0.5, pz = z + 0.5;
+        const distance = distanceFromAvoid(px, pz);
+        if (occupiedAt(px, pz, 1.2)) continue;
+        if (!bestUnoccupied || distance > bestUnoccupied.distance) bestUnoccupied = { x: px, y: feetY, z: pz, distance };
+        if (!avoidPosition || distance >= 2.5) return { x: px, y: feetY, z: pz };
       }
     }
+  }
+  if (bestUnoccupied) return { x: bestUnoccupied.x, y: bestUnoccupied.y, z: bestUnoccupied.z };
+  // If all clear positions are occupied, choose the farthest clear central platform point
+  // from the death coordinate as a last resort, rather than returning the corpse position.
+  if (avoidPosition) {
+    let farthest: { x: number; y: number; z: number; distance: number } | null = null;
+    for (const [dx, dz] of preferred) {
+      const x = dx + 0.5, z = dz + 0.5, y = 11;
+      const distance = distanceFromAvoid(x, z);
+      if (canOccupy(state.blocks, x, y, z) && (!farthest || distance > farthest.distance)) farthest = { x, y, z, distance };
+    }
+    if (farthest) return { x: farthest.x, y: farthest.y, z: farthest.z };
   }
   // Deterministic fallback remains on the central spawn platform, never at the death site.
   const centerY = Math.max(1, highestBlock(state.blocks, 0, 0) + 1);
@@ -1864,7 +1881,7 @@ function respawnPlayer(state: ModdcraftState, playerId: string, p: Player, world
   // Always use the same central safe-spawn selector used by join(). Do not reuse the
   // saved coordinates as a preference: terrain edits or replication can make the old
   // coordinate stale, which previously allowed respawn to remain at/near the death site.
-  const spawn = findSpawnPosition(state, playerId);
+  const spawn = findSpawnPosition(state, playerId, { x: p.x, z: p.z });
   p.x = spawn.x; p.y = spawn.y; p.z = spawn.z;
   p.spawnX = spawn.x; p.spawnY = spawn.y; p.spawnZ = spawn.z;
   p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0];
@@ -1884,7 +1901,7 @@ function respawnPlayer(state: ModdcraftState, playerId: string, p: Player, world
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.40',
+  version: '0.1-alpha.43',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -2056,6 +2073,10 @@ export default defineSim({
         if (p.respawnRequested) {
           respawnPlayer(state, id, p, ctx.physics);
           body = ctx.physics.getRigidBody(p.body) || body;
+          // The voxel movement step below starts from ECS coordinates. If these values
+          // remain at the death pose, they overwrite p.x/y/z and undo the respawn.
+          ecsPosition.x[eid] = p.x; ecsPosition.y[eid] = p.y; ecsPosition.z[eid] = p.z;
+          ecsVelocity.x[eid] = 0; ecsVelocity.y[eid] = 0; ecsVelocity.z[eid] = 0;
         } else {
           body.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z });
           writePlayerToEcs(playerEcs, id, p);

@@ -224,7 +224,7 @@ export function terrainWaterLevel(seed: number, x: number, z: number, height = t
   return 0;
 }
 
-export function terrainHeight(seed: number, x: number, z: number): number {
+function rawTerrainHeight(seed: number, x: number, z: number): number {
   const broad = valueNoise2D(seed, x, z, 86, 11) * 5.2 + noise2D(seed, x, z, 96, 111) * 1.65;
   const hills = valueNoise2D(seed, x, z, 34, 12) * 3.9 + noise2D(seed, x, z, 38, 112) * 1.4;
   const detail = valueNoise2D(seed, x, z, 10, 13) * 1.22 + noise2D(seed, x, z, 12, 113) * 0.48;
@@ -316,6 +316,31 @@ export function terrainHeight(seed: number, x: number, z: number): number {
   return Math.max(2, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
 }
 
+/**
+ * Public height field with a deterministic one-block shoreline shelf.
+ * Water level is the world-space top of the surface. Dry land next to a wet column or shore shelf
+ * is raised to waterLevel - 1 so its top face meets the water surface instead of
+ * leaving water visibly floating over a lower neighbouring block. Heights are based
+ * on raw neighbouring samples, avoiding recursive calls and preserving chunk seams.
+ */
+export function terrainHeight(seed: number, x: number, z: number): number {
+  const base = rawTerrainHeight(seed, x, z);
+  const ownWaterLevel = terrainWaterLevel(seed, x, z, base);
+  // Do not alter columns that genuinely have a water volume above the terrain.
+  if (ownWaterLevel > base + 1) return base;
+  let height = base;
+  const neighbours: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const [dx, dz] of neighbours) {
+    const nx = x + dx, nz = z + dz;
+    const neighbourHeight = rawTerrainHeight(seed, nx, nz);
+    const neighbourWaterLevel = terrainWaterLevel(seed, nx, nz, neighbourHeight);
+    if (neighbourWaterLevel >= neighbourHeight + 1) {
+      height = Math.max(height, neighbourWaterLevel - 1);
+    }
+  }
+  return Math.max(2, Math.min(TERRAIN_WORLD_HEIGHT - 4, height));
+}
+
 export function terrainBiome(seed: number, x: number, z: number, height: number): TerrainBiome {
   const temperature = valueNoise2D(seed, x, z, 144, 21) * 0.82 + noise2D(seed, x, z, 144, 121) * 0.18 - Math.max(0, height - 13) * 0.035;
   const moisture = valueNoise2D(seed, x, z, 61, 22) * 0.78 + noise2D(seed, x, z, 61, 122) * 0.22;
@@ -368,7 +393,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const h = terrainHeight(seed, x, z);
       const biome = terrainBiome(seed, x, z, h);
       const waterLevel = terrainWaterLevel(seed, x, z, h);
-      const underwater = waterLevel > h;
+      const underwater = waterLevel > h + 1;
       heights[lx * size + lz] = h;
       biomes[lx * size + lz] = biome;
       for (let y = 0; y <= h; y++) {
@@ -435,7 +460,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const biome = terrainBiome(seed, x, z, h);
       const spawnDistance = Math.sqrt(x * x + z * z);
       if (spawnDistance < 9) continue;
-      if (terrainWaterLevel(seed, x, z, h) > h) continue;
+      if (terrainWaterLevel(seed, x, z, h) > h + 1) continue;
       const roll = hash01(seed, x, 0, z, 73);
       // Dry deserts/badlands have cacti; biome-specific groves receive denser or distinct tree silhouettes.
       if (biome === 'desert' || biome === 'badlands' || biome === 'beach' || biome === 'volcanic' || biome === 'salt_flats') continue;
@@ -490,7 +515,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const h = terrainHeight(seed, x, z);
       const cactusBiome = terrainBiome(seed, x, z, h);
       if (cactusBiome !== 'desert' && cactusBiome !== 'badlands') continue;
-      if (terrainWaterLevel(seed, x, z, h) > h) continue;
+      if (terrainWaterLevel(seed, x, z, h) > h + 1) continue;
       if (Math.sqrt(x * x + z * z) < 12) continue;
       if (hash01(seed, x, 0, z, 91) > (cactusBiome === 'badlands' ? 0.008 : 0.022)) continue;
       const cactusHeight = 1 + Math.floor(hash01(seed, x, 0, z, 92) * 3);
@@ -509,7 +534,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const h = heights[(x - startX) * size + (z - startZ)];
       const biome = biomes[(x - startX) * size + (z - startZ)];
       if (biome !== 'plains' && biome !== 'forest' && biome !== 'meadow' && biome !== 'cherry_grove' && biome !== 'birch_forest' && biome !== 'tropical_forest') continue;
-      if (terrainWaterLevel(seed, x, z, h) > h) continue;
+      if (terrainWaterLevel(seed, x, z, h) > h + 1) continue;
       if (Math.sqrt(x * x + z * z) < 9) continue;
       const roll = hash01(seed, x, 0, z, 93);
       if (roll > (biome === 'forest' || biome === 'birch_forest' ? 0.014 : biome === 'meadow' || biome === 'cherry_grove' ? 0.07 : 0.018)) continue;
@@ -527,7 +552,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const h = heights[lx * size + lz];
       const biome = biomes[lx * size + lz];
       if (biome !== 'plains' && biome !== 'forest' && biome !== 'meadow' && biome !== 'cherry_grove' && biome !== 'birch_forest' && biome !== 'savanna' && biome !== 'taiga' && biome !== 'tropical_forest' && biome !== 'alpine') continue;
-      if (Math.sqrt(x * x + z * z) < 9 || terrainWaterLevel(seed, x, z, h) > h) continue;
+      if (Math.sqrt(x * x + z * z) < 9 || terrainWaterLevel(seed, x, z, h) > h + 1) continue;
       const y = h + 1;
       if (y >= TERRAIN_WORLD_HEIGHT - 2) continue;
       if (blocks[localIndex(lx, y, lz)] !== AIR_BLOCK) continue;
@@ -559,7 +584,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       const lx = x - startX, lz = z - startZ;
       const h = heights[lx * size + lz];
       const biome = biomes[lx * size + lz];
-      if (h + 1 >= TERRAIN_WORLD_HEIGHT - 1 || terrainWaterLevel(seed, x, z, h) > h) continue;
+      if (h + 1 >= TERRAIN_WORLD_HEIGHT - 1 || terrainWaterLevel(seed, x, z, h) > h + 1) continue;
       if (Math.sqrt(x * x + z * z) < 12) continue;
       const roll = hash01(seed, x, 0, z, 243);
       const at = localIndex(lx, h + 1, lz);
