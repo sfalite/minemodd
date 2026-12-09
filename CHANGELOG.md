@@ -1,3 +1,13 @@
+Moddcraft Alpha 0.1.64 (C64) — stable WebGPU promotion, first-person viewmodel and textured block mining
+
+- Fixes renderer ping-pong by keeping the validated WebGPU host as primary through temporary frame timestamps, chunk remeshes, and camera-visible snapshot gaps. Three.js/WebGL is exposed only on an explicit disable or a fatal GPU/shader/device failure; it no longer depends on a short frame freshness timer.
+- Removes the second dynamic WebGL activity check from the renderer-selection decision so the main scene and WebGPU canvas use one authoritative primary-renderer latch.
+- Sends the same pixel-art mining crack canvas used by Three.js into the WebGPU host as a separate texture binding. The WGSL shader samples the crack mask with an explicit LOD and reveals more of the texture as mining advances.
+- Fixes mining overlays for negative X/Z world coordinates; those are valid coordinates in the infinite world and were incorrectly rejected as invalid targets.
+- Builds the first-person sleeve, cuff, palm, thumb, knuckles, finger tips and held item into a separate viewmodel stream. The viewmodel uses an isolated depth buffer so it self-occludes correctly but does not disappear into nearby blocks.
+- Enriches the WebGPU atmosphere with a more substantial middle cloud deck, high cirrus, a night-sky nebula band, twinkling stars, sun rays, moon halo, and smoother sun/cloud lighting. Keeps distance/storm fog, emissive block response, animated water/lava and restrained post-processing active.
+- The upstream Voxolith renderer is still not vendored; C64 expands the independent WebGPU compatibility host using Voxolith-inspired atmosphere/material concepts while keeping Three.js available as the fatal-error fallback.
+
 Moddcraft Alpha 0.1.63 (C63) — WebGPU destination usage and smoother terrain
 
 - Fixed the reported Dawn error at its actual source: the atlas destination texture used by `copyExternalImageToTexture()` now has COPY_DST, TEXTURE_BINDING, and RENDER_ATTACHMENT; the placeholder atlas shares those compatible usages. The canvas and offscreen scene also declare COPY_DST for copy-compatible paths.

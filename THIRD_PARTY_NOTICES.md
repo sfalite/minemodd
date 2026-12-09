@@ -22,7 +22,7 @@ Project references:
 - https://github.com/voxolith/renderer
 - https://github.com/voxolith/engine
 
-The C61 WebGPU compatibility host adapts the public `classicSky` / `timeOfDay` atmosphere behavior (sky gradient, celestial directions, stars and drifting cloud field) to this project's WGSL full-screen pass. The upstream Voxolith renderer's raymarching engine is **not** included; Moddcraft's host is an independent compatibility renderer that communicates via the local snapshot bridge.
+The C64 WebGPU compatibility host adapts the public `classicSky` / `timeOfDay` atmosphere behavior (sky gradient, celestial directions, stars and drifting cloud field) to this project's WGSL full-screen pass. The upstream Voxolith renderer's raymarching engine is **not** included; Moddcraft's host is an independent compatibility renderer that communicates via the local snapshot bridge. C64 extends the independent atmospheric treatment with additional cloud layers, night-sky glow, sun/moon scattering and Voxolith-inspired material responses; it does not bundle upstream implementation source.
 
 The referenced Voxolith renderer and engine repositories are distributed under the MIT License, Copyright (c) 2026 Voxolith contributors. The notice below is included to preserve attribution for the referenced/adapted atmosphere behavior.
 

@@ -1,9 +1,21 @@
-Moddcraft Alpha 0.1.63 (C63) — WebGPU destination usage and smoother terrain
+Moddcraft Alpha 0.1.64 (C64) — stable WebGPU promotion, first-person viewmodel and textured mining
+
+- Keeps the validated WebGPU canvas selected during temporary chunk rebuilds and short frame-status gaps; only explicit disable or a fatal GPU/device/shader error returns to Three.js.
+- Uploads the shared pixel-art mining-crack texture to WebGPU and reveals its crack mask progressively. Negative world X/Z coordinates are supported for mining overlays.
+- Renders the hand/tool using a separate first-person geometry stream and isolated depth buffer, with articulated sleeve/cuff/palm/thumb/fingers/knuckle details and more readable held-item geometry.
+- Expands the sky atmosphere with layered cloud fields, upper cirrus, a night nebula tint, sun rays and moon halo. Existing distance fog, emissive material response, animated water/lava and post-process remain enabled.
+- Uses a local WebGPU compatibility renderer inspired by Voxolith features; this does not bundle the full upstream Voxolith raymarcher.
 
 - Configures the WebGPU canvas with both COPY_DST and RENDER_ATTACHMENT usage to address Dawn's reported destination texture validation error; the offscreen scene texture also includes COPY_DST for copy-compatible presentation paths.
 - Applies a deterministic weighted 5x5 height-field smoother to terrain while preserving the spawn platform and keeping wet columns below their water plane, reducing one-column spikes and abrupt joins without chunk seams.
 - Reduces high-frequency height noise, sharp ravine depth, dune amplitude and ridge spikes; smooths volcanic/lake transitions and makes river/lake bed variation spatially coherent.
 - Separates the base-height and smoothed-height caches and bumps the persisted terrain cache namespace to C63.
+
+Moddcraft Alpha 0.1.63 (C63) — WebGPU texture usage and smoother terrain
+
+- Adds COPY_DST and RENDER_ATTACHMENT to the external-image destination textures used by the GPU atlas upload path, matching the reported Dawn validation requirement.
+- Uses a deterministic weighted 5x5 terrain-height smoother with separate base/smoothed caches; preserves the spawn platform and keeps wet columns below their water plane.
+- Reduces high-frequency height noise, sharp ravine depth, dune amplitude and ridge spikes, and smooths volcanic/lake transitions and river/lake beds.
 
 Moddcraft Alpha 0.1.62 (C62) — denser, higher cloud deck
 
