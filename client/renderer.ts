@@ -10,7 +10,7 @@ import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
 import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
 import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
-import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, isVoxolithRendering, setVoxolithTextureAtlas, setVoxolithClouds } from './voxolith-bridge.js';
+import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, isVoxolithRendering, setVoxolithTextureAtlas, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -2514,12 +2514,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (sunHeight > -0.04 && sunHeight < 0.25) skyColor.lerp(new THREE.Color(0xffa064), horizonWarmth * (1 - Math.max(0, sunHeight) * 0.5));
     if (raining) skyColor.lerp(stormSky, storm ? 0.48 : 0.26);
     if (lightning) skyColor.lerp(lightningSky, 0.76);
-    const voxolithTerrainActive = isVoxolithRendering();
-    scene.background = voxolithTerrainActive ? null : skyColor;
-    renderer.setClearColor(0x000000, voxolithTerrainActive ? 0 : 1);
-    // The WebGPU canvas underneath supplies terrain color. Keep matching Three.js terrain
-    // meshes as a depth-only pass so players, mobs and water remain correctly occluded.
-    blockMaterial.colorWrite = !voxolithTerrainActive;
+    const voxolithHostActive = isVoxolithRendering();
+    const voxolithTerrainPrimary = isVoxolithPrimaryRenderer();
+    // The local WebGPU host is still a compatibility renderer, not a full upstream Voxolith
+    // replacement. Keep the WebGL canvas transparent so WebGPU sky/clouds can sit underneath,
+    // but ALWAYS draw textured Three.js terrain unless a host explicitly certifies that it can
+    // replace opaque terrain end-to-end. This prevents the black/untextured map regression.
+    scene.background = voxolithHostActive ? null : skyColor;
+    renderer.setClearColor(0x000000, voxolithHostActive ? 0 : 1);
+    blockMaterial.colorWrite = !voxolithTerrainPrimary;
     blockMaterial.depthTest = true;
     blockMaterial.depthWrite = true;
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
@@ -2631,7 +2634,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // The grid keys are absolute world coordinates, so clouds stay put as the player walks past them.
     rebuildCloudField(Math.floor(camera.position.x / CLOUD_CELL_SIZE), Math.floor(camera.position.z / CLOUD_CELL_SIZE));
     cloudRoot.position.set(0, 0, 0);
-    cloudRoot.visible = !voxolithTerrainActive;
+    cloudRoot.visible = !voxolithHostActive;
 
     updateTargetOutline(state, self);
     syncAvatars(state.players, localPlayerId, dt, now, thirdPerson);
@@ -2676,10 +2679,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       };
       setVoxolithCameraFrame(voxolithFrame);
     }
-    if (voxolithTerrainActive) {
-      // The experimental WebGPU canvas supplies opaque sky + voxel terrain behind this
-      // transparent WebGL pass. Bypass the composer here because some postprocessing chains
-      // force alpha to 1, which would cover the WebGPU canvas and reintroduce visual flicker.
+    if (voxolithHostActive) {
+      // Preserve the transparent composite while the compatibility WebGPU host supplies sky/clouds.
+      // The textured Three.js terrain remains color-writing unless an upstream host explicitly
+      // declares isPrimaryRenderer() after a validated complete render.
       renderer.render(scene, camera);
     } else if (!composerFailed) {
       try {

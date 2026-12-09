@@ -66,6 +66,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   setVisible: (visible: boolean) => void;
   setFrame: (frame: VoxolithCameraFrame) => void;
   isRendering: () => boolean;
+  isPrimaryRenderer: () => boolean;
   getStatus: () => string;
 } {
   const canvas = document.createElement('canvas');
@@ -478,7 +479,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
   }
 
-  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; isRendering: () => boolean; getStatus: () => string } = {
+  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; isRendering: () => boolean; isPrimaryRenderer: () => boolean; getStatus: () => string } = {
     protocolVersion: 2,
     canRender: () => enabled && ready && !failed && !!gpu,
     initialize: (config) => { if (config.protocolVersion !== 2) throw new Error(`Unsupported Voxolith bridge protocol ${config.protocolVersion}`); },
@@ -522,7 +523,13 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     isRendering: () => enabled && pageVisible && ready && !failed && atlasUploaded &&
       lastVisibleChunkDrawCount > 0 && lastVisibleVertexCount > 0 && lastSubmittedFrame > 0 &&
       performance.now() - lastSubmittedFrame < 600,
-    getStatus: () => initMessage,
+    // This in-package renderer is an experimental compatibility pass, not the full upstream
+    // @voxolith/renderer. Never let it suppress the textured Three.js voxel meshes.
+    isPrimaryRenderer: () => false,
+    getStatus: () => {
+      const text = initMessage;
+      return text.includes('terrain active') ? `${text}\nHybrid safety: Three.js textured terrain remains enabled.` : text;
+    },
     dispose: () => {
       enabled = false; updateCanvasVisibility();
       disposeGpuBuffers();

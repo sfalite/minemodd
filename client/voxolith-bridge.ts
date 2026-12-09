@@ -71,6 +71,9 @@ export type VoxolithHost = {
   /** Fixed world-space cloud puffs as x,y,z,sx,sy,sz tuples (six floats each). */
   setClouds?: (clouds: Float32Array) => void;
   isRendering?: () => boolean;
+  /** Only true when the host is a complete, validated primary renderer for opaque terrain.
+   * Compatibility/preview hosts must return false so Three.js keeps textured terrain visible. */
+  isPrimaryRenderer?: () => boolean;
   getStatus?: () => string;
   dispose?: () => void;
 };
@@ -163,4 +166,14 @@ export function getVoxolithLastError(): string { return lastHostError; }
 export function disposeVoxolithBridge(): void {
   try { currentHost()?.dispose?.(); } catch { /* optional integration */ }
   initializedHost = null;
+}
+
+/**
+ * A bridge being alive is not sufficient to hide Three.js terrain. Only a host that explicitly
+ * declares itself a complete primary terrain renderer may suppress the fallback material.
+ */
+export function isVoxolithPrimaryRenderer(): boolean {
+  const host = currentHost();
+  try { return host?.isPrimaryRenderer?.() === true && host.isRendering?.() === true; }
+  catch { return false; }
 }
