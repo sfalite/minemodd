@@ -147,6 +147,8 @@ const BLOCK_COLORS: Record<number, Color> = {
   152: [0.09,0.21,0.24], 153: [0.17,0.34,0.37], 154: [0.78,0.67,0.45], 155: [0.53,0.57,0.56],
   156: [0.60,0.42,0.30], 157: [0.70,0.18,0.28], 158: [0.55,0.63,0.24], 159: [0.62,0.39,0.86],
   160: [0.76,0.64,0.43], 161: [0.48,0.43,0.38], 162: [0.20,0.42,0.26],
+  163: [0.94,0.90,0.78], 164: [0.64,0.43,0.88], 165: [0.18,0.68,0.58],
+  166: [0.38,0.49,0.35], 167: [0.46,0.49,0.51],
 };
 
 const FACE_NORMALS: Point[] = [
@@ -573,6 +575,29 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialQualityTier === 0 ? 0.82 : initialQualityTier === 1 ? 1.0 : 1.25));
   renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  // Separate canvas lets Three.js r186 WebGPURenderer be tried without requesting a second
+  // graphics context from the existing #c canvas. Voxolith remains the higher-priority path;
+  // this renderer is a fallback for eligible devices if the Voxolith-compatible host cannot
+  // become primary. Its canvas is pointer-transparent, so input continues through #c.
+  const threeWebGpuCanvas = document.createElement('canvas');
+  threeWebGpuCanvas.id = 'moddcraft-three-webgpu';
+  threeWebGpuCanvas.setAttribute('aria-hidden', 'true');
+  threeWebGpuCanvas.style.cssText = 'position:fixed;inset:0;display:none;width:100vw;height:100vh;pointer-events:none;z-index:2;outline:none;';
+  (canvas.parentElement || document.body).insertBefore(threeWebGpuCanvas, canvas);
+  let threeWebGpuRenderer: any = null;
+  let threeWebGpuReady = false;
+  let threeWebGpuInitStarted = false;
+  let threeWebGpuFailed = false;
+  let threeWebGpuFallbackAllowed = false;
+  let threeWebGpuEligibleSince = performance.now();
+  let threeWebGpuFirstFrame = false;
+  const setThreeWebGpuCanvasVisible = (visible: boolean): void => {
+    threeWebGpuCanvas.style.display = visible ? 'block' : 'none';
+    // Keep the original canvas hit-testable for click/pointer-lock handlers while avoiding
+    // rendering the expensive WebGL scene underneath a confirmed alternate renderer.
+    canvas.style.opacity = visible ? '0' : '1';
+  };
   // Real directional shadows are updated in small time/position batches below instead of
   // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
   renderer.shadowMap.enabled = true;
@@ -628,6 +653,57 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   } catch (error) {
     console.warn('Moddcraft: SSAO initialization failed; using fallback postprocessing.', error);
     composer = buildComposer(false);
+  }
+
+  async function initializeThreeWebGpuFallback(): Promise<void> {
+    if (!threeWebGpuFallbackAllowed || threeWebGpuInitStarted || threeWebGpuReady || threeWebGpuFailed || isVoxolithPrimaryRenderer()) return;
+    threeWebGpuInitStarted = true;
+    let candidate: any = null;
+    try {
+      // Three.js r186 exports this renderer through the dedicated subpath. It can use WebGPU
+      // when available and its own WebGL2 backend otherwise; postprocessing's old EffectComposer
+      // is intentionally bypassed in this path because it only targets WebGLRenderer.
+      const threeWebGpuModule = await import('three/webgpu');
+      candidate = new threeWebGpuModule.WebGPURenderer({
+        canvas: threeWebGpuCanvas,
+        antialias: activeQualityTier >= 1,
+        alpha: false,
+        powerPreference: 'high-performance',
+      });
+      const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
+      const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
+      const cap = activeQualityTier === 0 ? 0.82 : activeQualityTier === 1 ? 1.0 : 1.25;
+      candidate.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+      candidate.setSize(width, height, false);
+      // WebGPURenderer initialization is asynchronous. Await it before using the shared scene.
+      await candidate.init();
+      if (typeof candidate.compileAsync === 'function') await candidate.compileAsync(scene, camera);
+      if (!threeWebGpuFallbackAllowed || isVoxolithPrimaryRenderer()) {
+        candidate.dispose?.();
+        return;
+      }
+      threeWebGpuRenderer = candidate;
+      threeWebGpuReady = true;
+      threeWebGpuFirstFrame = false;
+      threeWebGpuCanvas.style.display = 'none';
+    } catch (error) {
+      try { candidate?.dispose?.(); } catch { /* best-effort cleanup */ }
+      threeWebGpuFailed = true;
+      threeWebGpuReady = false;
+      threeWebGpuRenderer = null;
+      setThreeWebGpuCanvasVisible(false);
+      console.warn('Moddcraft: Three.js WebGPURenderer could not initialize; keeping the proven WebGL fallback.', error);
+    }
+  }
+
+  function setThreeWebGPUFallbackAllowed(allowed: boolean): void {
+    threeWebGpuFallbackAllowed = !!allowed;
+    if (threeWebGpuFallbackAllowed) {
+      threeWebGpuEligibleSince = performance.now();
+      threeWebGpuFailed = false;
+    } else {
+      setThreeWebGpuCanvasVisible(false);
+    }
   }
 
   // A compact, articulated voxel hand anchored in the lower-right of the view.
@@ -835,7 +911,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   blockAtlasTexture.generateMipmaps = false;
   blockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();
-  const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true });
+  const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide });
   // Held objects reuse the same actual 3D models as world drops (cubes, tools,
   // plants and faceted item meshes), rather than flattening non-block items into icon planes.
   // These are created lazily when a hotbar slot changes, then disposed on replacement.
@@ -1319,6 +1395,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     canvasHeight = height;
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
+    if (threeWebGpuReady && threeWebGpuRenderer) {
+      try { threeWebGpuRenderer.setSize(width, height, false); } catch { /* retried by draw's fallback handler */ }
+    }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   }
@@ -1339,6 +1418,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
+    if (threeWebGpuReady && threeWebGpuRenderer) {
+      try {
+        threeWebGpuRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+        threeWebGpuRenderer.setSize(width, height, false);
+      } catch { /* a runtime failure is handled safely in the draw branch */ }
+    }
     canvasWidth = width;
     canvasHeight = height;
     const shadowSize = tier === 0 ? 256 : tier === 1 ? 512 : 1024;
@@ -2353,6 +2438,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     syncChunks(state, self.x, self.z);
 
     const now = performance.now();
+    // Avoid doubling GPU work on weaker devices. Eligible systems try Voxolith first; only if
+    // it has not become primary after a grace period will Three.js WebGPURenderer be initialized.
+    if (threeWebGpuFallbackAllowed && !threeWebGpuInitStarted && !threeWebGpuReady && !threeWebGpuFailed &&
+        !isVoxolithPrimaryRenderer() && now - threeWebGpuEligibleSince > 10500) {
+      void initializeThreeWebGpuFallback();
+    }
     if (now - lastVoxolithSnapshotAt > 900) {
       lastVoxolithSnapshotAt = now;
       // Re-check the optional host periodically so a separately bundled Voxolith runtime
@@ -2367,7 +2458,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       for (const [key, entry] of chunkData) {
         const [cx, cz] = key.split(',').map(Number);
         if (Math.abs(cx - centerCx) <= snapshotRadius && Math.abs(cz - centerCz) <= snapshotRadius) {
-          snapshotChunks.push({ cx, cz, blocks: entry.blocks.slice(), revision: entry.version, editSignature: entry.signature });
+          snapshotChunks.push({ cx, cz, blocks: entry.blocks, revision: entry.version, editSignature: entry.signature });
         }
       }
       // Voxolith uses a palette-indexed voxel store; Moddcraft's stable block IDs are
@@ -2801,21 +2892,47 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         cloudRoot.visible = !voxolithFullScenePrimary;
       }
     }
-    if (voxolithFullScenePrimary) {
-      // The foreground WebGPU canvas now draws terrain, sky, clouds, players, mobs, held items,
-      // drops, falling sand, precipitation and hit particles. Skip rendering the hidden Three.js
-      // world to avoid doing the same heavy scene work twice per frame.
-    } else if (!composerFailed) {
+    const voxolithOwnsFrame = voxolithFullScenePrimary || isVoxolithPrimaryRenderer();
+    if (voxolithOwnsFrame) {
+      // Voxolith owns the foreground canvas after validated promotion. Never draw a second
+      // scene on top of it or run the Three.js WebGPU fallback in parallel.
+      setThreeWebGpuCanvasVisible(false);
+      canvas.style.opacity = '0';
+    } else if (threeWebGpuFallbackAllowed && threeWebGpuReady && threeWebGpuRenderer) {
       try {
-        composer.render(dt);
+        threeWebGpuRenderer.render(scene, camera);
+        threeWebGpuFirstFrame = true;
+        setThreeWebGpuCanvasVisible(true);
       } catch (error) {
-        // A GPU-specific postprocessing failure should not strand the player on a blank screen.
-        composerFailed = true;
-        console.warn('Moddcraft: postprocessing failed during rendering; falling back to Three.js.', error);
-        renderer.render(scene, camera);
+        console.warn('Moddcraft: Three.js WebGPURenderer frame failed; reverting to the stable WebGL scene.', error);
+        try { threeWebGpuRenderer.dispose?.(); } catch { /* best-effort cleanup */ }
+        threeWebGpuRenderer = null;
+        threeWebGpuReady = false;
+        threeWebGpuFailed = true;
+        setThreeWebGpuCanvasVisible(false);
+        if (!composerFailed) {
+          try { composer.render(dt); }
+          catch (composerError) {
+            composerFailed = true;
+            console.warn('Moddcraft: postprocessing also failed; drawing the WebGL scene directly.', composerError);
+            renderer.render(scene, camera);
+          }
+        } else renderer.render(scene, camera);
       }
     } else {
-      renderer.render(scene, camera);
+      setThreeWebGpuCanvasVisible(false);
+      if (!composerFailed) {
+        try {
+          composer.render(dt);
+        } catch (error) {
+          // A GPU-specific postprocessing failure should not strand the player on a blank screen.
+          composerFailed = true;
+          console.warn('Moddcraft: postprocessing failed during rendering; falling back to Three.js.', error);
+          renderer.render(scene, camera);
+        }
+      } else {
+        renderer.render(scene, camera);
+      }
     }
   }
 
@@ -2883,6 +3000,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     dropTextures.clear();
     disposeLocalNavigation();
     composer.dispose();
+    try { threeWebGpuRenderer?.dispose?.(); } catch { /* best-effort cleanup */ }
+    threeWebGpuRenderer = null;
+    threeWebGpuReady = false;
+    setThreeWebGpuCanvasVisible(false);
+    threeWebGpuCanvas.remove();
     renderer.dispose();
   }
 
@@ -2894,5 +3016,5 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     handAction = active;
   }
 
-  return { draw, destroy, setHandAction };
+  return { draw, destroy, setHandAction, setThreeWebGPUFallbackAllowed };
 }

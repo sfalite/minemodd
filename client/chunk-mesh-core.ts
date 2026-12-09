@@ -112,10 +112,10 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
       for (let x = startX; x < startX + CHUNK; x++) {
         const type = getBlockCached(x, y, z);
         if (type === 0 || isWaterBlockType(type)) continue;
-        if (type === 19 || type === 20) {
-          // Flowers are small non-blocking voxel props instead of full collision cubes.
-          const flower = type === 19 ? [0.95, 0.78, 0.12] as Color : [0.82, 0.10, 0.15] as Color;
-          appendBox(positions, colors, normals, uvs, x + 0.34, y + 0.02, z + 0.34, x + 0.66, y + 0.72, z + 0.66, flower, type);
+        if (type === 19 || type === 20 || type === 81 || type === 163 || type === 164 || type === 165) {
+          // Flowers and glowcap use alpha-cutout crossed sprites, not opaque square cubes.
+          const height = type === 165 ? 0.55 : type === 81 ? 0.82 : 0.92;
+          appendGrassPlant(positions, colors, normals, uvs, x, y, z, height, type);
           continue;
         }
         if (type === SHORT_GRASS_BLOCK) {
@@ -134,6 +134,20 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
           // Thin segmented bamboo stalk: narrow stem plus a darker node ring.
           appendBox(positions, colors, normals, uvs, x + 0.415, y + 0.015, z + 0.415, x + 0.585, y + 0.985, z + 0.585, [0.78, 0.94, 0.59], BAMBOO_BLOCK);
           appendBox(positions, colors, normals, uvs, x + 0.395, y + 0.19, z + 0.395, x + 0.605, y + 0.235, z + 0.605, [0.39, 0.64, 0.31], BAMBOO_BLOCK);
+          continue;
+        }
+        if (type === 156) {
+          // Copper grate: frame and narrow bars with visible gaps rather than a filled cube.
+          const copper: Color = [0.66, 0.43, 0.29];
+          appendBox(positions, colors, normals, uvs, x + 0.04, y + 0.04, z + 0.04, x + 0.14, y + 0.96, z + 0.14, copper, 156);
+          appendBox(positions, colors, normals, uvs, x + 0.86, y + 0.04, z + 0.04, x + 0.96, y + 0.96, z + 0.14, copper, 156);
+          appendBox(positions, colors, normals, uvs, x + 0.04, y + 0.04, z + 0.86, x + 0.14, y + 0.96, z + 0.96, copper, 156);
+          appendBox(positions, colors, normals, uvs, x + 0.86, y + 0.04, z + 0.86, x + 0.96, y + 0.96, z + 0.96, copper, 156);
+          for (let k = 1; k <= 3; k++) {
+            const p = 0.19 + k * 0.15;
+            appendBox(positions, colors, normals, uvs, x + p, y + 0.04, z + 0.04, x + p + 0.045, y + 0.96, z + 0.96, copper, 156);
+            appendBox(positions, colors, normals, uvs, x + 0.04, y + p, z + 0.04, x + 0.96, y + p + 0.045, z + 0.96, copper, 156);
+          }
           continue;
         }
         if (type === 151) {
@@ -176,11 +190,6 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
           }
           continue;
         }
-        if (type === 19 || type === 20) {
-          const flower = type === 19 ? [0.95, 0.78, 0.12] as Color : [0.82, 0.10, 0.15] as Color;
-          appendBox(positions, colors, normals, uvs, x + 0.34, y + 0.02, z + 0.34, x + 0.66, y + 0.72, z + 0.66, flower, type);
-          continue;
-        }
         if (type === 45) {
           // Torch is a non-solid decoration: draw a small stem and flame, not a collision cube.
           appendBox(positions, colors, normals, uvs, x + 0.43, y + 0.08, z + 0.43, x + 0.57, y + 0.66, z + 0.57, [0.46, 0.28, 0.14], 45);
@@ -199,7 +208,7 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
   // on its own tile. This costs more vertices than greedy merging but prevents textures
   // from appearing smeared or mixed across neighbouring blocks.
   const transparentForFaces = (id: number): boolean => id === 0 || isWaterBlockType(id) ||
-    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === BAMBOO_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85 || id === 151;
+    id === SHORT_GRASS_BLOCK || id === TALL_GRASS_BLOCK || id === BAMBOO_BLOCK || id === 19 || id === 20 || id === 45 || id === 81 || id === 83 || id === 84 || id === 85 || id === 151 || id === 156 || id === 163 || id === 164 || id === 165;
   const emitGreedyQuad = (face: number, slice: number, uStart: number, vStart: number, width: number, height: number, type: number) => {
     const gx = startX, gz = startZ;
     let points: Point[];
@@ -232,7 +241,7 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
         else if (face === 2 || face === 3) { x = startX + u; y = slice; z = startZ + v; }
         else { x = startX + u; y = v; z = startZ + slice; }
         const type = getBlockCached(x, y, z);
-        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === BAMBOO_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85 || type === 151 || type === 149 || type === 159) continue;
+        if (type === 0 || isWaterBlockType(type) || type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === BAMBOO_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85 || type === 151 || type === 149 || type === 159 || type === 156 || type === 163 || type === 164 || type === 165) continue;
         let nx = x, ny = y, nz = z;
         if (face === 0) nx++; else if (face === 1) nx--; else if (face === 2) ny++; else if (face === 3) ny--; else if (face === 4) nz++; else nz--;
         if (transparentForFaces(getBlockCached(nx, ny, nz))) mask[v * maskWidth + u] = type;
@@ -258,7 +267,7 @@ export function makeChunkGeometry(getBlockAt: (x: number, y: number, z: number) 
 export function makeWaterGeometry(getBlockAt: (x: number, y: number, z: number) => number, chunkX: number, chunkZ: number): ChunkMeshData {
   const positions: number[] = [], colors: number[] = [], normals: number[] = [], uvs: number[] = [];
   const startX = chunkX * CHUNK, startZ = chunkZ * CHUNK;
-  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85 || type === BAMBOO_BLOCK;
+  const isPlant = (type: number) => type === SHORT_GRASS_BLOCK || type === TALL_GRASS_BLOCK || type === 19 || type === 20 || type === 45 || type === 81 || type === 83 || type === 84 || type === 85 || type === 151 || type === 156 || type === 163 || type === 164 || type === 165 || type === BAMBOO_BLOCK;
   const sidePoints = (x: number, y: number, z: number, face: number, low: number, high: number): Point[] => {
     const y0 = y + low, y1 = y + high;
     if (face === 0) return [[x + 1,y0,z],[x + 1,y1,z],[x + 1,y1,z + 1],[x + 1,y0,z + 1]];

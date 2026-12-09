@@ -65,15 +65,30 @@ try {
   registerVoxolithHost(createVoxolithWebGpuHost(canvas));
   voxolithHostInitialized = true;
   const webGpuPreference = new URLSearchParams(window.location.search).get('webgpu');
-  // Try WebGPU by default, even when feature detection says it may be blocked. This reveals
-  // the actual failure (missing API, insecure/embedded context, no adapter or shader error)
-  // in the status panel instead of silently leaving the feature dormant. Use ?webgpu=0 to
-  // force the stable Three.js/WebGL path without probing WebGPU.
-  if (webGpuPreference !== '0') {
+  const gpuNavigator = navigator as Navigator & { gpu?: unknown; deviceMemory?: number };
+  const coarsePointerForGpu = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const hardwareThreadsForGpu = Math.max(1, Number(gpuNavigator.hardwareConcurrency) || 4);
+  const deviceMemoryForGpu = Number(gpuNavigator.deviceMemory) || 0;
+  const viewportPixelsForGpu = Math.max(1, window.innerWidth) * Math.max(1, window.innerHeight);
+  // Voxolith is an expensive experimental path: activate it automatically only when both
+  // system resources and browser WebGPU access look strong enough. Unknown memory is treated
+  // conservatively. A manual F8/button retry still lets the user test it explicitly.
+  const strongGpuDevice = !coarsePointerForGpu && hardwareThreadsForGpu >= 8 &&
+    (deviceMemoryForGpu >= 8 || (deviceMemoryForGpu === 0 && hardwareThreadsForGpu >= 12)) &&
+    viewportPixelsForGpu <= 5_200_000;
+  const nativeWebGpuAvailable = !!gpuNavigator.gpu && window.isSecureContext;
+  renderer.setThreeWebGPUFallbackAllowed(webGpuPreference !== '0' && strongGpuDevice);
+  if (webGpuPreference !== '0' && strongGpuDevice && nativeWebGpuAvailable) {
     webGpuTerrainRequested = true;
     webGpuStatusPanel.style.display = 'block';
     setWebGpuStatusText('Checking WebGPU access… Three.js stays visible until WebGPU terrain is validated.');
     setVoxolithEnabled(true);
+  } else {
+    // Do not auto-switch a weaker device to the experimental scene. The stable WebGL path
+    // remains primary, with quality tier and internal resolution adapting silently in the background.
+    webGpuTerrainRequested = false;
+    webGpuStatusPanel.style.display = 'none';
+    setVoxolithEnabled(false);
   }
 } catch (error) {
   // Optional WebGPU host must never prevent the regular WebGL game from starting.

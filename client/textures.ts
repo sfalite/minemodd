@@ -34,12 +34,12 @@ function pixelNoise(ctx: CanvasRenderingContext2D, id: number, base: [number, nu
   }
 }
 
-const TRANSPARENT_BLOCK_TEXTURES = new Set([19, 20, 29, 30, 45, 81, 83, 84, 85, 151, 162]);
+const TRANSPARENT_BLOCK_TEXTURES = new Set([19, 20, 29, 30, 45, 81, 83, 84, 85, 151, 162, 163, 164, 165]);
 const SOLID_BLOCK_TEXTURES = new Set([
   1,2,3,4,5,6,7,8,9,10,11,17,18,21,33,34,35,40,41,42,43,44,46,47,
   50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,88,89,
   90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111,144,145,146,
-  147,148,149,150,152,153,154,155,156,159,162
+  147,148,149,150,152,153,154,155,156,159,162,166,167
 ]);
 function textureHash(id: number, x: number, y: number): number {
   let n = Math.imul((id + 1) | 0, 0x9e3779b1) ^ Math.imul((x + 17) | 0, 0x85ebca6b) ^ Math.imul((y + 29) | 0, 0xc2b2ae35);
@@ -113,10 +113,56 @@ function paintFineMaterialDetails(ctx: CanvasRenderingContext2D, id: number, siz
   }
 }
 
+function paintCutoutSprite(ctx: CanvasRenderingContext2D, id: number, size: number): void {
+  ctx.clearRect(0, 0, size, size);
+  const u = size / 16;
+  const px = (x: number, y: number, w: number, h: number, color: string) => { ctx.fillStyle = color; ctx.fillRect(x*u,y*u,w*u,h*u); };
+  if (id === 19 || id === 20 || id === 163 || id === 164 || id === 81) {
+    const petals = id === 19 ? '#f4d53f' : id === 20 ? '#de4652' : id === 163 ? '#f6f1df' : id === 164 ? '#b68aec' : '#7899ff';
+    px(7,7,2,8,'#327c3d'); px(4,10,4,2,'#3e9a49'); px(8,12,3,2,'#2f7438');
+    if (id === 81) {
+      px(5,4,3,3,petals); px(8,2,3,4,petals); px(10,5,3,3,petals); px(7,6,4,3,'#e1e5ff'); px(8,7,2,2,'#f0d65a');
+    } else {
+      px(6,2,3,3,petals); px(4,4,3,3,petals); px(9,4,3,3,petals); px(6,6,3,3,petals); px(7,4,2,2,id === 163 ? '#dfb94e' : id === 164 ? '#f1d8ff' : '#85542e');
+      if (id === 163) { px(6,3,1,1,'#ffffff'); px(9,5,1,1,'#ffffff'); }
+      if (id === 164) { px(5,5,1,1,'#e4c9ff'); px(9,4,1,2,'#7852b7'); }
+    }
+  } else if (id === 29 || id === 30 || id === 85) {
+    const green = id === 85 ? '#4d8d46' : '#4e9a3b';
+    for (let i=0;i<7;i++) {
+      const x = 2 + (i*2)%12; const h = (id===30?7: id===85?5:4) + ((i*3)%5);
+      px(x,16-h,1+(i%3===0?1:0),h,green);
+    }
+    px(4,12,2,2,'#77bc51'); px(9,10,1,3,'#7abf52');
+  } else if (id === 45) {
+    px(7,5,2,10,'#79502d'); px(6,11,4,2,'#5c3b25'); px(6,3,4,4,'#ffb83e'); px(7,1,2,4,'#ffe78a'); px(5,4,2,2,'#f47b29'); px(9,4,2,2,'#f47b29');
+  } else if (id === 83 || id === 84 || id === 165) {
+    px(7,8,2,7,'#e8dcc0'); px(6,11,4,2,'#d3c4a6');
+    const cap = id === 83 ? '#98613e' : id === 84 ? '#d94141' : '#3c9e91';
+    px(3,5,10,4,cap); px(5,3,6,3,cap); px(4,4,8,4,cap);
+    if (id === 84) { px(5,5,2,1,'#fff2d5'); px(9,6,2,1,'#fff2d5'); px(7,7,1,1,'#fff2d5'); }
+    if (id === 165) { px(5,5,1,1,'#a6fff0'); px(9,4,1,1,'#a6fff0'); px(7,6,2,1,'#d2fff6'); }
+  } else if (id === 151) {
+    for (let i=0;i<35;i++) {
+      const x=(i*7+2)%15, y=(i*11+4)%15;
+      px(x,y,1+(i%4===0?1:0),1,'#43bca1');
+      if (i%5===0) px(x,y+1,1,1,'#b4ffe0');
+    }
+  } else if (id === 162) {
+    for (let y=1;y<16;y+=3) for (let x=1+(y%2);x<16;x+=3) if (((x*7+y*13)%5)!==0) {
+      px(x,y,2,2,((x+y)%3===0)?'#204e30':'#3e844d');
+    }
+  }
+}
+
 function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: number, forcedColor?: string): void {
   const info = itemInfo(id);
   const base = parseHex(forcedColor || info.color);
   ctx.clearRect(0, 0, size, size);
+  if (TRANSPARENT_BLOCK_TEXTURES.has(id)) {
+    paintCutoutSprite(ctx, id, size);
+    return;
+  }
   ctx.fillStyle = cssRgb(base);
   ctx.fillRect(0, 0, size, size);
   pixelNoise(ctx, id, base, size, Math.max(2, Math.floor(size / 16)));
@@ -229,16 +275,42 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
     ctx.fillStyle=bases[id];ctx.fillRect(0,0,size,size);ctx.strokeStyle='#5f4630';ctx.lineWidth=Math.max(1,s);for(let y=s*4;y<size;y+=s*4){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(size,y);ctx.stroke();}
   } else if (id === 110 || id === 111) {
     ctx.fillStyle=id===110?'#9eab9a':'#826b56';ctx.fillRect(0,0,size,size);pixelNoise(ctx,id+231,parseHex(id===110?'#9eab9a':'#826b56'),size,Math.max(2,Math.floor(s)));
-  } else if (id >= 144 && id <= 162) {
+  } else if (id >= 144 && id <= 167) {
     const baseById: Record<number, string> = {
       144:'#777d75',145:'#666c64',146:'#70452f',147:'#ac7449',148:'#8a5e4a',149:'#a57557',
       150:'#79523b',151:'#70bda0',152:'#1a343c',153:'#315760',154:'#d5bd82',155:'#858b8a',
-      156:'#a77756',157:'#9f364c',158:'#8b9d45',159:'#a778de',160:'#c5a879',161:'#82756a',162:'#356c43'
+      156:'#a77756',157:'#9f364c',158:'#8b9d45',159:'#a778de',160:'#c5a879',161:'#82756a',162:'#356c43',166:'#60785a',167:'#757b7e'
     };
     const baseHex = baseById[id] || '#777777';
     ctx.fillStyle = baseHex; ctx.fillRect(0, 0, size, size);
     pixelNoise(ctx, id + 701, parseHex(baseHex), size, Math.max(2, Math.floor(s * 0.9)));
-    if (id === 145 || id === 155) {
+    if (id === 166) {
+      // Mossy bricks: offset masonry courses plus small irregular moss patches.
+      ctx.strokeStyle = '#3f5740'; ctx.lineWidth = Math.max(1, s * 0.72);
+      for (let row = 0; row < 4; row++) {
+        const y = row * s * 4;
+        ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(size,y); ctx.stroke();
+        const offset = row % 2 ? s * 4 : 0;
+        for (let x = offset; x < size; x += s * 8) { ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,y + s*4); ctx.stroke(); }
+      }
+      ctx.fillStyle = '#82a36c';
+      for (let i=0;i<11;i++) { const x=((i*7+2)%15)*s, y=((i*11+1)%15)*s; ctx.fillRect(x,y,Math.max(1,s*(1+(i%2))),Math.max(1,s*(i%3===0?2:1))); }
+      ctx.fillStyle = '#3d6846';
+      for (let i=0;i<7;i++) ctx.fillRect(((i*9+4)%15)*s,((i*5+7)%15)*s,Math.max(1,s*2),Math.max(1,s));
+    } else if (id === 167) {
+      // Cracked stone bricks: clear mortar courses and a jagged fracture in one brick.
+      ctx.strokeStyle = '#484f53'; ctx.lineWidth = Math.max(1, s * 0.72);
+      for (let row = 0; row < 4; row++) {
+        const y = row * s * 4;
+        ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(size,y); ctx.stroke();
+        const offset = row % 2 ? s * 4 : 0;
+        for (let x = offset; x < size; x += s * 8) { ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,y + s*4); ctx.stroke(); }
+      }
+      ctx.strokeStyle = '#30373b'; ctx.lineWidth = Math.max(1, s * 0.9);
+      ctx.beginPath(); ctx.moveTo(size*0.48,size*0.18); ctx.lineTo(size*0.40,size*0.34); ctx.lineTo(size*0.55,size*0.47); ctx.lineTo(size*0.43,size*0.64); ctx.lineTo(size*0.52,size*0.84); ctx.stroke();
+      ctx.strokeStyle = '#adb2b3'; ctx.lineWidth = Math.max(1, s*0.45);
+      ctx.beginPath(); ctx.moveTo(size*0.50,size*0.18); ctx.lineTo(size*0.43,size*0.34); ctx.lineTo(size*0.58,size*0.47); ctx.lineTo(size*0.46,size*0.64); ctx.lineTo(size*0.55,size*0.84); ctx.stroke();
+    } else if (id === 145 || id === 155) {
       ctx.strokeStyle = id === 145 ? '#494e49' : '#5d6260'; ctx.lineWidth = Math.max(1, s * 0.8);
       for (let y = s * 4; y < size; y += s * 4) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(size,y); ctx.stroke(); }
       for (let x = s * 4; x < size; x += s * 4) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,size); ctx.stroke(); }
@@ -274,6 +346,18 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
     } else if (id === 162) {
       ctx.fillStyle='#1d6038'; for(let i=0;i<14;i++) ctx.fillRect(((i*5+1)%15)*s,((i*9+2)%15)*s,s*2,s*2);
       ctx.fillStyle='#539653'; for(let i=0;i<9;i++) ctx.fillRect(((i*7+2)%14)*s,((i*3+5)%14)*s,s,s*2);
+    } else if (id === 166) {
+      ctx.fillStyle='#60785a'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+811,parseHex('#60785a'),size,Math.max(2,Math.floor(s)));
+      ctx.strokeStyle='#343f32'; ctx.lineWidth=Math.max(1,s*0.8);
+      for(let y=s*4;y<size;y+=s*4){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(size,y);ctx.stroke();}
+      for(let row=0;row<4;row++){ctx.beginPath();ctx.moveTo((row%2)*s*4,row*s*4);ctx.lineTo((row%2)*s*4,row*s*4+s*4);ctx.stroke();}
+      ctx.fillStyle='#8db47a'; for(let i=0;i<12;i++)ctx.fillRect(((i*7+2)%15)*s,((i*11+3)%15)*s,s*2,s);
+    } else if (id === 167) {
+      ctx.fillStyle='#757b7e';ctx.fillRect(0,0,size,size);pixelNoise(ctx,id+823,parseHex('#757b7e'),size,Math.max(2,Math.floor(s)));
+      ctx.strokeStyle='#4e5559';ctx.lineWidth=Math.max(1,s*0.75);
+      for(let y=s*4;y<size;y+=s*4){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(size,y);ctx.stroke();}
+      for(let row=0;row<4;row++){const start=(row%2)*s*4;ctx.beginPath();ctx.moveTo(start,row*s*4);ctx.lineTo(start,row*s*4+s*4);ctx.stroke();}
+      ctx.strokeStyle='#33393d';ctx.lineWidth=Math.max(1,s*0.9);ctx.beginPath();ctx.moveTo(size*0.65,size*0.04);ctx.lineTo(size*0.56,size*0.27);ctx.lineTo(size*0.70,size*0.43);ctx.lineTo(size*0.48,size*0.61);ctx.lineTo(size*0.55,size*0.96);ctx.stroke();
     }
   } else if (id === 112) {
     // Mushroom stem: pale ivory with subtle vertical beige fibers.
@@ -394,7 +478,7 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
 function paintItemIconBase(ctx: CanvasRenderingContext2D, id: number, size: number): void {
   const info = itemInfo(id);
   // Block items keep their complete voxel tile. Hand-held/collected items have a transparent background.
-  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85,90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111,144,145,146,147,148,149,150,151,152,153,154,155,156,159,162]);
+  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85,90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111,144,145,146,147,148,149,150,151,152,153,154,155,156,159,162,163,164,165,166,167]);
   if (id === 83 || id === 84) {
     ctx.clearRect(0, 0, size, size);
     const unit = size / 16;

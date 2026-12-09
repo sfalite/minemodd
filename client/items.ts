@@ -122,6 +122,11 @@ export const ITEMS: Record<number, ItemInfo> = {
   160: { id: 160, name: 'Deer Antler', short: 'DA', color: '#c5a879', placeable: false },
   161: { id: 161, name: 'Wolf Pelt', short: 'WP', color: '#82756a', placeable: false },
   162: { id: 162, name: 'Redwood Leaves', short: 'RV', color: '#356c43', placeable: true },
+  163: { id: 163, name: 'White Daisy', short: 'WD', color: '#f1eadb', placeable: true },
+  164: { id: 164, name: 'Purple Wildflower', short: 'PW', color: '#a87be8', placeable: true },
+  165: { id: 165, name: 'Glowcap Mushroom', short: 'GM', color: '#61d9c0', placeable: true },
+  166: { id: 166, name: 'Mossy Bricks', short: 'MB', color: '#687c5e', placeable: true },
+  167: { id: 167, name: 'Cracked Stone Bricks', short: 'CB', color: '#747b7e', placeable: true },
 };
 
 export function itemInfo(id: number): ItemInfo {

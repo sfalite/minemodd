@@ -80,7 +80,11 @@ struct VertexOut {
   // Always sample the atlas with an explicit level before applying per-fragment effects.
   // This avoids implicit-derivative textureSample calls in non-uniform control flow.
   let safeUv = clamp(uv, vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0));
-  let sampledAtlas = textureSampleLevel(blockAtlas, blockSampler, safeUv, 0.0).rgb;
+  let atlasTexel = textureSampleLevel(blockAtlas, blockSampler, safeUv, 0.0);
+  // Transparent cutout textures (flowers, grass, leaves, lichen) must not render as opaque tiles.
+  // Solid block tiles carry alpha=1, so this is safe for every atlas-backed voxel fragment.
+  if (uv.x >= 0.0 && atlasTexel.a < 0.12) { discard; }
+  let sampledAtlas = atlasTexel.rgb;
 
   // Mining overlay: uv.x is a sentinel, tint.r carries the local face U, tint.g is progress,
   // and tint.b is a deterministic seed. Fragments outside the procedural crack branches are
@@ -400,6 +404,15 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let pumpScheduled = false;
   let frame: VoxolithCameraFrame | null = null;
   let resizeKey = '';
+  // At most one render command may be in flight. The previous implementation could queue
+  // multiple complete scene uploads while the GPU was behind, causing growing input/render lag.
+  let renderInFlight = false;
+  let adaptiveGpuScale = 1.0;
+  let prePromotionCompletionSamples = 0;
+  let prePromotionCompletionTotalMs = 0;
+  let slowGpuCompletionSamples = 0;
+  let fastGpuCompletionSamples = 0;
+  let lastGpuScaleChangeAt = 0;
   let lastSubmittedFrame = 0;
   // GPU frames do not count as valid merely because queue.submit() returned. Promotion waits
   // for ordered queue completion; a generation invalidates callbacks after resize/failure/disable.
@@ -425,6 +438,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let miningTextureSource: CanvasImageSource | null = null;
   let cloudTransforms: Float32Array | null = null;
   let currentEntities: VoxolithEntitySnapshot | null = null;
+  const playerDeathStartTick = new Map<string, number>();
 
   function hasTerrainGeometry(): boolean {
     for (const chunk of gpuChunks.values()) {
@@ -681,7 +695,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function resizeCanvas(): void {
     if (!gpu || !frame) return;
-    const dpr = Math.max(0.5, Math.min(frame.pixelRatio || 1, 1.0));
+    const dpr = Math.max(0.5, Math.min(frame.pixelRatio || 1, 1.25) * adaptiveGpuScale);
     const width = Math.max(1, Math.floor(frame.viewportWidth * dpr));
     const height = Math.max(1, Math.floor(frame.viewportHeight * dpr));
     const key = `${width}x${height}`;
@@ -709,6 +723,22 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     gpu.postBindGroup = gpu.device.createBindGroup({ layout: gpu.postPipeline.getBindGroupLayout(0), entries: [
       { binding: 0, resource: gpu.sceneColorTexture.createView() },
     ] });
+  }
+
+  function sampleGpuCompletion(completionMs: number): void {
+    const now = performance.now();
+    if (completionMs > 38) { slowGpuCompletionSamples++; fastGpuCompletionSamples = 0; }
+    else if (completionMs < 18) { fastGpuCompletionSamples++; slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); }
+    else { slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); fastGpuCompletionSamples = Math.max(0, fastGpuCompletionSamples - 2); }
+    if (now - lastGpuScaleChangeAt < 2200) return;
+    if (slowGpuCompletionSamples >= 4 && adaptiveGpuScale > 0.56) {
+      adaptiveGpuScale = Math.max(0.56, adaptiveGpuScale - 0.08);
+      slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
+      initMessage = 'WebGPU is adapting graphics quality to keep frame pacing stable.';
+    } else if (fastGpuCompletionSamples >= 24 && adaptiveGpuScale < 1.0 && now - lastGpuScaleChangeAt > 7000) {
+      adaptiveGpuScale = Math.min(1.0, adaptiveGpuScale + 0.035);
+      slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
+    }
   }
 
   function rebuildBindGroup(): void {
@@ -810,21 +840,31 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   /** A compact box builder used for GPU-rendered players, mobs, held items and drops. */
   function appendBox(
     values: number[], center: readonly [number, number, number], size: readonly [number, number, number],
-    yaw: number, color: readonly [number, number, number], tileId: number | null = null,
+    yaw: number, color: readonly [number, number, number], tileId: number | null = null, roll = 0,
   ): void {
-    const cs = Math.cos(yaw), sn = Math.sin(yaw);
+    const cs = Math.cos(yaw), sn = Math.sin(yaw), cr = Math.cos(roll), sr = Math.sin(roll);
     for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
       const face = FACE_DATA[faceIndex];
       for (const corner of TRIANGLE_CORNERS) {
         const point = face.p[corner];
-        const lx = (point[0] - 0.5) * size[0];
-        const ly = (point[1] - 0.5) * size[1];
+        let lx = (point[0] - 0.5) * size[0];
+        let ly = (point[1] - 0.5) * size[1];
         const lz = (point[2] - 0.5) * size[2];
+        if (roll !== 0) {
+          const rolledX = lx * cr - ly * sr;
+          const rolledY = lx * sr + ly * cr;
+          lx = rolledX; ly = rolledY;
+        }
         const p: [number, number, number] = [center[0] + lx * cs + lz * sn, center[1] + ly, center[2] - lx * sn + lz * cs];
         const uv = tileId === null ? [-2, -2] as const : atlasUvForFace(tileForBlock(tileId, faceIndex), point, faceIndex);
         pushVertex(values, p, uv, [color[0] * face.shade, color[1] * face.shade, color[2] * face.shade]);
       }
     }
+  }
+
+  function rotateLocalOffset(x: number, z: number, localX: number, localZ: number, yaw: number): [number, number] {
+    const cs = Math.cos(yaw), sn = Math.sin(yaw);
+    return [x + localX * cs + localZ * sn, z - localX * sn + localZ * cs];
   }
 
   /** Box positioned relative to the camera basis, used for a stable first-person arm/tool. */
@@ -914,10 +954,36 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     // The sky atmosphere pass draws the sun and moon from the same time-of-day directions;
     // don't add the old independent billboards here or the celestial discs would double up.
 
+    const renderTick = currentFrame.tick || 0;
     for (const player of entities.players || []) {
+      const playerDistanceSq = (player.x - cam[0]) ** 2 + (player.y - cam[1]) ** 2 + (player.z - cam[2]) ** 2;
+      if (!player.isLocal && playerDistanceSq > 120 * 120) continue;
       if (player.dead) {
-        appendBox(values, [player.x, player.y + 0.16, player.z], [0.78, 0.22, 0.42], player.yaw, [0.72, 0.16, 0.16]);
+        let deathStart = playerDeathStartTick.get(player.id);
+        if (deathStart === undefined) { deathStart = renderTick; playerDeathStartTick.set(player.id, deathStart); }
+        const elapsed = Math.max(0, renderTick - deathStart);
+        if (elapsed <= 30) {
+          const fallT = Math.max(0, Math.min(1, elapsed / 12));
+          const eased = fallT * fallT * (3 - 2 * fallT);
+          const fade = elapsed < 19 ? 1 : Math.max(0.02, 1 - (elapsed - 19) / 11);
+          const red: [number, number, number] = [0.62 + 0.12 * (1 - eased), 0.10, 0.12];
+          const deadYaw = -(player.yaw || 0);
+          const [headX, headZ] = rotateLocalOffset(player.x, player.z, 0, -0.18 * eased, deadYaw);
+          const [leftX, leftZ] = rotateLocalOffset(player.x, player.z, -0.30, -0.08 * eased, deadYaw);
+          const [rightX, rightZ] = rotateLocalOffset(player.x, player.z, 0.30, -0.08 * eased, deadYaw);
+          const [leftLegX, leftLegZ] = rotateLocalOffset(player.x, player.z, -0.13, 0.08 * eased, deadYaw);
+          const [rightLegX, rightLegZ] = rotateLocalOffset(player.x, player.z, 0.13, 0.08 * eased, deadYaw);
+          const torsoY = player.y + 1.00 - 0.58 * eased;
+          appendBox(values, [player.x, torsoY, player.z], [0.48, 0.76, 0.30], deadYaw, red, null, -1.42 * eased);
+          appendBox(values, [headX, player.y + 1.55 - 0.94 * eased, headZ], [0.38, 0.38, 0.38], deadYaw, [Math.min(1, red[0] + 0.12), 0.17, 0.18], null, -1.12 * eased);
+          appendBox(values, [leftX, player.y + 1.00 - 0.55 * eased, leftZ], [0.17, 0.60, 0.19], deadYaw, red, null, -1.20 * eased * fade);
+          appendBox(values, [rightX, player.y + 1.00 - 0.55 * eased, rightZ], [0.17, 0.60, 0.19], deadYaw, red, null, 1.20 * eased * fade);
+          appendBox(values, [leftLegX, player.y + 0.30 - 0.15 * eased, leftLegZ], [0.19, 0.58, 0.21], deadYaw, [0.24, 0.12, 0.15], null, -0.92 * eased);
+          appendBox(values, [rightLegX, player.y + 0.30 - 0.15 * eased, rightLegZ], [0.19, 0.58, 0.21], deadYaw, [0.24, 0.12, 0.15], null, -0.92 * eased);
+        } else playerDeathStartTick.delete(player.id);
         continue;
+      } else {
+        playerDeathStartTick.delete(player.id);
       }
       const hurt = (player.hurtTicks || 0) > 0;
       const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.28, 0.52, 0.76];
@@ -946,7 +1012,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           appendViewBox(handValues, currentFrame, [x, y - 0.006, z + 0.034], [0.034, 0.026, 0.018], [Math.min(1, handSkin[0] + 0.12), Math.min(1, handSkin[1] + 0.10), Math.min(1, handSkin[2] + 0.08)]);
         }
         if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
-          if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162].includes(player.heldItem)) {
+          if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162, 163, 164, 165, 166, 167].includes(player.heldItem)) {
             appendViewBox(handValues, currentFrame, [0.355, -0.505 - pull * 0.45, 0.84 - pull * 0.8], [0.19, 0.19, 0.19], [1, 1, 1], player.heldItem);
           } else {
             // A readable stylised tool silhouette: wooden handle and a contrasting head.
@@ -956,17 +1022,29 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         }
         continue;
       }
-      const x = player.x, y = player.y, z = player.z, yaw = player.yaw || 0;
-      appendBox(values, [x, y + 1.00, z], [0.48, 0.76, 0.30], yaw, shirt);
-      appendBox(values, [x, y + 1.55, z], [0.38, 0.38, 0.38], yaw, skin);
-      appendBox(values, [x - Math.cos(yaw) * 0.32, y + 1.00, z + Math.sin(yaw) * 0.32], [0.17, 0.60, 0.19], yaw, shirt);
-      appendBox(values, [x + Math.cos(yaw) * 0.32, y + 1.00, z - Math.sin(yaw) * 0.32], [0.17, 0.60, 0.19], yaw, shirt);
-      appendBox(values, [x - 0.13, y + 0.30, z], [0.19, 0.58, 0.21], yaw, pants);
-      appendBox(values, [x + 0.13, y + 0.30, z], [0.19, 0.58, 0.21], yaw, pants);
+      const x = player.x, y = player.y, z = player.z;
+      // Player yaw in the simulation matches camera yaw. The model's forward axis is local -Z,
+      // while Three/WebGPU box rotation uses the opposite sign; applying -yaw makes the body
+      // face exactly where the camera/crosshair points rather than a diagonal 45-degree offset.
+      const bodyYaw = -(player.yaw || 0);
+      const speed = Math.min(1, Math.hypot(player.vx || 0, player.vz || 0) * 2.4);
+      const gait = Math.sin(renderTick * 0.52 + player.x * 0.7 + player.z * 0.4) * 0.12 * speed;
+      const [leftArmX, leftArmZ] = rotateLocalOffset(x, z, -0.32, gait, bodyYaw);
+      const [rightArmX, rightArmZ] = rotateLocalOffset(x, z, 0.32, -gait, bodyYaw);
+      const [leftLegX, leftLegZ] = rotateLocalOffset(x, z, -0.13, -gait, bodyYaw);
+      const [rightLegX, rightLegZ] = rotateLocalOffset(x, z, 0.13, gait, bodyYaw);
+      appendBox(values, [x, y + 1.00, z], [0.48, 0.76, 0.30], bodyYaw, shirt);
+      const [headX, headZ] = rotateLocalOffset(x, z, 0, -0.035, bodyYaw);
+      appendBox(values, [headX, y + 1.55, headZ], [0.38, 0.38, 0.38], bodyYaw, skin);
+      appendBox(values, [leftArmX, y + 1.00, leftArmZ], [0.17, 0.60, 0.19], bodyYaw, shirt, null, gait * 0.55);
+      appendBox(values, [rightArmX, y + 1.00, rightArmZ], [0.17, 0.60, 0.19], bodyYaw, shirt, null, -gait * 0.55);
+      appendBox(values, [leftLegX, y + 0.30, leftLegZ], [0.19, 0.58, 0.21], bodyYaw, pants, null, -gait * 0.35);
+      appendBox(values, [rightLegX, y + 0.30, rightLegZ], [0.19, 0.58, 0.21], bodyYaw, pants, null, gait * 0.35);
       if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
-        const held: [number, number, number] = [x + Math.sin(yaw) * 0.43 + 0.30, y + 1.06, z + Math.cos(yaw) * 0.43];
-        if (player.heldItem <= 167) appendBox(values, held, [0.22, 0.22, 0.22], yaw, [1, 1, 1], player.heldItem);
-        else appendBox(values, held, [0.10, 0.43, 0.10], yaw, [0.70, 0.72, 0.76]);
+        const [heldX, heldZ] = rotateLocalOffset(x, z, 0.30, -0.43, bodyYaw);
+        const held: [number, number, number] = [heldX, y + 1.06, heldZ];
+        if (player.heldItem <= 167) appendBox(values, held, [0.22, 0.22, 0.22], bodyYaw, [1, 1, 1], player.heldItem);
+        else appendBox(values, held, [0.10, 0.43, 0.10], bodyYaw, [0.70, 0.72, 0.76]);
       }
     }
 
@@ -976,30 +1054,82 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       wolf: [0.48, 0.46, 0.43], deer: [0.58, 0.38, 0.20],
     };
     for (const animal of entities.animals || []) {
+      const animalDistanceSq = (animal.x - cam[0]) ** 2 + (animal.y - cam[1]) ** 2 + (animal.z - cam[2]) ** 2;
+      if (animalDistanceSq > 76 * 76) continue;
       const base = mobColors[animal.kind] || [0.64, 0.62, 0.54];
       const bodyColor: [number, number, number] = animal.hurtTicks > 0 ? [1.0, 0.12, 0.12] : base;
       const small = animal.kind === 'chicken' || animal.kind === 'rabbit';
       const bodySize: [number, number, number] = small ? [0.42, 0.34, 0.50] : [0.64, 0.52, 0.82];
       const headSize: [number, number, number] = small ? [0.25, 0.24, 0.25] : [0.34, 0.34, 0.34];
-      const yaw = animal.yaw || 0;
-      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const yaw = -(animal.yaw || 0);
+      const speedFactor = Math.min(1, Math.max(0, Math.abs(animal.speed || 0) * 2.0));
+      const stride = Math.sin(renderTick * 0.48 + animal.id * 1.73) * 0.13 * speedFactor;
+      const front = rotateLocalOffset(animal.x, animal.z, 0, -bodySize[2] * 0.53, yaw);
+      const headY = animal.y + bodySize[1] * 1.35;
       appendBox(values, [animal.x, animal.y + bodySize[1] * 0.70, animal.z], bodySize, yaw, bodyColor);
-      appendBox(values, [animal.x + fx * (bodySize[2] * 0.53), animal.y + bodySize[1] * 1.35, animal.z + fz * (bodySize[2] * 0.53)], headSize, yaw, bodyColor);
+      appendBox(values, [front[0], headY, front[1]], headSize, yaw, bodyColor);
+      // Muzzle and eyes face local -Z, transformed with exactly the same yaw as the body.
+      const muzzleColor: [number, number, number] = animal.kind === 'pig' ? [0.72, 0.31, 0.35]
+        : animal.kind === 'cow' ? [0.57, 0.42, 0.34] : animal.kind === 'chicken' ? [0.95, 0.59, 0.10]
+        : animal.kind === 'wolf' ? [0.31, 0.29, 0.27] : animal.kind === 'fox' ? [0.91, 0.72, 0.49]
+        : animal.kind === 'deer' ? [0.45, 0.28, 0.15] : base;
+      const muzzleOffset = animal.kind === 'chicken' ? bodySize[2] * 0.73 : headSize[2] * 0.68;
+      const muzzle = rotateLocalOffset(animal.x, animal.z, 0, -muzzleOffset, yaw);
+      appendBox(values, [muzzle[0], headY - (animal.kind === 'deer' ? 0.07 : 0.04), muzzle[1]],
+        [small ? 0.13 : 0.20, small ? 0.11 : 0.15, small ? 0.12 : 0.16], yaw, muzzleColor);
+      for (const eyeSide of [-1, 1]) {
+        const eye = rotateLocalOffset(animal.x, animal.z, eyeSide * (small ? 0.075 : 0.105), -muzzleOffset * 0.68, yaw);
+        appendBox(values, [eye[0], headY + 0.035, eye[1]], [0.045, 0.045, 0.035], yaw, [0.035, 0.027, 0.022]);
+      }
+      if (animal.kind === 'wolf' || animal.kind === 'fox' || animal.kind === 'rabbit' || animal.kind === 'deer') {
+        const earHeight = animal.kind === 'deer' ? 0.24 : animal.kind === 'rabbit' ? 0.32 : 0.18;
+        const earY = headY + (animal.kind === 'deer' ? 0.23 : 0.20);
+        for (const side of [-1, 1]) {
+          const ear = rotateLocalOffset(animal.x, animal.z, side * (small ? 0.075 : 0.13), -muzzleOffset * 0.47, yaw);
+          appendBox(values, [ear[0], earY, ear[1]], [animal.kind === 'rabbit' ? 0.075 : 0.095, earHeight, 0.075], yaw,
+            animal.kind === 'fox' ? [0.78, 0.25, 0.10] : animal.kind === 'wolf' ? [0.37, 0.35, 0.33] : animal.kind === 'deer' ? [0.70, 0.50, 0.28] : [0.73, 0.48, 0.45]);
+        }
+      }
       if (animal.kind === 'wolf') {
-        appendBox(values, [animal.x, animal.y + 0.76, animal.z + 0.54], [0.20, 0.20, 0.32], yaw, [0.42, 0.40, 0.37]);
-        appendBox(values, [animal.x - fx * 0.20, animal.y + 1.10, animal.z - fz * 0.47], [0.13, 0.20, 0.13], yaw, [0.40, 0.38, 0.35]);
-        appendBox(values, [animal.x + fx * 0.20, animal.y + 1.10, animal.z - fz * 0.47], [0.13, 0.20, 0.13], yaw, [0.40, 0.38, 0.35]);
+        const tail = rotateLocalOffset(animal.x, animal.z, 0, bodySize[2] * 0.66, yaw);
+        appendBox(values, [tail[0], animal.y + 0.63, tail[1]], [0.17, 0.19, 0.34], yaw, [0.35, 0.33, 0.31]);
       } else if (animal.kind === 'deer') {
-        appendBox(values, [animal.x - fx * 0.17, animal.y + 1.32, animal.z - fz * 0.54], [0.06, 0.28, 0.06], yaw, [0.71, 0.60, 0.39]);
-        appendBox(values, [animal.x + fx * 0.17, animal.y + 1.32, animal.z - fz * 0.54], [0.06, 0.28, 0.06], yaw, [0.71, 0.60, 0.39]);
+        const leftAntler = rotateLocalOffset(animal.x, animal.z, -0.14, -bodySize[2] * 0.54, yaw);
+        const rightAntler = rotateLocalOffset(animal.x, animal.z, 0.14, -bodySize[2] * 0.54, yaw);
+        appendBox(values, [leftAntler[0], headY + 0.22, leftAntler[1]], [0.05, 0.28, 0.05], yaw, [0.71, 0.60, 0.39]);
+        appendBox(values, [rightAntler[0], headY + 0.22, rightAntler[1]], [0.05, 0.28, 0.05], yaw, [0.71, 0.60, 0.39]);
+      } else if (animal.kind === 'pig') {
+        appendBox(values, [muzzle[0], headY - 0.055, muzzle[1] - 0.01], [0.10, 0.07, 0.025], yaw, [0.30, 0.11, 0.14]);
+      }
+      if (animal.kind === 'cow') {
+        const patchL = rotateLocalOffset(animal.x, animal.z, -bodySize[0]*0.30, 0.01, yaw);
+        const patchR = rotateLocalOffset(animal.x, animal.z, bodySize[0]*0.30, 0.08, yaw);
+        appendBox(values,[patchL[0],animal.y+bodySize[1]*0.78,patchL[1]],[0.075,0.25,0.28],yaw,[0.22,0.15,0.12]);
+        appendBox(values,[patchR[0],animal.y+bodySize[1]*0.75,patchR[1]],[0.075,0.22,0.22],yaw,[0.24,0.16,0.12]);
+        for (const side of [-1,1]) { const horn=rotateLocalOffset(animal.x,animal.z,side*0.17,-bodySize[2]*0.50,yaw); appendBox(values,[horn[0],headY+0.16,horn[1]],[0.065,0.15,0.065],yaw,[0.88,0.82,0.65]); }
+      } else if (animal.kind === 'sheep') {
+        for (const [ox,oz,oy] of [[-0.20,0.0,0.08],[0.20,0.0,0.08],[0,0.18,0.10],[0,-0.18,0.10]] as const) {
+          const fluff=rotateLocalOffset(animal.x,animal.z,ox,oz,yaw);
+          appendBox(values,[fluff[0],animal.y+bodySize[1]*0.7+oy,fluff[1]],[0.28,0.25,0.27],yaw,[0.91,0.88,0.81]);
+        }
+      } else if (animal.kind === 'chicken') {
+        for (const side of [-1,1]) { const wing=rotateLocalOffset(animal.x,animal.z,side*0.20,0.03,yaw); appendBox(values,[wing[0],animal.y+0.24,wing[1]],[0.10,0.20,0.27],yaw,[0.87,0.83,0.72]); }
+        appendBox(values,[front[0],headY+0.17,front[1]],[0.13,0.08,0.12],yaw,[0.73,0.12,0.17]);
+      } else if (animal.kind === 'fox') {
+        const tail = rotateLocalOffset(animal.x,animal.z,0,bodySize[2]*0.74,yaw);
+        appendBox(values,[tail[0],animal.y+0.39,tail[1]],[0.24,0.25,0.44],yaw,[0.88,0.39,0.12],null,0.35);
+        appendBox(values,[tail[0],animal.y+0.39,tail[1]+Math.cos(yaw)*0.04],[0.22,0.18,0.13],yaw,[0.94,0.87,0.74]);
       }
       const legY = animal.y + (small ? 0.12 : 0.18);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        appendBox(values, [animal.x + sx * bodySize[0] * 0.31, legY, animal.z + sz * bodySize[2] * 0.29], [0.12, small ? 0.24 : 0.34, 0.12], yaw, [0.29, 0.25, 0.21]);
+        const legStride = (sz < 0 ? stride : -stride) * (sx < 0 ? 1 : -1);
+        const legPos = rotateLocalOffset(animal.x, animal.z, sx * bodySize[0] * 0.31, sz * bodySize[2] * 0.29 + legStride, yaw);
+        appendBox(values, [legPos[0], legY + Math.abs(legStride) * 0.25, legPos[1]], [0.12, small ? 0.24 : 0.34, 0.12], yaw, [0.29, 0.25, 0.21], null, legStride * 0.7);
       }
     }
 
     for (const drop of entities.drops || []) {
+      if ((drop.x-cam[0])**2+(drop.y-cam[1])**2+(drop.z-cam[2])**2 > 64*64) continue;
       if (drop.item > 0 && drop.item <= 167) appendBox(values, [drop.x, drop.y + 0.10, drop.z], [0.22, 0.22, 0.22], (drop.age || 0) * 0.05, [1, 1, 1], drop.item);
       else {
         const tint = [0.45 + hash01(drop.item) * 0.45, 0.35 + hash01(drop.item + 19) * 0.50, 0.25 + hash01(drop.item + 43) * 0.60] as [number, number, number];
@@ -1007,6 +1137,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       }
     }
     for (const sand of entities.fallingSand || []) {
+      if ((sand.x-cam[0])**2+(sand.y-cam[1])**2+(sand.z-cam[2])**2 > 64*64) continue;
       const block = sand.block || 6;
       appendBox(values, [sand.x + 0.5, sand.y + 0.5 - Math.max(0, Math.min(1, sand.progress || 0)), sand.z + 0.5], [0.98, 0.98, 0.98], 0, [1, 1, 1], block <= 167 ? block : 6);
     }
@@ -1144,6 +1275,19 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return [0.24 + ((h & 255) / 255) * 0.42, 0.24 + (((h >>> 8) & 255) / 255) * 0.42, 0.24 + (((h >>> 16) & 255) / 255) * 0.42];
   }
 
+  function appendCrossPlant(values: number[], worldX: number, y: number, worldZ: number, tileId: number, height = 0.92, tint: [number, number, number] = [1, 1, 1]): void {
+    // Two crossed, double-sided atlas quads preserve alpha-cutout silhouettes instead of
+    // turning a flower/grass sprite into six opaque faces of a cube.
+    const a = [[0.16,0.02,0.18],[0.84,0.02,0.82],[0.84,height,0.82],[0.16,height,0.18]] as const;
+    const b = [[0.82,0.02,0.16],[0.18,0.02,0.84],[0.18,height,0.84],[0.82,height,0.16]] as const;
+    const front = [0,1,2,0,2,3], back = [0,2,1,0,3,2];
+    for (const points of [a,b]) for (const order of [front,back]) for (const index of order) {
+      const p = points[index];
+      const uv = atlasUvForFace(tileId, p, 0);
+      pushVertex(values, [worldX + p[0], y + p[1], worldZ + p[2]], uv, tint);
+    }
+  }
+
   function buildChunkVertices(chunk: ChunkRecord): Float32Array {
     const size = snapshot?.chunkSize || 8;
     const height = snapshot?.worldHeight || 96;
@@ -1162,8 +1306,49 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           const tint: [number, number, number] = currentIsWater ? [0.53, 0.78, 1.0] : isLava ? [1.0, 0.64, 0.36] : [1, 1, 1];
           if (id === 96) {
             // Bamboo remains a narrow plant in the WebGPU scene, not a solid cube.
-            appendBox(values, [startX + x + 0.5, y + 0.5, startZ + z + 0.5], [0.17, 0.97, 0.17], 0, [0.82, 0.98, 0.66], 96);
-            appendBox(values, [startX + x + 0.5, y + 0.215, startZ + z + 0.5], [0.21, 0.045, 0.21], 0, [0.42, 0.65, 0.34], 96);
+            appendBox(values, [startX + x + 0.5, y + 0.5, startZ + z + 0.5], [0.13, 0.97, 0.13], 0, [0.82, 0.98, 0.66], 96);
+            appendBox(values, [startX + x + 0.5, y + 0.215, startZ + z + 0.5], [0.17, 0.035, 0.17], 0, [0.42, 0.65, 0.34], 96);
+            continue;
+          }
+          if ([19,20,29,30,81,85,163,164,165].includes(id)) {
+            const heightById: Record<number, number> = {19:0.78,20:0.78,29:0.52,30:0.90,81:0.78,85:0.78,163:0.82,164:0.87,165:0.58};
+            const glowTint: [number,number,number] = id === 165 ? [0.72,1.0,0.91] : [1,1,1];
+            appendCrossPlant(values, startX + x, y, startZ + z, id, heightById[id] || 0.84, glowTint);
+            continue;
+          }
+          if (id === 83 || id === 84) {
+            // Mushrooms use a stem and flattened cap, not the full cube atlas tile.
+            appendBox(values, [startX + x + 0.5, y + 0.19, startZ + z + 0.5], [0.15, 0.34, 0.15], 0, [0.91,0.84,0.68], 112);
+            appendBox(values, [startX + x + 0.5, y + 0.42, startZ + z + 0.5], [0.53,0.20,0.53], 0, id === 83 ? [0.60,0.36,0.20] : id === 84 ? [0.86,0.22,0.22] : [0.23,0.78,0.68], id === 83 ? 113 : 114);
+            continue;
+          }
+          if (id === 45) {
+            appendBox(values, [startX+x+0.5,y+0.36,startZ+z+0.5], [0.13,0.60,0.13],0,[0.48,0.31,0.18],45);
+            appendBox(values, [startX+x+0.5,y+0.73,startZ+z+0.5], [0.22,0.24,0.22],0,[1.0,0.69,0.24],45);
+            continue;
+          }
+          if (id === 156) {
+            // Open copper lattice: several slim rails retain real empty gaps in the silhouette.
+            const copper: [number,number,number] = [0.68,0.45,0.31];
+            for (const px of [0.08,0.34,0.60,0.86]) appendBox(values,[startX+x+px,y+0.5,startZ+z+0.5],[0.055,0.96,0.96],0,copper,156);
+            for (const py of [0.08,0.34,0.60,0.86]) appendBox(values,[startX+x+0.5,y+py,startZ+z+0.5],[0.96,0.055,0.96],0,copper,156);
+            continue;
+          }
+          if (id === 149) {
+            appendBox(values,[startX+x+0.5,y+0.20,startZ+z+0.5],[0.32,0.40,0.32],0,[0.65,0.45,0.32],149);
+            appendBox(values,[startX+x+0.5,y+0.53,startZ+z+0.5],[0.21,0.34,0.21],0,[0.68,0.48,0.34],149);
+            appendBox(values,[startX+x+0.5,y+0.79,startZ+z+0.5],[0.09,0.23,0.09],0,[0.73,0.52,0.37],149);
+            continue;
+          }
+          if (id === 159) {
+            appendBox(values,[startX+x+0.5,y+0.16,startZ+z+0.5],[0.52,0.28,0.52],0,[0.45,0.30,0.68],159);
+            appendBox(values,[startX+x+0.42,y+0.53,startZ+z+0.44],[0.13,0.56,0.13],0,[0.78,0.59,1.0],159);
+            appendBox(values,[startX+x+0.61,y+0.44,startZ+z+0.56],[0.12,0.40,0.12],0,[0.60,0.44,0.88],159);
+            continue;
+          }
+          if (id === 151) {
+            if (((x+y+z)&1) === 0) appendBox(values,[startX+x+0.5,y+0.48,startZ+z+0.96],[0.82,0.68,0.04],0,[0.30,0.88,0.65],151);
+            else appendBox(values,[startX+x+0.04,y+0.48,startZ+z+0.5],[0.04,0.68,0.82],0,[0.30,0.88,0.65],151);
             continue;
           }
           for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
@@ -1324,6 +1509,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       initMessage = 'WebGPU is waiting for a valid camera frame; keeping the last validated renderer state.';
       updateCanvasVisibility(); return;
     }
+    if (renderInFlight) {
+      // The latest camera/entities are stored already. Let the in-flight submission finish and
+      // render the newest snapshot on the next display tick rather than building an unbounded queue.
+      updateCanvasVisibility();
+      return;
+    }
+    const frameSubmitStartedAt = performance.now();
+    renderInFlight = true;
     try {
       resizeCanvas();
       const { device, context, pipeline, uniformBuffer, bindGroup } = gpu;
@@ -1481,18 +1674,33 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (generationAtSubmit !== renderGeneration || submissionId <= lastCompletedSubmissionId ||
             !enabled || !pageVisible || failed || !gpu || gpu.device !== device) return;
         lastCompletedSubmissionId = submissionId;
-        if (visibleTerrainAtSubmit) {
+        const completionMs = performance.now() - frameSubmitStartedAt;
+        // Do not promote an expensive renderer after only three technically valid frames.
+        // Benchmark the first few camera-visible terrain frames before hiding WebGL. This is
+        // deliberately conservative so weak GPUs/CPU-bound clients stay on the stable renderer.
+        if (!primaryLatched && visibleTerrainAtSubmit) {
+          prePromotionCompletionSamples++;
+          prePromotionCompletionTotalMs += completionMs;
+          if (prePromotionCompletionSamples >= 5 && prePromotionCompletionTotalMs / prePromotionCompletionSamples > 52) {
+            failed = true; ready = false; primaryLatched = false; renderGeneration++;
+            lastSubmittedFrame = 0; consecutiveValidFrames = 0;
+            lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+            initMessage = 'WebGPU was not promoted automatically because its measured startup frame cost was too high; keeping Three.js/WebGL active.';
+            updateCanvasVisibility();
+            return;
+          }
           lastVisibleChunkDrawCount = visibleChunkCountAtSubmit;
           lastVisibleVertexCount = visibleVertexCountAtSubmit;
           terrainEverValidated = true;
-          consecutiveValidFrames = Math.min(3, consecutiveValidFrames + 1);
-          if (consecutiveValidFrames >= 3) primaryLatched = true;
+          consecutiveValidFrames = Math.min(5, consecutiveValidFrames + 1);
+          if (consecutiveValidFrames >= 5) primaryLatched = true;
         }
         // Previously validated sky-only frames keep the current renderer selection. They do not
         // reset promotion when the player looks up or briefly leaves the loaded terrain window.
         if (!terrainEverValidated && !primaryLatched) consecutiveValidFrames = 0;
         lastSubmittedFrame = performance.now();
-        initMessage = `WebGPU primary latched: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere/materials + post-process active. Renderer selection is stable until explicit disable or fatal device/shader error.`;
+        sampleGpuCompletion(completionMs);
+        initMessage = `WebGPU primary latched: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere/materials + adaptive quality active. Renderer selection is stable until explicit disable or fatal device/shader error.`;
         updateCanvasVisibility();
       }).catch((error) => {
         if (generationAtSubmit !== renderGeneration || !enabled || !gpu || gpu.device !== device) return;
@@ -1500,6 +1708,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
         initMessage = `WebGPU queue completion failed; using Three.js/WebGL (${error instanceof Error ? error.message : String(error)}).`;
         updateCanvasVisibility();
+      }).finally(() => {
+        renderInFlight = false;
       });
       // This hides WebGPU automatically if its most recent completed frame becomes stale while
       // a later submission stalls; the working Three.js canvas is then immediately exposed.
@@ -1508,6 +1718,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       if (validationScopeOpen && gpu) {
         try { void gpu.device.popErrorScope().catch(() => undefined); } catch { /* Best-effort release of a failed frame scope. */ }
       }
+      renderInFlight = false;
       renderGeneration++;
       failed = true; primaryLatched = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
       initMessage = `WebGPU render failed; reverted to Three.js/WebGL (${error instanceof Error ? error.message : String(error)}).`;
@@ -1600,7 +1811,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       return text.includes('WebGPU primary latched:') ? `${text}\nThe WebGPU compatibility scene has passed visible-chunk/frame checks. Three.js is only a fatal-error/disabled fallback; the full upstream Voxolith renderer source is not bundled.` : text;
     },
     dispose: () => {
-      enabled = false; updateCanvasVisibility();
+      enabled = false; renderInFlight = false; playerDeathStartTick.clear(); updateCanvasVisibility();
       disposeGpuBuffers();
       if (gpu) { gpu.uniformBuffer.destroy?.(); gpu.device.destroy?.(); }
       gpu = null; ready = false; canvas.remove();
