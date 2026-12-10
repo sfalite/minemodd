@@ -1,3 +1,12 @@
+Moddcraft Alpha 0.1.67 (C67) — opaque plants, WebGPU terrain readiness and culling optimization
+
+- Replaced transparent world-space square plant cards with compact, opaque, textured botanical geometry in the Three.js, worker and WebGPU paths; inventory/drop icons retain their transparent sprite textures.
+- Added non-cube-aware face culling for flowers, glowcaps, lichen, dripstone, copper grates and crystal clusters; removed the duplicate opaque/alpha-textured cube pass for custom models.
+- Mapped Redwood leaves, glow lichen and torch world geometry to opaque atlas tiles while retaining cutout sprites for inventory and dropped-item icons.
+- Removed the redundant projected-AABB visibility test and temporary per-chunk bounds allocations from the WebGPU frame loop.
+- Added a camera-local chunk safety ring, a nearest-source rebuild fallback for empty frustum results, and more specific readiness messages when chunk snapshots or meshes are not available.
+- Kept atlas dimensions, nearest filtering, mipmap settings and source textures unchanged; adaptive GPU scaling continues to change render target resolution only, not texture detail.
+
 Moddcraft Alpha 0.1.66 (C66) — Three.js WebGPU fallback, block models, biome wood and performance improvements
 
 - Adds a separate Three.js `WebGPURenderer` canvas on eligible high-resource devices, with asynchronous initialization, compilation, and clean fallback to the existing WebGL scene. The older EffectComposer chain remains limited to WebGL, since it does not support `WebGPURenderer`.
