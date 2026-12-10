@@ -2744,7 +2744,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const snapshotChunks: VoxolithSnapshot['chunks'] = [];
       // Broaden the host window so an experimental WebGPU/Voxolith renderer has sufficient
       // terrain around the camera. This is only copied when a host advertises support.
-      const snapshotRadius = activeQualityTier === 0 ? 3 : activeQualityTier === 1 ? 4 : 5;
+      const snapshotRadius = isVoxolithPrimaryRenderer() ? (activeQualityTier === 0 ? 1 : activeQualityTier === 1 ? 2 : 3) : 1;
       const addSnapshotChunk = (key: string, cx: number, cz: number, base: Uint8Array): void => {
         if (Math.abs(cx - centerCx) > snapshotRadius || Math.abs(cz - centerCz) > snapshotRadius) return;
         const version = Math.round(state.chunkVersions?.[key] || 0);
@@ -2784,16 +2784,23 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         snapshotKeys.add(key);
       }
       // Guaranteed bootstrap: asynchronous mesh/cache workers must not be the only path that
-      // can provide the player's actual chunk to WebGPU. Check actual emitted snapshots instead
-      // of snapshotKeys: a key can be marked seen before validation rejects its data length.
+      // can provide the player's actual chunk to WebGPU. A correctly-sized zero-filled cache
+      // allocation is not a valid generated chunk, so validate the emitted payload itself.
       const centerKey = terrainChunkKey(centerCx, centerCz);
       const expectedChunkBytes = CHUNK * WORLD_H * CHUNK;
-      const centerSnapshotPresent = () => snapshotChunks.some((chunk) => chunk.cx === centerCx && chunk.cz === centerCz);
-      if (!centerSnapshotPresent()) {
+      const centerHasVoxel = (blocks: Uint8Array): boolean => {
+        // A generated Moddcraft chunk always contains bedrock; all-zero data means an unfinished/corrupt cache slot.
+        for (let i = 0; i < blocks.length; i++) if (blocks[i] !== 0) return true;
+        return false;
+      };
+      const centerSnapshotIndex = () => snapshotChunks.findIndex((chunk) => chunk.cx === centerCx && chunk.cz === centerCz);
+      const initialCenterIndex = centerSnapshotIndex();
+      const initialCenter = initialCenterIndex >= 0 ? snapshotChunks[initialCenterIndex] : null;
+      const centerSnapshotValid = !!initialCenter && initialCenter.blocks instanceof Uint8Array &&
+        initialCenter.blocks.length === expectedChunkBytes && centerHasVoxel(initialCenter.blocks);
+      if (!centerSnapshotValid) {
         let centerData = getChunkData(state, centerCx, centerCz);
-        // Repair a malformed in-memory cache rather than forwarding it or waiting forever.
-        // Procedural generation is deterministic, so rebuilding this single chunk is safe.
-        if (!(centerData instanceof Uint8Array) || centerData.length !== expectedChunkBytes) {
+        if (!(centerData instanceof Uint8Array) || centerData.length !== expectedChunkBytes || !centerHasVoxel(centerData)) {
           const rebuiltBase = generateTerrainChunk(state.worldSeed, centerCx, centerCz);
           baseChunkData.set(centerKey, rebuiltBase);
           const version = Math.round(state.chunkVersions?.[centerKey] || 0);
@@ -2802,18 +2809,34 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           if (signature) applyTerrainModifications(centerData, centerCx, centerCz, state.modifiedChunks);
           chunkData.set(centerKey, { blocks: centerData, version, signature });
         }
-        const centerBase = baseChunkData.get(centerKey) || centerData;
-        addSnapshotChunk(centerKey, centerCx, centerCz, centerBase);
-        // Final path uses the validated effective chunk if a stale base cache prevented the
-        // shared helper from accepting it. Always emit at least the camera chunk when valid.
-        if (!centerSnapshotPresent() && centerData instanceof Uint8Array && centerData.length === expectedChunkBytes) {
-          const centerEntry = chunkData.get(centerKey);
-          const effective = centerEntry?.blocks instanceof Uint8Array && centerEntry.blocks.length === expectedChunkBytes
-            ? centerEntry.blocks : centerData;
-          snapshotChunks.push({ cx: centerCx, cz: centerCz, blocks: effective,
-            revision: centerEntry?.version ?? Math.round(state.chunkVersions?.[centerKey] || 0),
-            editSignature: centerEntry?.signature ?? chunkEditSignature(state, centerKey) });
+        const version = Math.round(state.chunkVersions?.[centerKey] || 0);
+        const signature = chunkEditSignature(state, centerKey);
+        let centerBase = baseChunkData.get(centerKey);
+        if (!(centerBase instanceof Uint8Array) || centerBase.length !== expectedChunkBytes || !centerHasVoxel(centerBase)) {
+          // Recreate the immutable base separately so edits are still applied exactly once below.
+          centerBase = generateTerrainChunk(state.worldSeed, centerCx, centerCz);
+          baseChunkData.set(centerKey, centerBase);
+          centerData = signature ? centerBase.slice() : centerBase;
+          if (signature) applyTerrainModifications(centerData, centerCx, centerCz, state.modifiedChunks);
+          chunkData.set(centerKey, { blocks: centerData, version, signature });
         }
+        const entry = chunkData.get(centerKey);
+        let effective = entry?.blocks instanceof Uint8Array && entry.blocks.length === expectedChunkBytes && centerHasVoxel(entry.blocks)
+          ? entry.blocks : centerData;
+        if (!(effective instanceof Uint8Array) || effective.length !== expectedChunkBytes || !centerHasVoxel(effective)) {
+          effective = centerBase.slice();
+          if (signature) applyTerrainModifications(effective, centerCx, centerCz, state.modifiedChunks);
+          chunkData.set(centerKey, { blocks: effective, version, signature });
+        }
+        const existingIndex = centerSnapshotIndex();
+        const centerPayload = {
+          cx: centerCx, cz: centerCz,
+          blocks: signature ? effective.slice() : effective,
+          revision: entry?.version ?? version,
+          editSignature: entry?.signature ?? signature,
+        };
+        if (existingIndex >= 0) snapshotChunks[existingIndex] = centerPayload;
+        else snapshotChunks.push(centerPayload);
       }
       // Voxolith uses a palette-indexed voxel store; Moddcraft's stable block IDs are
       // passed directly as palette slots, with 0 reserved for air/transparent space.
@@ -3181,7 +3204,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       voxolithFrustumPlanes[offset + 2] = plane.normal.z;
       voxolithFrustumPlanes[offset + 3] = plane.constant;
     }
-    if (voxolithBridgeStatus.available) {
+    if (voxolithBridgeStatus.available || snapshotConsumerReady) {
       // Match Voxolith's documented timeOfDay phase (0 midnight, .25 sunrise, .5 noon,
       // .75 sunset) and classic-sky vocabulary. Values are linear RGB as expected by the host.
       const atmosphereAngle = (phase - 0.25) * Math.PI * 2;
