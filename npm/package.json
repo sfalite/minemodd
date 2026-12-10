@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@babylonjs/core": "9.39.0",
     "@dimforge/rapier3d-deterministic-compat": "0.21.0",
     "@pixi/3d": "0.1.0",
     "@recast-navigation/core": "0.44.0",
