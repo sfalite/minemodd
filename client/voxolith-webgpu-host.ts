@@ -433,6 +433,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let adaptiveGpuScaleCap = 1.0;
   let prePromotionCompletionSamples = 0;
   let prePromotionCompletionTotalMs = 0;
+  // A one-time startup benchmark can include shader compilation, first allocation and cache
+  // warm-up. It may lower the internal render scale, but it must never reject a renderer solely
+  // because these first frames are expensive; real device/shader failures still use fallback.
+  let startupCostAdapted = false;
   let slowGpuCompletionSamples = 0;
   let fastGpuCompletionSamples = 0;
   let lastGpuScaleChangeAt = 0;
@@ -1953,19 +1957,31 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (!primaryLatched && visibleTerrainAtSubmit) {
           prePromotionCompletionSamples++;
           prePromotionCompletionTotalMs += completionMs;
-          if (prePromotionCompletionSamples >= 5 && prePromotionCompletionTotalMs / prePromotionCompletionSamples > 52) {
-            failed = true; ready = false; primaryLatched = false; renderGeneration++;
-            lastSubmittedFrame = 0; consecutiveValidFrames = 0;
-            lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
-            initMessage = 'WebGPU was not promoted automatically because its measured startup frame cost was too high; keeping Three.js/WebGL active.';
-            updateCanvasVisibility();
-            return;
+          const startupAverageMs = prePromotionCompletionTotalMs / prePromotionCompletionSamples;
+          // Startup timings include shader/pipeline compilation, first texture uploads, and
+          // initial buffer allocation. Treat a slow first batch as a quality signal, not a fatal
+          // capability test. Drop internal resolution once, then keep validating real terrain
+          // frames; device loss and actual validation errors still fall back normally.
+          if (prePromotionCompletionSamples >= 3 && startupAverageMs > 40 && !startupCostAdapted) {
+            startupCostAdapted = true;
+            // Startup cost is a quality signal, not a promotion veto. On older integrated
+            // GPUs the old 0.10 decrement was too small (GCN/Vega was already capped at 0.42),
+            // so the game kept displaying a rejection message despite having valid terrain.
+            // Move directly to a low-cost internal scale and continue the same validated boot.
+            adaptiveGpuScaleCap = Math.min(adaptiveGpuScaleCap, 0.42);
+            adaptiveGpuScale = Math.max(0.28, Math.min(adaptiveGpuScale, 0.34));
+            lastGpuScaleChangeAt = performance.now();
+            slowGpuCompletionSamples = 0;
+            fastGpuCompletionSamples = 0;
+            resizeKey = '';
+            resizeCanvas();
+            initMessage = `WebGPU startup needed low-power rendering (${Math.round(startupAverageMs)} ms/frame including warm-up); reduced internal resolution and continuing terrain validation.`;
           }
           lastVisibleChunkDrawCount = visibleChunkCountAtSubmit;
           lastVisibleVertexCount = visibleVertexCountAtSubmit;
           terrainEverValidated = true;
-          consecutiveValidFrames = Math.min(5, consecutiveValidFrames + 1);
-          if (consecutiveValidFrames >= 5) primaryLatched = true;
+          consecutiveValidFrames = Math.min(3, consecutiveValidFrames + 1);
+          if (consecutiveValidFrames >= 3) primaryLatched = true;
         }
         // Previously validated sky-only frames keep the current renderer selection. They do not
         // reset promotion when the player looks up or briefly leaves the loaded terrain window.
@@ -2092,6 +2108,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         startupStartedAt = performance.now();
         renderFlightToken++; renderInFlight = false;
         prePromotionCompletionSamples = 0; prePromotionCompletionTotalMs = 0;
+        startupCostAdapted = false;
         adaptiveGpuScaleCap = 1.0;
         adaptiveGpuScale = Math.min(adaptiveGpuScale, 0.68);
         initMessage = 'WebGPU compatibility renderer enabled; starting a fresh adapter and camera-chunk build.';

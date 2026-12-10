@@ -673,6 +673,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   let lastShadowRefresh = 0;
+  // Three.js throttled shadows must invalidate the renderer's shadow map, not only the
+  // light's shadow object. Mark the initial map dirty so shadows appear on the first real frame.
+  const requestShadowRefresh = (): void => {
+    renderer.shadowMap.needsUpdate = true;
+    if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.needsUpdate = true;
+    lastShadowRefresh = performance.now();
+  };
+  renderer.shadowMap.needsUpdate = true;
 
   const scene = new THREE.Scene();
   const daySky = new THREE.Color(0x72b6ea);
@@ -1529,7 +1537,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     sun.shadow.normalBias = tier === 0 ? 0.035 : 0.018;
     sun.shadow.radius = tier === 0 ? 1.5 : tier === 1 ? 2.0 : 2.8;
-    sun.shadow.needsUpdate = true;
+    requestShadowRefresh();
     lastShadowUpdateBucket = -1;
     lastShadowAnchorX = Number.NaN;
     lastShadowAnchorZ = Number.NaN;
@@ -1818,9 +1826,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (oldMesh) { scene.remove(oldMesh); disposeGeometry(oldMesh.geometry); }
     if (oldWaterMesh) { scene.remove(oldWaterMesh); oldWaterMesh.geometry.dispose(); }
     if (nextMesh) {
-      // Do not invalidate the full shadow map for every chunk arrival. The throttled
-      // shadow scheduler below refreshes it in batches; this avoids one expensive shadow
-      // pass after each newly-installed chunk.
+      // The first nearby terrain must cast shadows immediately. Further chunks are batched by
+      // the scheduler, but a new visible mesh invalidates the renderer's shadow map explicitly.
+      requestShadowRefresh();
       deferRaycastIndex(nextMesh.geometry);
     }
   }
@@ -2521,7 +2529,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         entry = createAnimalMesh(event.kind);
         animalMeshes.set(event.animalId, entry);
         scene.add(entry.root);
-        sun.shadow.needsUpdate = true;
+        requestShadowRefresh();
       }
       beginAnimalDeath(entry, event, now);
     }
@@ -2535,7 +2543,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         entry = createAnimalMesh(animal.kind);
         animalMeshes.set(animal.id, entry);
         scene.add(entry.root);
-        sun.shadow.needsUpdate = true;
+        requestShadowRefresh();
       }
       let agent = animalSteering.get(animal.id);
       if (!agent) {
@@ -2617,7 +2625,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         avatar = createAvatar(id);
         avatars.set(id, avatar);
         scene.add(avatar.root);
-        sun.shadow.needsUpdate = true;
+        requestShadowRefresh();
       }
       const target = new THREE.Vector3(p.x, p.y, p.z);
       const heldIndex = Math.max(0, Math.min(8, Math.trunc(p.selected || 0)));
@@ -3156,7 +3164,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         !Number.isFinite(lastShadowAnchorX) ||
         Math.abs(camera.position.x - lastShadowAnchorX) > shadowAnchorThreshold ||
         Math.abs(camera.position.z - lastShadowAnchorZ) > shadowAnchorThreshold) {
-      sun.shadow.needsUpdate = true;
+      requestShadowRefresh();
       lastShadowUpdateBucket = shadowBucket;
       lastShadowAnchorX = camera.position.x;
       lastShadowAnchorZ = camera.position.z;
