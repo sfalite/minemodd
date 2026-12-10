@@ -1,3 +1,13 @@
+## V0.1 ALPHA.85 — Locked manual graphics, Voxolith polish and more content
+
+- Made the manual graphics controls authoritative across renderer selection, host registration and every Voxolith camera frame; graphics state is explicitly re-pushed so delayed/recreated hosts cannot silently revert shadows or post-processing.
+- Kept GPU timing and FPS out of the settings path. The selected graphics are only changed when restored from saved Settings at startup or when the player edits a control.
+- Removed hidden quality-tier scaling from the Voxolith internal resolution path; only the player's Resolution slider affects render scale. Eco no longer suppresses the player's post-processing toggle.
+- Improved WebGPU color grading, soft contact shadow strength and creature lighting while keeping the original texture files unchanged.
+- Added quartz, copper and blue-ice placeable blocks, an iron pickaxe, goat horn and frog slime, with quick recipes, inventory labels and render support.
+- Added goat and frog mob models, biome-aware spawning and drops; frogs can spawn on swamp mud/moss as well as grassy ground.
+- Texture/assets files were not changed.
+
 ## V0.1 ALPHA.84 — Voxolith graphics settings and held-item hand replacement
 
 - Routed saved manual Settings to the Voxolith/WebGPU compatibility renderer before the first match frame and replayed settings when the host initializes. Graphics no longer change from FPS/GPU timing; only the saved settings at startup or player edits alter them.

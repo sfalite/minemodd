@@ -120,6 +120,12 @@ export const PURPLE_WILDFLOWER_BLOCK = 164;
 export const GLOWCAP_BLOCK = 165;
 export const MOSSY_BRICKS_BLOCK = 166;
 export const CRACKED_STONE_BRICKS_BLOCK = 167;
+export const QUARTZ_BLOCK = 168;
+export const COPPER_BLOCK = 169;
+export const BLUE_ICE_BLOCK = 170;
+export const IRON_PICKAXE_ITEM = 171;
+export const GOAT_HORN_ITEM = 172;
+export const FROG_SLIME_ITEM = 173;
 export const SEA_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 export const LAKE_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 

@@ -1,3 +1,10 @@
+## ALPHA.85 update
+
+- Manual Settings stay authoritative in Voxolith, including after delayed host initialization or recreation; graphics are not changed from FPS or GPU timing.
+- Stronger contact shadows and restrained color grading in the WebGPU-compatible Voxolith renderer.
+- New quartz, copper, blue-ice blocks, iron pickaxe, goat horn and frog slime; goats and frogs can spawn in their matching biomes and have drops.
+- Original texture/asset files remain unchanged.
+
 Moddcraft Alpha 0.1.80 (C80) fixes the Voxolith day/night inversion. The world clock starts in daytime, while Voxolith expects phase 0 to mean midnight, so the adapter now converts the phase consistently for both world snapshots and live atmosphere frames. This keeps the sky, sun/moon directions, daylight and ground illumination aligned. No textures or assets were modified.
 
 C78 fixes the Voxolith-compatible WebGPU mob facing direction and makes the player death animation play once, disappear, then show a short white particle burst. The simulation yaw is used directly for mobs, and the death start tick is retained until respawn to prevent the animation from restarting.

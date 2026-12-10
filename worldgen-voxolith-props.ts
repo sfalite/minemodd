@@ -45,19 +45,19 @@ export function sampleVoxelProps(
 export function chooseBiomeCreature(
   biome: PropBiome,
   roll: number,
-): 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' {
+): 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' {
   const r = Math.max(0, Math.min(0.999999, roll));
   const weights: Record<string, readonly [string, number][]> = {
     forest: [['deer', .24], ['rabbit', .20], ['fox', .18], ['wolf', .12], ['pig', .10], ['sheep', .08], ['cow', .04], ['chicken', .04]],
     birch_forest: [['deer', .27], ['rabbit', .20], ['fox', .14], ['wolf', .09], ['pig', .08], ['sheep', .10], ['cow', .06], ['chicken', .06]],
     redwood_forest: [['deer', .24], ['rabbit', .17], ['fox', .19], ['wolf', .16], ['pig', .08], ['sheep', .08], ['cow', .04], ['chicken', .04]],
-    taiga: [['wolf', .22], ['fox', .18], ['deer', .18], ['rabbit', .15], ['sheep', .10], ['pig', .07], ['cow', .05], ['chicken', .05]],
-    snow: [['wolf', .22], ['fox', .20], ['rabbit', .19], ['deer', .12], ['sheep', .12], ['pig', .06], ['cow', .04], ['chicken', .05]],
-    glacier: [['wolf', .23], ['fox', .19], ['rabbit', .18], ['deer', .13], ['sheep', .12], ['pig', .05], ['cow', .04], ['chicken', .06]],
+    taiga: [['wolf', .20], ['goat', .16], ['fox', .16], ['deer', .16], ['rabbit', .13], ['sheep', .08], ['pig', .05], ['cow', .03], ['chicken', .03]],
+    snow: [['wolf', .20], ['goat', .18], ['fox', .17], ['rabbit', .17], ['deer', .10], ['sheep', .09], ['pig', .04], ['cow', .02], ['chicken', .03]],
+    glacier: [['wolf', .21], ['goat', .20], ['fox', .17], ['rabbit', .16], ['deer', .10], ['sheep', .08], ['pig', .03], ['cow', .02], ['chicken', .03]],
     meadow: [['deer', .27], ['rabbit', .20], ['sheep', .16], ['cow', .13], ['chicken', .09], ['pig', .08], ['fox', .05], ['wolf', .02]],
     flower_fields: [['deer', .25], ['rabbit', .20], ['sheep', .15], ['cow', .13], ['chicken', .12], ['pig', .08], ['fox', .05], ['wolf', .02]],
-    swamp: [['pig', .20], ['rabbit', .18], ['chicken', .16], ['fox', .12], ['cow', .10], ['sheep', .10], ['deer', .08], ['wolf', .06]],
-    tropical_forest: [['rabbit', .20], ['fox', .15], ['deer', .14], ['pig', .14], ['chicken', .13], ['cow', .10], ['sheep', .09], ['wolf', .05]],
+    swamp: [['frog', .26], ['pig', .16], ['rabbit', .15], ['chicken', .13], ['fox', .10], ['cow', .08], ['sheep', .06], ['deer', .04], ['wolf', .02]],
+    tropical_forest: [['frog', .22], ['rabbit', .17], ['fox', .13], ['deer', .12], ['pig', .12], ['chicken', .10], ['cow', .07], ['sheep', .05], ['wolf', .02]],
   };
   const entries = weights[biome] ?? [['pig', .16], ['sheep', .16], ['cow', .14], ['chicken', .14], ['rabbit', .14], ['fox', .10], ['wolf', .08], ['deer', .08]];
   let accumulated = 0;
