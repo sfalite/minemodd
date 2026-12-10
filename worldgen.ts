@@ -1,5 +1,4 @@
 /** Shared deterministic voxel terrain generation used by the sim and client renderer. */
-import FastNoiseLite from 'fastnoise-lite';
 import { sampleTectonicRelief } from './worldgen-geology.js';
 import { sampleHydraulicErosion } from './worldgen-hydraulic-erosion.js';
 import { sampleClimate } from './worldgen-climate.js';
@@ -131,12 +130,10 @@ export const LAKE_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 
 export type TerrainModifications = Record<string, Record<string, number>>;
 
-// FastNoiseLite-backed immutable noise fields. Each cached generator is configured once from
-// (world seed, scale, salt), and GetNoise is a pure coordinate sample: no random stream is advanced,
-// so rollback/replay and neighbouring chunks remain deterministic. Cache entries only store noise
-// configuration, not simulation state, and the cache is bounded for multi-room servers.
-const fastNoiseFields = new Map<string, FastNoiseLite>();
-const MAX_FAST_NOISE_FIELDS = 384;
+// Authoritative terrain uses stateless hash/value noise only. Do not import a stateful third-party
+// noise generator into the simulation module graph: the same absolute coordinates must produce
+// the same terrain during rollback, replay and cross-engine validation. FastNoiseLite remains
+// confined to client-only decorative visuals in client/visual-noise.ts.
 // Height fields are immutable for a given seed and absolute coordinate. Bounded caches matter
 // more now that tectonic/climate/erosion fields compose several noise samples per raw height.
 const rawTerrainHeightBaseCache = new Map<string, number>();
@@ -152,29 +149,9 @@ function cacheHeightSample(cache: Map<string, number>, key: string, height: numb
   }
   return height;
 }
-function deriveNoiseSeed(seed: number, scale: number, salt: number): number {
-  let h = (seed | 0) ^ Math.imul(Math.trunc(scale) | 0, 0x9e3779b1) ^ Math.imul(salt | 0, 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
-  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
-  return (h ^ (h >>> 16)) | 0;
-}
 function noise2D(seed: number, x: number, z: number, scale: number, salt: number): number {
   const safeScale = Math.max(1, Math.trunc(scale));
-  const key = `${seed | 0}:${safeScale}:${salt | 0}`;
-  let generator = fastNoiseFields.get(key);
-  if (!generator) {
-    const fieldSeed = deriveNoiseSeed(seed, safeScale, salt);
-    generator = new FastNoiseLite(fieldSeed);
-    generator.SetSeed(fieldSeed);
-    generator.SetNoiseType(FastNoiseLite.NoiseType.OpenSimplex2);
-    generator.SetFrequency(1 / safeScale);
-    fastNoiseFields.set(key, generator);
-    if (fastNoiseFields.size > MAX_FAST_NOISE_FIELDS) {
-      const oldestKey = fastNoiseFields.keys().next().value;
-      if (oldestKey !== undefined) fastNoiseFields.delete(oldestKey);
-    }
-  }
-  return generator.GetNoise(x, z);
+  return valueNoise2D(seed, x, z, safeScale, salt);
 }
 
 export function terrainChunkKey(cx: number, cz: number): string {

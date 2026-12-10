@@ -8,3 +8,5 @@ Moddcraft C74: WebGPU warm-up cost now triggers a single adaptive internal-resol
 - Not verified here: official Modd.io build, Security Check, or published multiplayer runtime.
 
 ALPHA.88: Voxolith contact shadows now sample the solid voxel surface beneath entities and refresh per frame; first-person hand/tool vertices update independently per frame to prevent camera-relative jitter. Textures unchanged. Live GPU visual validation remains pending.
+
+ALPHA.90: security/initialization hardening. Removed FastNoiseLite from the authoritative `sim.ts` → `worldgen.ts` dependency graph by restoring stateless hash/value noise. Babylon.js is now dynamically loaded only when explicitly selected so its optional module does not execute during default Three.js/Voxolith startup. Audited sim/server restricted APIs and package/config references. Official modd.io CLI/review could not run because registry DNS resolution failed; live Security Check is still unverified.

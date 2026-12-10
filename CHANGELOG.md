@@ -1,3 +1,11 @@
+## V0.1 ALPHA.90 — security-check/initialization hardening
+
+- Removed FastNoiseLite from `worldgen.ts`, which is in the authoritative simulation import graph. Terrain noise now uses a stateless seed/coordinate hash-value function; FastNoiseLite remains limited to client-only cloud decoration.
+- Made Babylon.js lazy-load on explicit selection instead of evaluating the optional engine module during the default Three.js/Voxolith startup. A load failure now leaves the Three.js canvas visible and reports a diagnostic rather than preventing the other renderers from starting.
+- Audited the simulation/server restricted API surface, simulation import graph, package manifests and lockfile, modd.io entry points, and external runtime URL references.
+- Updated the project title/version to ALPHA.90. No texture, image or audio assets were changed.
+- Validation: static source and manifest checks plus archive-integrity checks. The official modd.io CLI and platform Security Check could not be run in this environment because the npm registry DNS lookup failed; the platform-owned check still requires a real editor/CLI session.
+
 ## V0.1 ALPHA.89 — third-person smoothing, voxel shadows and Babylon.js renderer
 
 - Fixed the underlying Voxolith third-person avatar jitter: the local avatar is removed from the 30 Hz aggregate entity buffer and rendered from a dedicated, small vertex buffer updated with the same interpolated position/yaw as the camera on every submitted frame. The local avatar shadow is also built from that pose.

@@ -1,3 +1,13 @@
+## ALPHA.90 — deterministic simulation audit and optional Babylon startup
+
+### Security/initialization audit
+
+- Removed `FastNoiseLite` from `worldgen.ts`, which is imported by the authoritative `sim.ts`. Authoritative terrain now uses the project's stateless seed/coordinate hash-value noise. `fastnoise-lite` remains in `npm/` only for client-side decorative cloud variation in `client/visual-noise.ts`.
+- Made Babylon.js a lazy-loaded optional renderer: its engine module is not evaluated during the default Three.js/Voxolith startup. It loads only after Babylon.js is explicitly selected in Settings. If the optional module fails to load, Three.js stays visible and a diagnostic status is retained.
+- Audited `sim.ts`, `server.ts`, the world-generation import graph, `moddio.json`, root package metadata, `npm/package.json`, the lockfile, HTML module entry point, and third-party URL usage. No forbidden APIs were found in `sim.ts`/`server.ts`; client-only browser APIs remain guarded where storage may be unavailable.
+- The world terrain output changes because the authoritative noise backend returns to stateless value noise. Worldgen remains deterministic for the same seed and coordinates; texture, image and audio assets are not changed.
+- Static checks cannot force modd.io's platform-owned Security Check/review panel to appear. The official CLI could not be run here because `registry.npmjs.org` did not resolve, so the build/review must still be confirmed in the real modd.io editor or CLI.
+
 ## ALPHA.89 — smooth Voxolith third-person avatar, block shading and Babylon.js
 
 ### Renderer choices
