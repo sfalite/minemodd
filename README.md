@@ -1,3 +1,9 @@
+Moddcraft Alpha 0.1.69 (C69) — automatic device-aware rendering quality
+
+C69 adds silent adaptive quality profiles based on hardware hints, viewport pixel budget, live frame timing and (when active) real WebGPU queue-completion timing. It adjusts render resolution, shadow cost, view distance/fog, cloud density and expensive post-processing. Original texture sources and atlas texel resolution remain unchanged.
+
+Moddcraft Alpha 0.1.68 (C68) — WebGPU chunk snapshot delivery and bounded snapshot merging
+
 Moddcraft Alpha 0.1.67 (C67) — opaque botanical meshes, conservative WebGPU chunk culling, render-loop optimization
 
 - Keeps the validated WebGPU canvas selected during temporary chunk rebuilds and short frame-status gaps; only explicit disable or a fatal GPU/device/shader error returns to Three.js.

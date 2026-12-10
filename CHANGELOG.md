@@ -1,3 +1,17 @@
+Moddcraft Alpha 0.1.69 (C69) — automatic device-aware rendering quality
+
+- Scale internal rendering resolution according to viewport pixel count, devicePixelRatio, and eco/balanced/high tier. Texture atlas source resolution and nearest filtering are unchanged.
+- Adapt camera far plane, fog distance, chunk radius, shadow map/resampling cadence, cloud instance count, and full-screen post-processing cost to active quality tier.
+- Use real WebGPU queue-completion timings to recommend coordinated quality tiers while avoiding renderer switching.
+- Keep automatic quality changes silent; no on-screen resolution label or debug overlay is added.
+
+Moddcraft Alpha 0.1.68 (C68) — fix empty WebGPU chunk snapshot stream
+
+- Populate effective chunk cache as worker mesh results arrive, so WebGPU receives real world snapshots.
+- Snapshot producer now includes base-cache and prefetch buffers without generating missing chunks on the render thread.
+- WebGPU host merges partial snapshots, validates chunk buffer sizes, and retains nearby terrain during cache warmup rather than deleting the whole terrain window.
+- World-seed changes still clear the prior world completely; distant chunk buffers are pruned outside a bounded radius.
+
 Moddcraft Alpha 0.1.67 (C67) — opaque plants, WebGPU terrain readiness and culling optimization
 
 - Replaced transparent world-space square plant cards with compact, opaque, textured botanical geometry in the Three.js, worker and WebGPU paths; inventory/drop icons retain their transparent sprite textures.
