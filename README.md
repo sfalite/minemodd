@@ -1,3 +1,5 @@
+C71 fixes persistent snapshot starvation by separating the host snapshot-request gate from WebGPU adapter availability, forwarding initial chunks during device initialization, and checking the actual camera chunk in the emitted payload. Disabling the experimental renderer also clears stale “Waiting for world chunk snapshots” status. The underwater wall removal and low-device flat-color tile palette remain enabled; original texture assets are preserved.
+
 Moddcraft Alpha 0.1.70 (C70) — WebGPU snapshot starvation fix
 
 C70 fixes a persistent “Waiting for world chunk snapshots” state by bounding stalled IndexedDB reads and module-worker RPCs, disabling a cache that times out repeatedly, falling back to deterministic chunk generation, and prioritizing player-near snapshot warmup and using short per-chunk retry backoff so one failure cannot starve all neighbouring chunks. The WebGPU status now reports incoming/accepted/rejected chunk snapshot counts to distinguish a producer stall from malformed payloads. C69 adaptive quality behavior is retained.

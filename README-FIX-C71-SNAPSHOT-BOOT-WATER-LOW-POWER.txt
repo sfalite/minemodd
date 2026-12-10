@@ -1,0 +1,5 @@
+Moddcraft C71 — snapshot startup and low-power rendering
+
+Fixes: the renderer now forwards authoritative snapshots whenever the registered local host explicitly requests them, including while adapter/device initialization is pending. It no longer depends on the full WebGPU capability status gate to deliver the first terrain snapshot. The player chunk is verified against actual output snapshots, not just keys collected from cache enumeration, with a last-resort deterministic payload. Host disabled status no longer leaves a stale “Waiting for world chunk snapshots” message. Underwater vertical water panels are discarded by a frame-level shader option. Tier zero samples a flat color per block atlas tile while retaining original texture files and high-quality sampling for stronger devices.
+
+Limitations: a real modd.io game session and GPU shader execution were not available for validation. Automatic Voxolith-compatible renderer selection remains device-gated; use F8 or ?webgpu=1 only for manual testing. This is the local WebGPU compatibility renderer, not the full upstream Voxolith engine.

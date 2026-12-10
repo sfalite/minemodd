@@ -1,3 +1,12 @@
+## C71 — reliable snapshot bootstrap, underwater water culling, low-power textures
+
+- Snapshot forwarding now follows explicit host snapshot interest during GPU initialization instead of being blocked by the browser capability status check.
+- Camera/player chunk is guaranteed by actual emitted snapshot membership, with a last-resort deterministic chunk payload.
+- Disabling WebGPU clears stale “waiting for snapshots” status; enabled state shows an accurate initialization status.
+- Retains low-power flat-color tile palette without deleting or recompressing original textures, and discards water side panels underwater.
+
+Moddcraft Alpha 0.1.71 (C71) — reliable snapshot bootstrap, underwater water culling, and low-power flat atlas
+
 Moddcraft Alpha 0.1.70 (C70) — prevent WebGPU chunk snapshot starvation
 
 - Add a deadline to terrain module-worker requests; if a hosted editor constructs a worker but never returns its Comlink response, terminate it and use the deterministic local generator.
