@@ -1,6 +1,6 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
-import { createBabylonViewport, type BabylonFrame, type BabylonGeometryData, type BabylonTerrainChunk, type BabylonWorldState } from './babylon-renderer.js';
+import type { BabylonFrame, BabylonGeometryData, BabylonTerrainChunk, BabylonWorldState, BabylonGraphicsSettings } from './babylon-renderer.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
 import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, NormalPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
@@ -695,7 +695,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   threeWebGpuCanvas.setAttribute('aria-hidden', 'true');
   threeWebGpuCanvas.style.cssText = 'position:fixed;inset:0;display:none;width:100vw;height:100vh;pointer-events:none;z-index:2;outline:none;';
   (canvas.parentElement || document.body).insertBefore(threeWebGpuCanvas, canvas);
-  const babylonViewport = createBabylonViewport(canvas);
+  // Babylon is optional. Keep its engine module out of the default startup path so a failure
+  // while loading this experimental renderer cannot prevent Three.js/Voxolith from booting.
+  type BabylonViewport = ReturnType<typeof import('./babylon-renderer.js').createBabylonViewport>;
+  let babylonViewport: BabylonViewport | null = null;
+  let babylonImportPromise: Promise<void> | null = null;
+  let babylonImportError: string | null = null;
+  let babylonAtlasSource: HTMLCanvasElement | null = null;
+  let rendererDestroyed = false;
+  const babylonGraphicsSettingsState: BabylonGraphicsSettings = {
+    qualityTier: activeQualityTier,
+    resolutionScale: manualResolutionScale,
+    shadows: manualShadowsEnabled,
+    reflections: manualReflectionsEnabled,
+    textures: manualTexturesEnabled,
+    postProcessing: manualPostProcessingEnabled,
+  };
   // Babylon reuses Three.js's generated chunk attributes. Cache converted color attributes so
   // an active Babylon renderer doesn't rebuild RGBA color buffers every display frame.
   const babylonGeometryDataCache = new WeakMap<THREE.BufferGeometry, BabylonGeometryData>();
@@ -725,15 +740,38 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       baseCanvasOpacityState = baseOpacity;
     }
   };
+  function ensureBabylonViewport(): void {
+    if (babylonViewport || babylonImportPromise || rendererDestroyed) return;
+    babylonImportError = null;
+    babylonImportPromise = import('./babylon-renderer.js')
+      .then(({ createBabylonViewport }) => {
+        if (rendererDestroyed) return;
+        const viewport = createBabylonViewport(canvas);
+        babylonViewport = viewport;
+        if (babylonAtlasSource) viewport.setTextureAtlas(babylonAtlasSource);
+        viewport.setGraphicsSettings({ ...babylonGraphicsSettingsState });
+        viewport.setEnabled(rendererMode === 'babylonjs');
+      })
+      .catch((error: unknown) => {
+        babylonImportError = error instanceof Error ? error.message : String(error);
+        console.error('Moddcraft: Babylon.js could not load; the existing Three.js renderer remains available.', error);
+      })
+      .finally(() => { babylonImportPromise = null; });
+  }
   function setRendererMode(mode: RendererMode): void {
     rendererMode = mode;
-    // A dedicated WebGL2 context is initialized only when Babylon is explicitly selected.
-    // Switching modes never changes the player's selection automatically.
-    babylonViewport.setEnabled(mode === 'babylonjs');
+    // Load Babylon only after the player explicitly selects it. Keep renderer choice manual.
+    if (mode === 'babylonjs') ensureBabylonViewport();
+    babylonViewport?.setEnabled(mode === 'babylonjs');
     setThreeWebGpuCanvasVisible(false, false);
   }
 
-  function getBabylonStatus(): string { return babylonViewport.getStatus(); }
+  function getBabylonStatus(): string {
+    if (babylonViewport) return babylonViewport.getStatus();
+    if (babylonImportError) return `Babylon.js failed to load; Three.js fallback is active. ${babylonImportError}`;
+    if (babylonImportPromise) return 'Loading Babylon.js renderer module…';
+    return 'Babylon.js is not loaded yet. Select it in Settings to initialize it.';
+  }
   // Real directional shadows are updated in small time/position batches below instead of
   // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
   renderer.shadowMap.enabled = activeQualityTier > 0;
@@ -1058,7 +1096,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const blockAtlasCanvas = createBlockAtlasCanvas();
   const flatBlockAtlasCanvas = createFlatColorCanvas(blockAtlasCanvas, 8, 22);
   setVoxolithTextureAtlas(blockAtlasCanvas);
-  babylonViewport.setTextureAtlas(blockAtlasCanvas);
+  babylonAtlasSource = blockAtlasCanvas;
+  babylonViewport?.setTextureAtlas(blockAtlasCanvas);
   const blockAtlasTexture = new THREE.CanvasTexture(blockAtlasCanvas);
   const flatBlockAtlasTexture = new THREE.CanvasTexture(flatBlockAtlasCanvas);
   blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
@@ -3371,7 +3410,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       voxolithFrustumPlanes[offset + 2] = plane.normal.z;
       voxolithFrustumPlanes[offset + 3] = plane.constant;
     }
-    if (voxolithBridgeStatus.available || snapshotConsumerReady || rendererMode === 'babylonjs') {
+    if (voxolithBridgeStatus.available || snapshotConsumerReady || (rendererMode === 'babylonjs' && babylonViewport !== null)) {
       // Convert Moddcraft's phase (0 noon, .25 sunset, .5 midnight, .75 sunrise) to
       // Voxolith's expected timeOfDay convention before calculating the sun/moon arc.
       // This keeps sky, celestial direction and surface lighting in the same phase.
@@ -3442,7 +3481,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         handHurt: localHurt,
       };
       setVoxolithCameraFrame(voxolithFrame);
-      if (rendererMode === 'babylonjs') {
+      if (rendererMode === 'babylonjs' && babylonViewport) {
         babylonViewport.setFrame(voxolithFrame as unknown as BabylonFrame);
         const babylonChunks: BabylonTerrainChunk[] = [];
         const centerCx = Math.floor(visualX / CHUNK), centerCz = Math.floor(visualZ / CHUNK);
@@ -3524,7 +3563,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
     }
     if (rendererMode === 'babylonjs') {
-      const babylonReady = babylonViewport.isReady();
+      const babylonReady = babylonViewport?.isReady() ?? false;
       setThreeWebGpuCanvasVisible(false, babylonReady);
       if (!babylonReady) renderAdaptiveFallbackFrame(dt);
       return;
@@ -3623,7 +3662,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     disposeLocalNavigation();
     composer.dispose();
     try { threeWebGpuRenderer?.dispose?.(); } catch { /* best-effort cleanup */ }
-    babylonViewport.dispose();
+    rendererDestroyed = true;
+    babylonViewport?.dispose();
     threeWebGpuRenderer = null;
     threeWebGpuReady = false;
     setThreeWebGpuCanvasVisible(false);
@@ -3685,7 +3725,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
     // Keep the WebGPU/Voxolith compatibility renderer on the exact same manual settings.
     // The bridge stores these values before a match starts and replays them if the host initializes later.
-    babylonViewport.setGraphicsSettings({
+    babylonGraphicsSettingsState.qualityTier = activeQualityTier;
+    babylonGraphicsSettingsState.resolutionScale = manualResolutionScale;
+    babylonGraphicsSettingsState.shadows = manualShadowsEnabled;
+    babylonGraphicsSettingsState.reflections = manualReflectionsEnabled;
+    babylonGraphicsSettingsState.textures = manualTexturesEnabled;
+    babylonGraphicsSettingsState.postProcessing = manualPostProcessingEnabled;
+    babylonViewport?.setGraphicsSettings({
       qualityTier: activeQualityTier,
       resolutionScale: manualResolutionScale,
       shadows: manualShadowsEnabled,
