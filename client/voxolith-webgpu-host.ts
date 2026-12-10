@@ -83,6 +83,7 @@ struct VertexOut {
   // faces so the water does not form opaque blue wall panels around the player. Top/bottom
   // surfaces and the surrounding terrain remain visible.
   let isWaterSide = materialFlags > 2.15 && materialFlags < 2.35;
+  let isOpaqueVoxelFace = materialFlags > 3.5 && materialFlags < 4.5;
   if (frame.renderOptions.y > 0.5 && isWaterSide) { discard; }
   // Very weak devices use a 1-pixel-per-tile color palette instead of sampling the full pixel-art
   // atlas. The original atlas remains untouched for inventory and stronger quality tiers.
@@ -90,10 +91,18 @@ struct VertexOut {
   var atlasTexel = vec4<f32>(0.52, 0.52, 0.52, 1.0);
   if (frame.renderOptions.x > 0.5) {
     atlasTexel = textureSampleLevel(blockAtlas, blockSampler, safeUv, 0.0);
-    // Transparent cutout textures are only used in detailed mode; low mode uses flat colors.
-    if (uv.x >= 0.0 && atlasTexel.a < 0.12) { discard; }
+    // Full voxel faces must be watertight even if an atlas texel accidentally carries alpha.
+    // Cutout remains enabled for small sprites and view-model items, but never punches holes
+    // through a full cube wall. Transparent texels on solid faces are composited over the
+    // opaque per-tile representative from flatAtlas instead of discarding the fragment.
+    if (uv.x >= 0.0 && !isOpaqueVoxelFace && atlasTexel.a < 0.12) { discard; }
+    if (uv.x >= 0.0 && isOpaqueVoxelFace) {
+      let tileBase = textureSampleLevel(flatAtlas, blockSampler, safeUv, 0.0);
+      atlasTexel = vec4<f32>(mix(tileBase.rgb, atlasTexel.rgb, clamp(atlasTexel.a, 0.0, 1.0)), 1.0);
+    }
   } else {
     atlasTexel = textureSampleLevel(flatAtlas, blockSampler, safeUv, 0.0);
+    if (uv.x >= 0.0 && isOpaqueVoxelFace) { atlasTexel.a = 1.0; }
   }
   let sampledAtlas = atlasTexel.rgb;
 
@@ -427,9 +436,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   // multiple complete scene uploads while the GPU was behind, causing growing input/render lag.
   let renderInFlight = false;
   let renderFlightToken = 0;
-  // Start near native resolution and adapt downward only after sustained slow queue
-  // completions; shader compilation and buffer warm-up do not permanently blur the image.
-  let adaptiveGpuScale = 0.82;
+  // Preserve native display resolution by default. Adaptive scaling is an emergency measure
+  // reserved for severe, sustained GPU queue stalls, not ordinary fluctuations around 50 FPS.
+  let adaptiveGpuScale = 1.0;
   let adaptiveGpuScaleCap = 1.0;
   let prePromotionCompletionSamples = 0;
   // Startup timings include shader compilation and buffer allocation, so they are not used
@@ -731,12 +740,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           const info = adapter.info;
           if (info) adapterSummary = [info.description, info.vendor, info.architecture].filter(Boolean).join(' / ') || adapterSummary;
         } catch { /* Adapter information is optional and may be privacy-restricted. */ }
-        // The Vega 11 / integrated-GPU path starts with good image clarity. Sustained
-        // queue-completion timings can lower it gradually if the real workload is too heavy.
-        if (/gcn[- ]?[0-5]|vega|integrated|radeon graphics/i.test(adapterSummary)) {
-          adaptiveGpuScaleCap = 0.86;
-          adaptiveGpuScale = Math.min(adaptiveGpuScale, adaptiveGpuScaleCap);
-        }
+        // Adapter labels are not reliable enough to downscale the image up front. Start at
+        // the requested display resolution on every adapter; measured severe stalls can adapt it.
+        adaptiveGpuScaleCap = 1.0;
+        adaptiveGpuScale = 1.0;
         initMessage = `WebGPU is ready (${adapterSummary}). Building the first camera-near voxel chunk.`;
         resizeCanvas();
         // First chunk is built directly as a small bootstrap operation. requestIdleCallback is
@@ -826,17 +833,20 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function sampleGpuCompletion(completionMs: number): void {
     const now = performance.now();
-    if (completionMs > 38) { slowGpuCompletionSamples++; fastGpuCompletionSamples = 0; }
-    else if (completionMs < 18) { fastGpuCompletionSamples++; slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); }
+    // 50 FPS is not a reason to degrade the image. Only count very slow completed GPU work
+    // (about 16 FPS or worse) and require a long run of samples before changing resolution.
+    if (completionMs > 60) { slowGpuCompletionSamples++; fastGpuCompletionSamples = 0; }
+    else if (completionMs < 24) { fastGpuCompletionSamples++; slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); }
     else { slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); fastGpuCompletionSamples = Math.max(0, fastGpuCompletionSamples - 2); }
-    if (now - lastGpuScaleChangeAt < 2200) return;
-    if (slowGpuCompletionSamples >= 3 && adaptiveGpuScale > 0.42) {
-      adaptiveGpuScale = Math.max(0.42, adaptiveGpuScale - 0.08);
+    if (now - lastGpuScaleChangeAt < 8000) return;
+    if (slowGpuCompletionSamples >= 10 && adaptiveGpuScale > 0.60) {
+      adaptiveGpuScale = Math.max(0.60, adaptiveGpuScale - 0.04);
       slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
-      initMessage = 'WebGPU is adapting graphics quality to keep frame pacing stable.';
-    } else if (fastGpuCompletionSamples >= 24 && adaptiveGpuScale < 1.0 && now - lastGpuScaleChangeAt > 7000) {
-      adaptiveGpuScale = Math.min(adaptiveGpuScaleCap, 1.0, adaptiveGpuScale + 0.04);
+      initMessage = 'WebGPU is lowering internal resolution after sustained severe GPU stalls.';
+    } else if (fastGpuCompletionSamples >= 90 && adaptiveGpuScale < adaptiveGpuScaleCap && now - lastGpuScaleChangeAt > 15000) {
+      adaptiveGpuScale = Math.min(adaptiveGpuScaleCap, 1.0, adaptiveGpuScale + 0.02);
       slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
+      initMessage = 'WebGPU restored internal resolution after sustained smooth frames.';
     }
   }
 
@@ -873,18 +883,49 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       // removes per-pixel texture detail on very weak devices without touching source assets.
       const flatCanvas = document.createElement('canvas');
       flatCanvas.width = 8; flatCanvas.height = 21;
-      const flatContext = flatCanvas.getContext('2d');
+      const flatContext = flatCanvas.getContext('2d', { willReadFrequently: true });
       if (flatContext) {
         flatContext.imageSmoothingEnabled = true;
         const tileWidth = width / 8, tileHeight = height / 21;
+        // Read only the derived local canvas once to build an opaque representative color for
+        // each tile. Transparent source pixels are filled from the average visible tile color.
+        // The original atlas stays untouched and is still used for detailed rendering.
+        let atlasPixels: Uint8ClampedArray | null = null;
+        try {
+          const sampleCanvas = document.createElement('canvas');
+          sampleCanvas.width = width; sampleCanvas.height = height;
+          const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
+          if (sampleContext) {
+            sampleContext.drawImage(anySource, 0, 0, width, height);
+            atlasPixels = sampleContext.getImageData(0, 0, width, height).data;
+          }
+        } catch { atlasPixels = null; }
         for (let row = 0; row < 21; row++) {
           for (let col = 0; col < 8; col++) {
+            const tileX0 = Math.floor(col * tileWidth), tileY0 = Math.floor(row * tileHeight);
+            const tileX1 = Math.min(width, Math.ceil((col + 1) * tileWidth));
+            const tileY1 = Math.min(height, Math.ceil((row + 1) * tileHeight));
+            let red = 0, green = 0, blue = 0, count = 0;
+            if (atlasPixels) {
+              const stepX = Math.max(1, Math.floor(tileWidth / 16));
+              const stepY = Math.max(1, Math.floor(tileHeight / 16));
+              for (let py = tileY0; py < tileY1; py += stepY) for (let px = tileX0; px < tileX1; px += stepX) {
+                const offset = (py * width + px) * 4;
+                if (atlasPixels[offset + 3] < 96) continue;
+                red += atlasPixels[offset]; green += atlasPixels[offset + 1]; blue += atlasPixels[offset + 2]; count++;
+              }
+            }
+            const base = count ? `rgb(${Math.round(red / count)},${Math.round(green / count)},${Math.round(blue / count)})` : 'rgb(112,112,112)';
+            flatContext.fillStyle = base;
+            flatContext.fillRect(col, row, 1, 1);
             const sx = col * tileWidth + tileWidth * 0.12;
             const sy = row * tileHeight + tileHeight * 0.12;
+            // Source-over onto the opaque sample ensures the fallback palette never inherits
+            // transparent pixels from cutout sprites.
             flatContext.drawImage(anySource, sx, sy, tileWidth * 0.76, tileHeight * 0.76, col, row, 1, 1);
           }
         }
-        nextFlatTexture = gpu.device.createTexture({ label: 'Moddcraft low-device flat tile palette', size: { width: 8, height: 21, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 });
+        nextFlatTexture = gpu.device.createTexture({ label: 'Moddcraft opaque per-tile fallback palette', size: { width: 8, height: 21, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 });
         gpu.device.queue.copyExternalImageToTexture({ source: flatCanvas }, { texture: nextFlatTexture }, { width: 8, height: 21, depthOrArrayLayers: 1 });
       }
       const oldTexture = gpu.atlasTexture;
@@ -1112,7 +1153,21 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           appendBox(values, [rightX, player.y + 1.00 - 0.55 * eased, rightZ], [0.17, 0.60, 0.19], deadYaw, red, null, 1.20 * eased * fade);
           appendBox(values, [leftLegX, player.y + 0.30 - 0.15 * eased, leftLegZ], [0.19, 0.58, 0.21], deadYaw, [0.24, 0.12, 0.15], null, -0.92 * eased);
           appendBox(values, [rightLegX, player.y + 0.30 - 0.15 * eased, rightLegZ], [0.19, 0.58, 0.21], deadYaw, [0.24, 0.12, 0.15], null, -0.92 * eased);
-        } else playerDeathStartTick.delete(player.id);
+        } else if (elapsed <= 46) {
+          // One deterministic white pixel burst after the body vanishes. Keep the original
+          // death-start tick while dead so the fall cannot restart every 31 render ticks.
+          const particleAge = elapsed - 30;
+          const fade = Math.max(0.12, 1 - particleAge / 16);
+          for (let i = 0; i < 14; i++) {
+            const angle = hash01((player.id.length + 1) * 97 + i * 31) * Math.PI * 2;
+            const speed = 0.16 + hash01(i * 19 + player.id.length * 7) * 0.44;
+            const rise = hash01(i * 23 + player.id.length * 13) * 0.75;
+            const radius = speed * particleAge * 0.035;
+            const size = 0.045 * fade;
+            appendBox(values, [player.x + Math.cos(angle) * radius, player.y + 0.55 + rise + particleAge * 0.018, player.z + Math.sin(angle) * radius], [size, size, size], 0, [fade, fade, fade]);
+          }
+        }
+        // Do not delete playerDeathStartTick here: dead players stay hidden until respawn.
         continue;
       } else {
         playerDeathStartTick.delete(player.id);
@@ -1194,7 +1249,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const small = animal.kind === 'chicken' || animal.kind === 'rabbit';
       const bodySize: [number, number, number] = small ? [0.42, 0.34, 0.50] : [0.64, 0.52, 0.82];
       const headSize: [number, number, number] = small ? [0.25, 0.24, 0.25] : [0.34, 0.34, 0.34];
-      const yaw = -(animal.yaw || 0);
+      const yaw = animal.yaw || 0; // Simulation yaw already matches the mob meshes' local -Z forward axis; do not invert it.
       const speedFactor = Math.min(1, Math.max(0, Math.abs(animal.speed || 0) * 2.0));
       const stride = Math.sin(renderTick * 0.48 + animal.id * 1.73) * 0.13 * speedFactor;
       const front = rotateLocalOffset(animal.x, animal.z, 0, -bodySize[2] * 0.53, yaw);
@@ -1473,7 +1528,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           const currentWaterFill = waterFillForId(id);
           const isLava = id === 88 || id === 89;
           const isEmissive = id === 45 || id === 77 || id === 151 || id === 159;
-          const materialFlags = currentIsWater ? 2 : isLava ? 3 : isEmissive ? 1 : 0;
+          const materialFlags = currentIsWater ? 2 : isLava ? 3 : isEmissive ? 1 : 4;
           const tint: [number, number, number] = currentIsWater ? [0.53, 0.78, 1.0] : isLava ? [1.0, 0.64, 0.36] : [1, 1, 1];
           if (id === 96) {
             // Bamboo remains a narrow plant in the WebGPU scene, not a solid cube.
@@ -1595,7 +1650,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const points = topFace.p.map((point) => [startX + x + point[0], y + (isWaterBlockId(id) ? fill : point[1]), startZ + z + point[2]] as const);
         const tint: [number, number, number] = isWaterBlockId(id) ? [0.53, 0.78, 1.0] : [1, 1, 1];
         const tile = tileForBlock(id, 2);
-        for (const corner of TRIANGLE_CORNERS) pushVertex(values, points[corner], atlasUvForFace(tile, topFace.p[corner], 2), tint);
+        const topMaterialFlags = isWaterBlockId(id) ? 2 : id === 88 || id === 89 ? 3 : [45, 77, 151, 159].includes(id) ? 1 : 4;
+        for (const corner of TRIANGLE_CORNERS) pushVertex(values, points[corner], atlasUvForFace(tile, topFace.p[corner], 2), tint, topMaterialFlags);
         break;
       }
     }
@@ -2089,7 +2145,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         renderFlightToken++; renderInFlight = false;
         prePromotionCompletionSamples = 0;
         adaptiveGpuScaleCap = 1.0;
-        adaptiveGpuScale = 0.82;
+        adaptiveGpuScale = 1.0;
         initMessage = 'WebGPU compatibility renderer enabled; starting a fresh adapter and camera-chunk build.';
         // Always make Tentar WebGPU novamente a real restart, even if the previous attempt
         // was stuck (rather than formally failed) after adapter creation or during chunk building.
@@ -2167,8 +2223,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       if (!enabled || failed || !gpu || prePromotionCompletionSamples < 5) return null;
       // Keep the full visual tier while the render scale is healthy; do not turn a
       // normal 0.82 adaptive scale into an automatic shadow/view-distance downgrade.
-      if (adaptiveGpuScale <= 0.62) return 0;
-      if (adaptiveGpuScale <= 0.76) return 1;
+      if (adaptiveGpuScale <= 0.60) return 0;
+      if (adaptiveGpuScale <= 0.68) return 1;
       return 2;
     },
     dispose: () => {

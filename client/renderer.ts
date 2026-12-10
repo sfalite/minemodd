@@ -1578,10 +1578,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     qualitySampleFrames++;
     if (qualitySampleSeconds < 3.0) return;
     const fps = qualitySampleFrames / qualitySampleSeconds;
-    if (fps < 38) {
+    if (fps < 28) {
+      // Do not reduce visuals for ordinary 40–55 FPS variation. Degrade only in severe,
+      // persistent slowdowns after the longer hysteresis window below.
       lowFpsSeconds += qualitySampleSeconds;
       highFpsSeconds = 0;
-    } else if (fps > 57) {
+    } else if (fps > 62) {
       highFpsSeconds += qualitySampleSeconds;
       lowFpsSeconds = Math.max(0, lowFpsSeconds - qualitySampleSeconds * 0.6);
     } else {
@@ -1590,17 +1592,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     const now = performance.now();
     const gpuRecommendedTier = getVoxolithSuggestedQualityTier();
-    if (gpuRecommendedTier !== null && gpuRecommendedTier < activeQualityTier && now - lastQualityChangeAt >= 2_500) {
+    if (gpuRecommendedTier !== null && gpuRecommendedTier < activeQualityTier && now - lastQualityChangeAt >= 12_000) {
       // Actual queue-completion measurements are more representative than CPU frame callbacks
       // when WebGPU is primary, because submissions are asynchronous.
       applyQualityTier(gpuRecommendedTier);
       lastQualityChangeAt = now;
       lowFpsSeconds = 0; highFpsSeconds = 0;
-    } else if (now - lastQualityChangeAt >= 5.0 * 1000 && lowFpsSeconds >= 4.0 && activeQualityTier > 0) {
+    } else if (now - lastQualityChangeAt >= 12.0 * 1000 && lowFpsSeconds >= 8.0 && activeQualityTier > 0) {
       applyQualityTier(activeQualityTier - 1);
       lastQualityChangeAt = now;
       lowFpsSeconds = 0; highFpsSeconds = 0;
-    } else if (now - lastQualityChangeAt >= 10.0 * 1000 && highFpsSeconds >= 12.0 && activeQualityTier < maxQualityTier &&
+    } else if (now - lastQualityChangeAt >= 15.0 * 1000 && highFpsSeconds >= 20.0 && activeQualityTier < maxQualityTier &&
         (gpuRecommendedTier === null || gpuRecommendedTier >= activeQualityTier + 1)) {
       applyQualityTier(activeQualityTier + 1);
       lastQualityChangeAt = now;
