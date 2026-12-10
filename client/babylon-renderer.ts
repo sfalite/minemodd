@@ -3,11 +3,23 @@
  * Reuses the game's already-built voxel chunk geometry and original block atlas so that
  * renderer changes do not regenerate terrain or replace the game's textures.
  */
-import {
-  Engine, Scene, FreeCamera, Vector3, Color3, Color4,
-  HemisphericLight, DirectionalLight, PBRMaterial, DynamicTexture, Texture,
-  Mesh, MeshBuilder, TransformNode, ShadowGenerator, VertexData, ImageProcessingConfiguration, DefaultRenderingPipeline,
-} from '@babylonjs/core';
+import { Engine } from '@babylonjs/core/Engines/engine';
+import { Scene } from '@babylonjs/core/scene';
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
+import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { MeshBuilder } from '@babylonjs/core/Meshes/Builders/meshBuilder';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
+import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
+import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline';
 
 export type BabylonGeometryData = {
   positions: Float32Array;
