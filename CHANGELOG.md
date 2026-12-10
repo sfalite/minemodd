@@ -1,3 +1,12 @@
+## C76 — performance pass without texture changes
+
+- Removed redundant WebGPU scene-geometry uploads while a prior frame is still in flight; the newest camera frame is kept for the next available submission.
+- Dynamic entity snapshots are limited to 30 updates per second while camera/frustum uniforms remain current. When the WebGPU full-scene renderer is primary, the duplicate hidden Three.js entity/particle simulations are skipped.
+- Cached deterministic rain-drop offsets per world seed, skipped the hidden Three.js rain field under WebGPU, and staggered terrain collision checks on the WebGL fallback.
+- Throttled stable-world chunk maintenance to an 80 ms cadence and block-target raycasts to 30 Hz while preserving the existing SSAO settings.
+- Fixed compounded WebGPU resolution scaling: it now receives the display pixel ratio rather than Three.js's already-budgeted ratio. Starts at 0.82 scale and adapts gradually from real queue timing; the detailed block atlas remains enabled after upload.
+- Preserved `client/textures.ts` and all files in `assets/` byte-for-byte. No live modd.io session or physical Vega 11 benchmark was available, so in-game FPS still needs to be measured after import.
+
 ## C75 — low-power WebGPU promotion, terrain smoothing and immediate shadows
 
 - Removed the startup-cost rejection path from automatic promotion: expensive warm-up frames now lower the internal render scale decisively and continue validation. Promotion still requires valid terrain frames; real device loss, shader compilation and validation failures continue to use Three.js/WebGL.
