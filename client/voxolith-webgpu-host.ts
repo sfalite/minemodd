@@ -695,7 +695,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function resizeCanvas(): void {
     if (!gpu || !frame) return;
-    const dpr = Math.max(0.5, Math.min(frame.pixelRatio || 1, 1.25) * adaptiveGpuScale);
+    const tierCap = frame.qualityTier === 0 ? 1.0 : frame.qualityTier === 1 ? 1.25 : 1.5;
+    const dpr = Math.max(0.5, Math.min(frame.pixelRatio || 1, tierCap, 1.25) * adaptiveGpuScale);
     const width = Math.max(1, Math.floor(frame.viewportWidth * dpr));
     const height = Math.max(1, Math.floor(frame.viewportHeight * dpr));
     const key = `${width}x${height}`;
@@ -731,8 +732,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     else if (completionMs < 18) { fastGpuCompletionSamples++; slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); }
     else { slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); fastGpuCompletionSamples = Math.max(0, fastGpuCompletionSamples - 2); }
     if (now - lastGpuScaleChangeAt < 2200) return;
-    if (slowGpuCompletionSamples >= 4 && adaptiveGpuScale > 0.56) {
-      adaptiveGpuScale = Math.max(0.56, adaptiveGpuScale - 0.08);
+    if (slowGpuCompletionSamples >= 4 && adaptiveGpuScale > 0.44) {
+      adaptiveGpuScale = Math.max(0.44, adaptiveGpuScale - 0.10);
       slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
       initMessage = 'WebGPU is adapting graphics quality to keep frame pacing stable.';
     } else if (fastGpuCompletionSamples >= 24 && adaptiveGpuScale < 1.0 && now - lastGpuScaleChangeAt > 7000) {
@@ -1771,7 +1772,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
   }
 
-  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setMiningTexture: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; setEntities: (entities: VoxolithEntitySnapshot) => void; isRendering: () => boolean; isPrimaryRenderer: () => boolean; getStatus: () => string } = {
+  const host: VoxolithHost & { setEnabled: (enabled: boolean) => void; setVisible: (visible: boolean) => void; setFrame: (frame: VoxolithCameraFrame) => void; setTextureAtlas: (source: CanvasImageSource) => void; setMiningTexture: (source: CanvasImageSource) => void; setClouds: (clouds: Float32Array) => void; setEntities: (entities: VoxolithEntitySnapshot) => void; isRendering: () => boolean; isPrimaryRenderer: () => boolean; getStatus: () => string; getSuggestedQualityTier: () => number | null } = {
     protocolVersion: 2,
     // Availability means the host can accept frame/snapshot data while initialization is
     // pending. Requiring `ready` here starved the renderer of initial chunks and camera frames
@@ -1781,18 +1782,31 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     consumeSnapshot: (next) => {
       if (!enabled || failed) return;
       if (snapshot && snapshot.seed !== next.seed) {
+        // World replacement is authoritative: the previous world must not leak into the new one.
         for (const entry of gpuChunks.values()) entry.vertexBuffer?.destroy?.();
         gpuChunks.clear(); chunkMap.clear(); dirtyQueue.length = 0; dirtySet.clear();
         lastSubmittedFrame = 0; consecutiveValidFrames = 0; lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
         primaryLatched = false; terrainEverValidated = false;
       }
-      snapshot = next;
       if (next.entities) currentEntities = next.entities;
       const incoming = new Map<string, ChunkRecord>();
-      for (const chunk of next.chunks) incoming.set(chunkKey(chunk.cx, chunk.cz), chunk);
+      for (const chunk of next.chunks) {
+        if (chunk.blocks && chunk.blocks.length === next.chunkSize * next.worldHeight * next.chunkSize) {
+          incoming.set(chunkKey(chunk.cx, chunk.cz), chunk);
+        }
+      }
+      const focusCx = Math.floor(next.focus.x / Math.max(1, next.chunkSize));
+      const focusCz = Math.floor(next.focus.z / Math.max(1, next.chunkSize));
+      const retainedRadius = 6; // Keep a small cache halo while partial/late chunk snapshots arrive.
       const changed: Array<[number, number]> = [];
+      // Snapshots may be partial while the mesh worker warms the camera neighbourhood. Do not
+      // interpret an omitted chunk as air: retain it until it leaves the bounded camera halo.
+      // This prevents the receiver from continually deleting/rebuilding terrain as caches fill.
       for (const [key, previous] of chunkMap) {
-        if (!incoming.has(key)) { chunkMap.delete(key); gpuChunks.get(key)?.vertexBuffer?.destroy?.(); gpuChunks.delete(key); changed.push([previous.cx, previous.cz]); }
+        if (incoming.has(key)) continue;
+        if (Math.max(Math.abs(previous.cx - focusCx), Math.abs(previous.cz - focusCz)) > retainedRadius) {
+          chunkMap.delete(key); gpuChunks.get(key)?.vertexBuffer?.destroy?.(); gpuChunks.delete(key); changed.push([previous.cx, previous.cz]);
+        }
       }
       for (const [key, chunk] of incoming) {
         const previous = chunkMap.get(key);
@@ -1800,6 +1814,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           chunkMap.set(key, chunk); changed.push([chunk.cx, chunk.cz]);
         }
       }
+      // Rendering and mesh builders rely on snapshot metadata; retain a coherent snapshot with
+      // the merged, bounded chunk window rather than the transient partial incoming list.
+      snapshot = { ...next, chunks: Array.from(chunkMap.values()) };
       // Faces at chunk borders depend on the neighbours. Remesh adjacent chunks whenever
       // a chunk arrives, disappears, or receives edits, preventing transient seams.
       for (const [cx, cz] of changed) markWithNeighbours(cx, cz);
@@ -1854,6 +1871,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     getStatus: () => {
       const text = initMessage;
       return text.includes('WebGPU primary latched:') ? `${text}\nThe WebGPU compatibility scene has passed visible-chunk/frame checks. Three.js is only a fatal-error/disabled fallback; the full upstream Voxolith renderer source is not bundled.` : text;
+    },
+    getSuggestedQualityTier: () => {
+      // Never recommend a tier until the real queue-completion sampler has collected enough
+      // visible terrain frames. Renderer quality changes are driven by GPU timing, not guesses.
+      if (!enabled || failed || !gpu || prePromotionCompletionSamples < 5) return null;
+      if (adaptiveGpuScale <= 0.70) return 0;
+      if (adaptiveGpuScale <= 0.90) return 1;
+      return 2;
     },
     dispose: () => {
       enabled = false; renderInFlight = false; playerDeathStartTick.clear(); updateCanvasVisibility();

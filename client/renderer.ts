@@ -10,7 +10,7 @@ import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
 import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
 import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
-import { getVoxolithBridgeStatus, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
+import { getVoxolithBridgeStatus, getVoxolithSuggestedQualityTier, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -608,8 +608,25 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const hardwareThreads = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
   const deviceMemory = typeof navigator !== 'undefined' ? ((navigator as Navigator & { deviceMemory?: number }).deviceMemory || 4) : 4;
   const cssPixels = Math.max(1, window.innerWidth) * Math.max(1, window.innerHeight);
-  const maxQualityTier = !coarsePointer && hardwareThreads >= 8 && deviceMemory >= 8 ? 2 : 1;
-  const initialQualityTier = (coarsePointer || hardwareThreads <= 4 || deviceMemory <= 3) ? 0 : (maxQualityTier === 2 && cssPixels <= 3_800_000 ? 2 : 1);
+  const connectionHints = (navigator as Navigator & { connection?: { effectiveType?: string; saveData?: boolean } }).connection;
+  const constrainedMode = connectionHints?.saveData === true || connectionHints?.effectiveType === 'slow-2g' || connectionHints?.effectiveType === '2g';
+  // Hardware data picks a conservative starting point; live frame/GPU timings may lower it
+  // immediately and raise it slowly after stable performance. Quality changes never resample
+  // source texture atlases, so texel detail remains intact.
+  const maxQualityTier = !coarsePointer && !constrainedMode && hardwareThreads >= 8 && deviceMemory >= 8 ? 2 : 1;
+  const initialQualityTier = (coarsePointer || constrainedMode || hardwareThreads <= 4 || deviceMemory <= 3)
+    ? 0 : (maxQualityTier === 2 && cssPixels <= 3_800_000 ? 2 : 1);
+  const pixelRatioCapForTier = (tier: number): number => tier <= 0 ? 1.0 : tier === 1 ? 1.25 : 1.5;
+  const pixelBudgetForTier = (tier: number): number => tier <= 0 ? 1_400_000 : tier === 1 ? 2_700_000 : 4_800_000;
+  const cameraFarForTier = (tier: number): number => tier <= 0 ? 112 : tier === 1 ? 152 : 190;
+  const fogNearForTier = (tier: number): number => tier <= 0 ? 18 : tier === 1 ? 24 : FOG_NEAR;
+  const fogFarForTier = (tier: number): number => tier <= 0 ? 43 : tier === 1 ? 53 : FOG_FAR;
+  const renderPixelRatioForTier = (tier: number, width: number, height: number): number => {
+    const safeWidth = Math.max(1, width), safeHeight = Math.max(1, height);
+    const deviceRatio = Math.max(0.5, Math.min(2, window.devicePixelRatio || 1));
+    const pixelBudgetRatio = Math.sqrt(pixelBudgetForTier(tier) / (safeWidth * safeHeight));
+    return Math.max(0.5, Math.min(deviceRatio, pixelRatioCapForTier(tier), pixelBudgetRatio));
+  };
   let activeQualityTier = initialQualityTier; // 0=eco, 1=balanced, 2=high
   const lowPowerDevice = initialQualityTier === 0;
   const renderer = new THREE.WebGLRenderer({
@@ -624,7 +641,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     powerPreference: 'high-performance',
   });
   // Cap internal render resolution adaptively; CSS resolution stays full-size.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialQualityTier === 0 ? 0.82 : initialQualityTier === 1 ? 1.0 : 1.25));
+  renderer.setPixelRatio(renderPixelRatioForTier(initialQualityTier, Math.max(1, window.innerWidth), Math.max(1, window.innerHeight)));
   renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -652,7 +669,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   };
   // Real directional shadows are updated in small time/position batches below instead of
   // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = activeQualityTier > 0;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   let lastShadowRefresh = 0;
@@ -663,9 +680,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const stormSky = new THREE.Color(0x56697e);
   const lightningSky = new THREE.Color(0xc7dfff);
   scene.background = daySky.clone();
-  scene.fog = new THREE.Fog(daySky, FOG_NEAR, FOG_FAR);
+  scene.fog = new THREE.Fog(daySky, fogNearForTier(activeQualityTier), fogFarForTier(activeQualityTier));
 
-  const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, 190);
+  const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, cameraFarForTier(activeQualityTier));
   // Keep camera-attached first-person equipment in the scene graph so it is rendered.
   scene.add(camera);
   // A stable first-person Euler order avoids the old lookAt/up-vector instability.
@@ -724,8 +741,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       });
       const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
       const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
-      const cap = activeQualityTier === 0 ? 0.82 : activeQualityTier === 1 ? 1.0 : 1.25;
-      candidate.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+      candidate.setPixelRatio(renderPixelRatioForTier(activeQualityTier, width, height));
       candidate.setSize(width, height, false);
       // WebGPURenderer initialization is asynchronous. Await it before using the shared scene.
       await candidate.init();
@@ -795,7 +811,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const sun = new THREE.DirectionalLight(0xfff0d2, 1.6);
   sun.position.set(32, 34, -10);
   sun.target.position.set(32, 0, 32);
-  sun.castShadow = true;
+  sun.castShadow = activeQualityTier > 0;
   sun.shadow.mapSize.set(activeQualityTier === 0 ? 256 : activeQualityTier === 1 ? 512 : 1024, activeQualityTier === 0 ? 256 : activeQualityTier === 1 ? 512 : 1024);
   sun.shadow.camera.left = -20;
   sun.shadow.camera.right = 20;
@@ -890,9 +906,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
   function updateCloudInstances(): void {
     if (!cloudInstances) return;
-    cloudInstances.count = Math.min(cloudPuffTransforms.length, MAX_CLOUD_PUFFS);
+    const cloudFraction = activeQualityTier === 0 ? 0.46 : activeQualityTier === 1 ? 0.74 : 1.0;
+    const fullCount = Math.min(cloudPuffTransforms.length, MAX_CLOUD_PUFFS);
+    cloudInstances.count = Math.min(Math.floor(fullCount * cloudFraction), MAX_CLOUD_PUFFS);
     for (let i = 0; i < cloudInstances.count; i++) {
-      const puff = cloudPuffTransforms[i];
+      const sourceIndex = Math.min(fullCount - 1, Math.floor(i * fullCount / Math.max(1, cloudInstances.count)));
+      const puff = cloudPuffTransforms[sourceIndex];
       const anchor = cloudAnchors[puff.anchorIndex];
       cloudDummy.position.set(anchor.x + puff.ox, anchor.y + puff.oy, anchor.z + puff.oz);
       cloudDummy.scale.set(puff.sx, puff.sy, puff.sz);
@@ -903,9 +922,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudInstances.instanceMatrix.needsUpdate = true;
   }
   function publishCloudsToVoxolith(): void {
-    const cloudGpuTransforms = new Float32Array(cloudPuffTransforms.length * 6);
-    for (let i = 0; i < cloudPuffTransforms.length; i++) {
-      const puff = cloudPuffTransforms[i];
+    const cloudFraction = activeQualityTier === 0 ? 0.46 : activeQualityTier === 1 ? 0.74 : 1.0;
+    const fullCount = cloudPuffTransforms.length;
+    const sendCount = Math.min(MAX_CLOUD_PUFFS, Math.floor(fullCount * cloudFraction));
+    const cloudGpuTransforms = new Float32Array(sendCount * 6);
+    // Sample evenly across the deterministic field instead of taking only one edge of it.
+    for (let i = 0; i < sendCount; i++) {
+      const sourceIndex = Math.min(fullCount - 1, Math.floor(i * fullCount / Math.max(1, sendCount)));
+      const puff = cloudPuffTransforms[sourceIndex];
       const anchor = cloudAnchors[puff.anchorIndex];
       const o = i * 6;
       cloudGpuTransforms[o] = anchor.x + puff.ox; cloudGpuTransforms[o + 1] = anchor.y + puff.oy; cloudGpuTransforms[o + 2] = anchor.z + puff.oz;
@@ -948,6 +972,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // but still depth-tested, so blocks and mountains correctly hide distant cloud puffs.
   cloudInstances.renderOrder = 10;
   cloudRoot.add(cloudInstances);
+  updateCloudInstances();
+  publishCloudsToVoxolith();
   scene.add(cloudRoot);
   updateCloudInstances();
   publishCloudsToVoxolith();
@@ -1442,13 +1468,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
     const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
-    if (width === canvasWidth && height === canvasHeight) return;
+    const desiredPixelRatio = renderPixelRatioForTier(activeQualityTier, width, height);
+    if (width === canvasWidth && height === canvasHeight && Math.abs(renderer.getPixelRatio() - desiredPixelRatio) < 0.001) return;
     canvasWidth = width;
     canvasHeight = height;
+    renderer.setPixelRatio(desiredPixelRatio);
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
     if (threeWebGpuReady && threeWebGpuRenderer) {
-      try { threeWebGpuRenderer.setSize(width, height, false); } catch { /* retried by draw's fallback handler */ }
+      try {
+        threeWebGpuRenderer.setPixelRatio(desiredPixelRatio);
+        threeWebGpuRenderer.setSize(width, height, false);
+      } catch { /* retried by draw's fallback handler */ }
     }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -1464,20 +1495,31 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const tier = Math.max(0, Math.min(maxQualityTier, Math.trunc(nextTier)));
     if (tier === activeQualityTier) return;
     activeQualityTier = tier;
-    const pixelRatioCap = tier === 0 ? 0.82 : tier === 1 ? 1.0 : 1.25;
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
     const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+    const adaptivePixelRatio = renderPixelRatioForTier(tier, width, height);
+    renderer.setPixelRatio(adaptivePixelRatio);
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
     if (threeWebGpuReady && threeWebGpuRenderer) {
       try {
-        threeWebGpuRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+        threeWebGpuRenderer.setPixelRatio(adaptivePixelRatio);
         threeWebGpuRenderer.setSize(width, height, false);
       } catch { /* a runtime failure is handled safely in the draw branch */ }
     }
     canvasWidth = width;
     canvasHeight = height;
+    // Lower tiers reduce more than render resolution: fewer distant chunks, fewer cloud
+    // instances, shorter far/fog planes, lighter post-processing and lower-frequency shadows.
+    camera.far = cameraFarForTier(tier);
+    camera.updateProjectionMatrix();
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.near = fogNearForTier(tier);
+      scene.fog.far = fogFarForTier(tier);
+    }
+    renderer.shadowMap.enabled = tier > 0;
+    sun.castShadow = tier > 0;
+    if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = tier > 0;
     const shadowSize = tier === 0 ? 256 : tier === 1 ? 512 : 1024;
     if (sun.shadow.mapSize.x !== shadowSize || sun.shadow.mapSize.y !== shadowSize) {
       sun.shadow.mapSize.set(shadowSize, shadowSize);
@@ -1489,9 +1531,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     lastShadowUpdateBucket = -1;
     lastShadowAnchorX = Number.NaN;
     lastShadowAnchorZ = Number.NaN;
+    updateCloudInstances();
+    publishCloudsToVoxolith();
   }
 
-  /** Adapt resolution and shadow cost to real frame times, using hysteresis to avoid flicker. */
+  /** Adapt resolution, visible-world cost, clouds and shadows to measured frame/GPU times. */
   function updateAdaptiveQuality(frameSeconds: number): void {
     qualitySampleSeconds += Math.max(0.001, Math.min(0.25, frameSeconds));
     qualitySampleFrames++;
@@ -1508,11 +1552,19 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       highFpsSeconds = Math.max(0, highFpsSeconds - qualitySampleSeconds * 0.8);
     }
     const now = performance.now();
-    if (now - lastQualityChangeAt >= 5.0 * 1000 && lowFpsSeconds >= 4.0 && activeQualityTier > 0) {
+    const gpuRecommendedTier = getVoxolithSuggestedQualityTier();
+    if (gpuRecommendedTier !== null && gpuRecommendedTier < activeQualityTier && now - lastQualityChangeAt >= 2_500) {
+      // Actual queue-completion measurements are more representative than CPU frame callbacks
+      // when WebGPU is primary, because submissions are asynchronous.
+      applyQualityTier(gpuRecommendedTier);
+      lastQualityChangeAt = now;
+      lowFpsSeconds = 0; highFpsSeconds = 0;
+    } else if (now - lastQualityChangeAt >= 5.0 * 1000 && lowFpsSeconds >= 4.0 && activeQualityTier > 0) {
       applyQualityTier(activeQualityTier - 1);
       lastQualityChangeAt = now;
       lowFpsSeconds = 0; highFpsSeconds = 0;
-    } else if (now - lastQualityChangeAt >= 10.0 * 1000 && highFpsSeconds >= 12.0 && activeQualityTier < maxQualityTier) {
+    } else if (now - lastQualityChangeAt >= 10.0 * 1000 && highFpsSeconds >= 12.0 && activeQualityTier < maxQualityTier &&
+        (gpuRecommendedTier === null || gpuRecommendedTier >= activeQualityTier + 1)) {
       applyQualityTier(activeQualityTier + 1);
       lastQualityChangeAt = now;
       lowFpsSeconds = 0; highFpsSeconds = 0;
@@ -1727,6 +1779,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       if (!baseChunkData.has(cacheKey)) {
         baseChunkData.set(cacheKey, chunk.blocks);
         void putCachedTerrainChunk(state.worldSeed, chunk.cx, chunk.cz, chunk.blocks);
+      }
+      // Worker meshing returns immutable BASE data, but WebGPU snapshots must include the
+      // effective chunk after edits. Previously only baseChunkData was filled here while the
+      // snapshot producer read chunkData exclusively, so its snapshots stayed empty forever.
+      const version = Math.round(latest.chunkVersions?.[cacheKey] || 0);
+      const signature = chunkEditSignature(latest, cacheKey);
+      const previousData = chunkData.get(cacheKey);
+      if (!previousData || previousData.version !== version || previousData.signature !== signature) {
+        const base = baseChunkData.get(cacheKey) || chunk.blocks;
+        const blocks = signature ? base.slice() : base;
+        if (signature) applyTerrainModifications(blocks, chunk.cx, chunk.cz, latest.modifiedChunks);
+        chunkData.set(cacheKey, { blocks, version, signature });
       }
     }
     // Build the replacement meshes first, then swap them in one synchronous section.
@@ -2481,6 +2545,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     targetOutline.visible = true;
   }
 
+  function renderAdaptiveFallbackFrame(dt: number): void {
+    // Eco mode skips full-screen post-processing rather than reducing source texture detail.
+    // The balanced/high tiers retain the bloom, vignette and anti-aliasing chain.
+    if (activeQualityTier === 0 || composerFailed) {
+      renderer.render(scene, camera);
+      return;
+    }
+    try {
+      composer.render(dt);
+    } catch (error) {
+      composerFailed = true;
+      console.warn('Moddcraft: adaptive post-processing failed; drawing the Three.js scene directly.', error);
+      renderer.render(scene, camera);
+    }
+  }
+
   function draw(state: RenderState, localPlayerId: string, localLook?: LookAngles) {
     resize();
     if (!state?.players || !Number.isFinite(state.worldSeed)) return;
@@ -2507,11 +2587,43 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       // Broaden the host window so an experimental WebGPU/Voxolith renderer has sufficient
       // terrain around the camera. This is only copied when a host advertises support.
       const snapshotRadius = activeQualityTier === 0 ? 3 : activeQualityTier === 1 ? 4 : 5;
+      const addSnapshotChunk = (key: string, cx: number, cz: number, base: Uint8Array): void => {
+        if (Math.abs(cx - centerCx) > snapshotRadius || Math.abs(cz - centerCz) > snapshotRadius) return;
+        const version = Math.round(state.chunkVersions?.[key] || 0);
+        const signature = chunkEditSignature(state, key);
+        let entry = chunkData.get(key);
+        if (!entry || entry.version !== version || entry.signature !== signature) {
+          const blocks = signature ? base.slice() : base;
+          if (signature) applyTerrainModifications(blocks, cx, cz, state.modifiedChunks);
+          entry = { blocks, version, signature };
+          chunkData.set(key, entry);
+        }
+        if (entry.blocks.length === CHUNK * WORLD_H * CHUNK) {
+          snapshotChunks.push({ cx, cz, blocks: entry.blocks, revision: entry.version, editSignature: entry.signature });
+        }
+      };
+      // Include both effective data and immutable base chunks. The mesh worker intentionally
+      // populates baseChunkData first, so depending only on chunkData can starve the WebGPU
+      // host before/after a cache prune. This path never generates new terrain synchronously.
+      const snapshotKeys = new Set<string>();
       for (const [key, entry] of chunkData) {
         const [cx, cz] = key.split(',').map(Number);
         if (Math.abs(cx - centerCx) <= snapshotRadius && Math.abs(cz - centerCz) <= snapshotRadius) {
-          snapshotChunks.push({ cx, cz, blocks: entry.blocks, revision: entry.version, editSignature: entry.signature });
+          addSnapshotChunk(key, cx, cz, baseChunkData.get(key) || entry.blocks);
+          snapshotKeys.add(key);
         }
+      }
+      for (const [key, base] of baseChunkData) {
+        if (snapshotKeys.has(key)) continue;
+        const [cx, cz] = key.split(',').map(Number);
+        addSnapshotChunk(key, cx, cz, base);
+        snapshotKeys.add(key);
+      }
+      for (const [key, base] of generatedChunkPrefetch) {
+        if (snapshotKeys.has(key)) continue;
+        const [cx, cz] = key.split(',').map(Number);
+        addSnapshotChunk(key, cx, cz, base);
+        snapshotKeys.add(key);
       }
       // Voxolith uses a palette-indexed voxel store; Moddcraft's stable block IDs are
       // passed directly as palette slots, with 0 reserved for air/transparent space.
@@ -2906,6 +3018,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         viewportWidth: Math.max(1, window.innerWidth),
         viewportHeight: Math.max(1, window.innerHeight),
         pixelRatio: renderer.getPixelRatio(),
+        qualityTier: activeQualityTier,
         daylight: atmosphereDay,
         sky: [skyColor.r, skyColor.g, skyColor.b],
         sunDirection,
@@ -2962,29 +3075,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         threeWebGpuReady = false;
         threeWebGpuFailed = true;
         setThreeWebGpuCanvasVisible(false);
-        if (!composerFailed) {
-          try { composer.render(dt); }
-          catch (composerError) {
-            composerFailed = true;
-            console.warn('Moddcraft: postprocessing also failed; drawing the WebGL scene directly.', composerError);
-            renderer.render(scene, camera);
-          }
-        } else renderer.render(scene, camera);
+        renderAdaptiveFallbackFrame(dt);
       }
     } else {
       setThreeWebGpuCanvasVisible(false);
-      if (!composerFailed) {
-        try {
-          composer.render(dt);
-        } catch (error) {
-          // A GPU-specific postprocessing failure should not strand the player on a blank screen.
-          composerFailed = true;
-          console.warn('Moddcraft: postprocessing failed during rendering; falling back to Three.js.', error);
-          renderer.render(scene, camera);
-        }
-      } else {
-        renderer.render(scene, camera);
-      }
+      renderAdaptiveFallbackFrame(dt);
     }
   }
 

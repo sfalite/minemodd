@@ -57,6 +57,8 @@ export type VoxolithCameraFrame = {
   viewportWidth: number;
   viewportHeight: number;
   pixelRatio: number;
+  /** 0=eco, 1=balanced, 2=high; used for coordinated adaptive workload, never displayed. */
+  qualityTier?: number;
   daylight: number;
   sky: [number, number, number];
   /** Voxolith timeOfDay/classicSky-compatible atmospheric inputs (linear RGB). */
@@ -108,6 +110,8 @@ export type VoxolithHost = {
    * explicit disable, page hide, world-seed change or fatal GPU/device failure. */
   isPrimaryRenderer?: () => boolean;
   getStatus?: () => string;
+  /** Real GPU queue timings may recommend a lower/equal/higher quality tier after sampling. */
+  getSuggestedQualityTier?: () => number | null;
   dispose?: () => void;
 };
 declare global { interface Window { ModdcraftVoxolith?: VoxolithHost } }
@@ -214,6 +218,13 @@ export function isVoxolithRendering(): boolean {
 }
 export function getVoxolithHostStatus(): string {
   try { return currentHost()?.getStatus?.() || getVoxolithBridgeStatus().reason; } catch { return getVoxolithBridgeStatus().reason; }
+}
+export function getVoxolithSuggestedQualityTier(): number | null {
+  try {
+    const suggested = currentHost()?.getSuggestedQualityTier?.();
+    if (typeof suggested !== 'number' || !Number.isFinite(suggested)) return null;
+    return Math.max(0, Math.min(2, Math.trunc(suggested)));
+  } catch { return null; }
 }
 export function getVoxolithLastError(): string { return lastHostError; }
 export function disposeVoxolithBridge(): void {
