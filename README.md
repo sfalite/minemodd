@@ -1,3 +1,5 @@
+C72 fixes the repeated WebGPU startup/chunk-building loop. Adapter/device and shader-pipeline startup calls now have bounded timeouts; retry invalidates pending startup promises and fully resets stale device state; chunk mesh jobs prioritize the camera-near chunks and skip absent neighbours; the renderer can promote after one current non-empty near-camera mesh rather than waiting on every visible chunk in the initial ring. A startup watchdog restores Three.js/WebGL if the experimental renderer still cannot validate terrain.
+
 C71 fixes persistent snapshot starvation by separating the host snapshot-request gate from WebGPU adapter availability, forwarding initial chunks during device initialization, and checking the actual camera chunk in the emitted payload. Disabling the experimental renderer also clears stale “Waiting for world chunk snapshots” status. The underwater wall removal and low-device flat-color tile palette remain enabled; original texture assets are preserved.
 
 Moddcraft Alpha 0.1.70 (C70) — WebGPU snapshot starvation fix

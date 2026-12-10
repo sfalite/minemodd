@@ -1,3 +1,11 @@
+## C72 — break WebGPU startup wait loops
+
+- Bound adapter/device/shader/pipeline initialization so the status cannot wait forever on a never-settling browser promise.
+- Make retry a real restart, invalidating old attempts and rebuilding retained chunk meshes.
+- Prioritize chunk meshing by camera distance and stop queuing absent neighbor chunks.
+- Allow WebGPU promotion once near-camera terrain is actually drawn, while remaining chunks continue to build.
+- Add a startup watchdog that restores Three.js/WebGL if camera-near terrain is never validated.
+
 ## C71 — reliable snapshot bootstrap, underwater water culling, low-power textures
 
 - Snapshot forwarding now follows explicit host snapshot interest during GPU initialization instead of being blocked by the browser capability status check.
