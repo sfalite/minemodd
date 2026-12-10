@@ -1,6 +1,6 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
-import type { BabylonFrame, BabylonGeometryData, BabylonTerrainChunk, BabylonWorldState, BabylonGraphicsSettings } from './babylon-renderer.js';
+import type { BabylonFrame, BabylonGeometryData, BabylonTerrainChunk, BabylonWorldState } from './babylon-renderer.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
 import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, NormalPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
@@ -66,6 +66,7 @@ type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; pl
 type LookAngles = { yaw: number; pitch: number; thirdPerson?: boolean };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhongMaterial> | null; version: number; signature: string };
 type RendererMode = 'threejs' | 'voxolith' | 'babylonjs';
+type BabylonViewport = ReturnType<typeof import('./babylon-renderer.js').createBabylonViewport>;
 type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
 type Point = [number, number, number];
 type Color = [number, number, number];
@@ -684,7 +685,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   renderer.toneMappingExposure = 1.04;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   // Separate canvas lets Three.js r186 WebGPURenderer be tried without requesting a second
   // graphics context from the existing #c canvas. Voxolith remains the higher-priority path;
@@ -695,26 +695,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   threeWebGpuCanvas.setAttribute('aria-hidden', 'true');
   threeWebGpuCanvas.style.cssText = 'position:fixed;inset:0;display:none;width:100vw;height:100vh;pointer-events:none;z-index:2;outline:none;';
   (canvas.parentElement || document.body).insertBefore(threeWebGpuCanvas, canvas);
-  // Babylon is optional. Keep its engine module out of the default startup path so a failure
-  // while loading this experimental renderer cannot prevent Three.js/Voxolith from booting.
-  type BabylonViewport = ReturnType<typeof import('./babylon-renderer.js').createBabylonViewport>;
-  let babylonViewport: BabylonViewport | null = null;
-  let babylonImportPromise: Promise<void> | null = null;
-  let babylonImportError: string | null = null;
-  let babylonAtlasSource: HTMLCanvasElement | null = null;
-  let rendererDestroyed = false;
-  const babylonGraphicsSettingsState: BabylonGraphicsSettings = {
-    qualityTier: activeQualityTier,
-    resolutionScale: manualResolutionScale,
-    shadows: manualShadowsEnabled,
-    reflections: manualReflectionsEnabled,
-    textures: manualTexturesEnabled,
-    postProcessing: manualPostProcessingEnabled,
-  };
-  // Babylon reuses Three.js's generated chunk attributes. Cache converted color attributes so
-  // an active Babylon renderer doesn't rebuild RGBA color buffers every display frame.
   const babylonGeometryDataCache = new WeakMap<THREE.BufferGeometry, BabylonGeometryData>();
   let rendererMode: RendererMode = 'threejs';
+  let babylonViewport: BabylonViewport | null = null;
+  let babylonViewportLoadPromise: Promise<void> | null = null;
+  let babylonStatus = 'Babylon.js has not been loaded. Select it in Settings to initialize the optional renderer.';
+  let babylonAtlasCanvas: HTMLCanvasElement | null = null;
+  let rendererDestroyed = false;
   let threeWebGpuRenderer: any = null;
   let threeWebGpuReady = false;
   let threeWebGpuInitStarted = false;
@@ -741,37 +728,49 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   };
   function ensureBabylonViewport(): void {
-    if (babylonViewport || babylonImportPromise || rendererDestroyed) return;
-    babylonImportError = null;
-    babylonImportPromise = import('./babylon-renderer.js')
-      .then(({ createBabylonViewport }) => {
-        if (rendererDestroyed) return;
-        const viewport = createBabylonViewport(canvas);
-        babylonViewport = viewport;
-        if (babylonAtlasSource) viewport.setTextureAtlas(babylonAtlasSource);
-        viewport.setGraphicsSettings({ ...babylonGraphicsSettingsState });
-        viewport.setEnabled(rendererMode === 'babylonjs');
-      })
-      .catch((error: unknown) => {
-        babylonImportError = error instanceof Error ? error.message : String(error);
-        console.error('Moddcraft: Babylon.js could not load; the existing Three.js renderer remains available.', error);
-      })
-      .finally(() => { babylonImportPromise = null; });
+    if (rendererDestroyed) return;
+    if (babylonViewport) {
+      babylonViewport.setEnabled(rendererMode === 'babylonjs');
+      return;
+    }
+    if (babylonViewportLoadPromise) return;
+    babylonStatus = 'Loading Babylon.js on demand…';
+    // This is deliberately a dynamic import: Three.js and Voxolith startup do not evaluate
+    // Babylon.js or allocate a second WebGL engine unless the player explicitly selects it.
+    babylonViewportLoadPromise = import('./babylon-renderer.js').then((module) => {
+      if (rendererDestroyed) return;
+      const viewport = module.createBabylonViewport(canvas);
+      babylonViewport = viewport;
+      if (babylonAtlasCanvas) viewport.setTextureAtlas(babylonAtlasCanvas);
+      viewport.setGraphicsSettings({
+        qualityTier: activeQualityTier,
+        resolutionScale: manualResolutionScale,
+        shadows: manualShadowsEnabled,
+        reflections: manualReflectionsEnabled,
+        textures: manualTexturesEnabled,
+        postProcessing: manualPostProcessingEnabled,
+      });
+      viewport.setEnabled(rendererMode === 'babylonjs');
+      babylonStatus = viewport.getStatus();
+    }).catch((error) => {
+      babylonStatus = `Babylon.js failed to load: ${error instanceof Error ? error.message : String(error)}. Three.js remains available.`;
+      console.warn('Moddcraft: optional Babylon.js module failed to load; keeping Three.js/Voxolith available.', error);
+    }).finally(() => {
+      babylonViewportLoadPromise = null;
+    });
   }
+
   function setRendererMode(mode: RendererMode): void {
     rendererMode = mode;
-    // Load Babylon only after the player explicitly selects it. Keep renderer choice manual.
     if (mode === 'babylonjs') ensureBabylonViewport();
     babylonViewport?.setEnabled(mode === 'babylonjs');
     setThreeWebGpuCanvasVisible(false, false);
   }
 
   function getBabylonStatus(): string {
-    if (babylonViewport) return babylonViewport.getStatus();
-    if (babylonImportError) return `Babylon.js failed to load; Three.js fallback is active. ${babylonImportError}`;
-    if (babylonImportPromise) return 'Loading Babylon.js renderer module…';
-    return 'Babylon.js is not loaded yet. Select it in Settings to initialize it.';
+    return babylonViewport ? babylonViewport.getStatus() : babylonStatus;
   }
+
   // Real directional shadows are updated in small time/position batches below instead of
   // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
   renderer.shadowMap.enabled = activeQualityTier > 0;
@@ -858,8 +857,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       candidate.setSize(width, height, false);
       // WebGPURenderer initialization is asynchronous. Await it before using the shared scene.
       await candidate.init();
-      candidate.toneMapping = THREE.ACESFilmicToneMapping;
-      candidate.toneMappingExposure = 1.04;
       if (typeof candidate.compileAsync === 'function') await candidate.compileAsync(scene, camera);
       if (!threeWebGpuFallbackAllowed || isVoxolithPrimaryRenderer()) {
         candidate.dispose?.();
@@ -1094,10 +1091,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   publishCloudsToVoxolith();
 
   const blockAtlasCanvas = createBlockAtlasCanvas();
+  babylonAtlasCanvas = blockAtlasCanvas;
+  (babylonViewport as BabylonViewport | null)?.setTextureAtlas(blockAtlasCanvas);
   const flatBlockAtlasCanvas = createFlatColorCanvas(blockAtlasCanvas, 8, 22);
   setVoxolithTextureAtlas(blockAtlasCanvas);
-  babylonAtlasSource = blockAtlasCanvas;
-  babylonViewport?.setTextureAtlas(blockAtlasCanvas);
   const blockAtlasTexture = new THREE.CanvasTexture(blockAtlasCanvas);
   const flatBlockAtlasTexture = new THREE.CanvasTexture(flatBlockAtlasCanvas);
   blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
@@ -3410,7 +3407,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       voxolithFrustumPlanes[offset + 2] = plane.normal.z;
       voxolithFrustumPlanes[offset + 3] = plane.constant;
     }
-    if (voxolithBridgeStatus.available || snapshotConsumerReady || (rendererMode === 'babylonjs' && babylonViewport !== null)) {
+    if (voxolithBridgeStatus.available || snapshotConsumerReady || rendererMode === 'babylonjs') {
       // Convert Moddcraft's phase (0 noon, .25 sunset, .5 midnight, .75 sunrise) to
       // Voxolith's expected timeOfDay convention before calculating the sun/moon arc.
       // This keeps sky, celestial direction and surface lighting in the same phase.
@@ -3485,7 +3482,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         babylonViewport.setFrame(voxolithFrame as unknown as BabylonFrame);
         const babylonChunks: BabylonTerrainChunk[] = [];
         const centerCx = Math.floor(visualX / CHUNK), centerCz = Math.floor(visualZ / CHUNK);
-        const babylonChunkRadius = activeQualityTier === 0 ? 3 : activeQualityTier === 1 ? 5 : 7;
+        const babylonChunkRadius = activeQualityTier === 0 ? 2 : activeQualityTier === 1 ? 3 : 4;
         const geometryData = (geometry: THREE.BufferGeometry | null | undefined): BabylonGeometryData | null => {
           if (!geometry) return null;
           const cached = babylonGeometryDataCache.get(geometry);
@@ -3497,9 +3494,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           if (!position || !normal || !uv || position.count < 3) return null;
           let colors: Float32Array | undefined;
           if (color) {
-            // Babylon's VertexData.color stream uses RGBA (4 floats/vertex), while the
-            // game's Three.js chunk meshes store RGB (3 floats/vertex). Expand it explicitly
-            // so texture tinting and shadow receiving don't get a misaligned color stream.
+            // Babylon vertex colors use RGBA, but existing Three.js chunk colors are RGB.
             const source = color.array as ArrayLike<number>;
             const itemSize = color.itemSize || 3;
             colors = new Float32Array(color.count * 4);
@@ -3595,6 +3590,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   function destroy() {
+    rendererDestroyed = true;
+    babylonViewport?.dispose();
+    babylonViewport = null;
     for (const chunk of chunks.values()) {
       if (chunk.mesh) {
         scene.remove(chunk.mesh);
@@ -3662,8 +3660,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     disposeLocalNavigation();
     composer.dispose();
     try { threeWebGpuRenderer?.dispose?.(); } catch { /* best-effort cleanup */ }
-    rendererDestroyed = true;
-    babylonViewport?.dispose();
     threeWebGpuRenderer = null;
     threeWebGpuReady = false;
     setThreeWebGpuCanvasVisible(false);
@@ -3723,14 +3719,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       });
     }
 
-    // Keep the WebGPU/Voxolith compatibility renderer on the exact same manual settings.
-    // The bridge stores these values before a match starts and replays them if the host initializes later.
-    babylonGraphicsSettingsState.qualityTier = activeQualityTier;
-    babylonGraphicsSettingsState.resolutionScale = manualResolutionScale;
-    babylonGraphicsSettingsState.shadows = manualShadowsEnabled;
-    babylonGraphicsSettingsState.reflections = manualReflectionsEnabled;
-    babylonGraphicsSettingsState.textures = manualTexturesEnabled;
-    babylonGraphicsSettingsState.postProcessing = manualPostProcessingEnabled;
+    // Settings are authoritative across every renderer. If Babylon hasn't been selected yet,
+    // ensureBabylonViewport applies the current values when its optional module is first loaded.
     babylonViewport?.setGraphicsSettings({
       qualityTier: activeQualityTier,
       resolutionScale: manualResolutionScale,
@@ -3739,6 +3729,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       textures: manualTexturesEnabled,
       postProcessing: manualPostProcessingEnabled,
     });
+    // Keep the WebGPU/Voxolith compatibility renderer on the exact same manual settings.
+    // The bridge stores these values before the host initializes later.
     setVoxolithGraphicsSettings({
       qualityTier: activeQualityTier,
       resolutionScale: manualResolutionScale,

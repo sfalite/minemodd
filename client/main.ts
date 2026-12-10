@@ -331,7 +331,7 @@ function applyRendererPreference(force = false): void {
   } else if (selected === 'babylonjs') {
     webGpuStatusPanel.style.display = 'block';
     webGpuRetryButton.style.display = 'none';
-    setWebGpuStatusText(`Babylon.js experimental renderer\n${renderer.getBabylonStatus()}\nIf initialization fails, Three.js remains visible as a fallback.`);
+    setWebGpuStatusText(`Babylon.js optional renderer\n${renderer.getBabylonStatus()}\nThree.js remains visible while Babylon loads or if initialization fails.`);
   } else {
     webGpuStatusPanel.style.display = 'none';
     webGpuRetryButton.style.display = 'block';
@@ -709,7 +709,7 @@ game.onFrame(({ state }) => {
   if ((webGpuTerrainRequested || rendererControl.value === 'babylonjs') && receivedAt - webGpuStatusUpdatedAt > 750) {
     webGpuStatusUpdatedAt = receivedAt;
     if (rendererControl.value === 'babylonjs') {
-      setWebGpuStatusText(`Babylon.js experimental renderer\n${renderer.getBabylonStatus()}\nIf initialization fails, Three.js remains visible as a fallback.`);
+      setWebGpuStatusText(`Babylon.js optional renderer\n${renderer.getBabylonStatus()}\nThree.js remains visible while Babylon loads or if initialization fails.`);
     } else {
       setWebGpuStatusText(`Experimental WebGPU/Voxolith mode\n${getVoxolithHostStatus()}\nWebGL stays visible until the WebGPU frame and all visible terrain chunks are validated. Use the button to retry or select Voxolith in Settings.`);
     }
