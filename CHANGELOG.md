@@ -1,3 +1,12 @@
+## V0.1 ALPHA.91 — ruleset version and validation workflow alignment
+
+- Bumped the stale simulation ruleset identifier from `0.1-alpha.56` to `0.1-alpha.91`; retained the documented `playersPerRoom` / `tickRate` metadata in `moddio.json`.
+- Bumped the deterministic simulation ruleset version to `0.1-alpha.91`.
+- Set the root CLI devDependency to `moddio: latest` so the official current CLI is used for local test/publish workflows when installed.
+- Audited all runtime TypeScript imports, package declarations, entrypoints, manifest/lockfile JSON and asset equality with ALPHA.90.
+- Official `moddio test` / `publish` and the hosted Security Check were not executable in this environment because the npm registry DNS lookup failed. The ruleset-version and CLI-channel updates are grounded source fixes, not a guarantee that the platform panel will appear.
+- Image, texture, audio and music assets remain unchanged.
+
 ## V0.1 ALPHA.90 — security-check/initialization hardening
 
 - Removed FastNoiseLite from `worldgen.ts`, which is in the authoritative simulation import graph. Terrain noise now uses a stateless seed/coordinate hash-value function; FastNoiseLite remains limited to client-only cloud decoration.

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "moddio": "0.13.0"
+    "moddio": "latest"
   },
   "engines": {
     "node": ">=22"

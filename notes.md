@@ -1,3 +1,5 @@
+Moddcraft ALPHA.91: simulation ruleset version bumped from stale alpha.56 to alpha.91; root CLI dependency uses the latest official release channel; documented moddio.json player/tick fields retained. Static checks passed, but the hosted Security Check remains unverified because registry DNS access was unavailable.
+
 Moddcraft C74: WebGPU warm-up cost now triggers a single adaptive internal-resolution reduction rather than a startup rejection. Worldgen has calmer plains, gentler small-scale relief, softer ridges/ravines, and a fresh C74 terrain cache. Moddcraft Alpha 0.1.56 (C56)
 
 - Corrected WebGPU atlas rows to match the shared 8×21 texture atlas.

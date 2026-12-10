@@ -1,4 +1,13 @@
-## ALPHA.90 — deterministic simulation audit and optional Babylon startup
+## ALPHA.91 — ruleset version and validation workflow alignment
+
+
+### Ruleset / Security Check investigation
+
+- Bumped `sim.ts` from the stale `0.1-alpha.56` ruleset identifier to `0.1-alpha.91`, so the current simulation revision is explicitly versioned. Kept `playersPerRoom` and `tickRate` in `moddio.json`, since the current publish-check documentation recognizes those metadata fields.
+- Switched the root CLI devDependency to the `latest` dist tag, matching the current official CLI guidance.
+- Local audit: JSON and lockfile consistency, TypeScript syntax, local import resolution and runtime package declarations checked.
+- Limitation: the official CLI and hosted Security Check/review could not be executed here because npm registry DNS resolution failed. The source cannot force a platform-owned panel to appear.
+
 
 ### Security/initialization audit
 
