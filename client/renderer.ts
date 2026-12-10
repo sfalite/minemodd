@@ -1525,7 +1525,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let qualitySampleSeconds = 0;
   let qualitySampleFrames = 0;
   let lowFpsSeconds = 0;
-  let highFpsSeconds = 0;
+  let latestMeasuredFps = 60;
   let lastQualityChangeAt = performance.now();
 
   function applyQualityTier(nextTier: number): void {
@@ -1578,35 +1578,25 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     qualitySampleFrames++;
     if (qualitySampleSeconds < 3.0) return;
     const fps = qualitySampleFrames / qualitySampleSeconds;
-    if (fps < 28) {
-      // Do not reduce visuals for ordinary 40–55 FPS variation. Degrade only in severe,
-      // persistent slowdowns after the longer hysteresis window below.
+    latestMeasuredFps = Number.isFinite(fps) ? fps : latestMeasuredFps;
+    if (fps < 15) {
+      // Leave resolution, shadows, view distance and post-processing untouched above 15 FPS.
+      // A very low sample must persist before any quality tier can be reduced.
       lowFpsSeconds += qualitySampleSeconds;
-      highFpsSeconds = 0;
-    } else if (fps > 62) {
-      highFpsSeconds += qualitySampleSeconds;
-      lowFpsSeconds = Math.max(0, lowFpsSeconds - qualitySampleSeconds * 0.6);
     } else {
-      lowFpsSeconds = Math.max(0, lowFpsSeconds - qualitySampleSeconds * 0.5);
-      highFpsSeconds = Math.max(0, highFpsSeconds - qualitySampleSeconds * 0.8);
+      lowFpsSeconds = Math.max(0, lowFpsSeconds - qualitySampleSeconds * 0.75);
     }
     const now = performance.now();
     const gpuRecommendedTier = getVoxolithSuggestedQualityTier();
-    if (gpuRecommendedTier !== null && gpuRecommendedTier < activeQualityTier && now - lastQualityChangeAt >= 12_000) {
-      // Actual queue-completion measurements are more representative than CPU frame callbacks
-      // when WebGPU is primary, because submissions are asynchronous.
+    if (fps < 15 && lowFpsSeconds >= 8.0 && gpuRecommendedTier !== null && gpuRecommendedTier < activeQualityTier && now - lastQualityChangeAt >= 12_000) {
+      // GPU timings may choose the size of the downgrade, but never trigger it at 15 FPS or above.
       applyQualityTier(gpuRecommendedTier);
       lastQualityChangeAt = now;
-      lowFpsSeconds = 0; highFpsSeconds = 0;
-    } else if (now - lastQualityChangeAt >= 12.0 * 1000 && lowFpsSeconds >= 8.0 && activeQualityTier > 0) {
+      lowFpsSeconds = 0;
+    } else if (fps < 15 && now - lastQualityChangeAt >= 12_000 && lowFpsSeconds >= 8.0 && activeQualityTier > 0) {
       applyQualityTier(activeQualityTier - 1);
       lastQualityChangeAt = now;
-      lowFpsSeconds = 0; highFpsSeconds = 0;
-    } else if (now - lastQualityChangeAt >= 15.0 * 1000 && highFpsSeconds >= 20.0 && activeQualityTier < maxQualityTier &&
-        (gpuRecommendedTier === null || gpuRecommendedTier >= activeQualityTier + 1)) {
-      applyQualityTier(activeQualityTier + 1);
-      lastQualityChangeAt = now;
-      lowFpsSeconds = 0; highFpsSeconds = 0;
+      lowFpsSeconds = 0;
     }
     qualitySampleSeconds = 0;
     qualitySampleFrames = 0;
@@ -2907,7 +2897,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         }
       }
       const phase = ((state.time % DAY_TICKS) + DAY_TICKS) % DAY_TICKS / DAY_TICKS;
-      const daylight = Math.max(0, Math.sin(phase * Math.PI * 2 - Math.PI / 2));
+      // Moddcraft's clock convention starts at daytime: phase 0 = noon, .25 = sunset,
+      // .5 = midnight, .75 = sunrise. Translate to Voxolith's convention (0 = midnight,
+      // .25 = sunrise, .5 = noon, .75 = sunset) before sending time or daylight.
+      const voxolithTimeOfDay = (phase + 0.5) % 1;
+      const daylight = Math.max(0, Math.sin(voxolithTimeOfDay * Math.PI * 2 - Math.PI / 2));
       const weatherCycle = Math.floor(state.time / 4800);
       const weatherHash = (Math.imul((state.worldSeed ^ weatherCycle) | 0, 1664525) + 1013904223) >>> 0;
       const weatherRoll = weatherHash / 4294967296;
@@ -2917,7 +2911,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         protocolVersion: 2,
         seed: state.worldSeed,
         focus: { x: self.x, y: self.y, z: self.z },
-        timeOfDay: phase,
+        timeOfDay: voxolithTimeOfDay,
         chunkSize: CHUNK,
         worldHeight: WORLD_H,
         paletteRGBA,
@@ -2937,7 +2931,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
             yaw: animal.yaw, dirX: animal.dirX, dirZ: animal.dirZ, speed: animal.speed, hurtTicks: animal.hurtTicks,
           })),
           drops: state.drops.map((drop) => ({ id: drop.id, item: drop.item, count: drop.count || 1, x: drop.x, y: drop.y, z: drop.z, age: drop.age })),
-          deaths: (state.animalDeathEvents || []).map((event) => ({ eventId: event.eventId, entityId: event.animalId, kind: event.kind, x: event.x, y: event.y, z: event.z, time: event.time })),
+          deaths: (state.animalDeathEvents || []).map((event) => ({ eventId: event.eventId, entityId: event.animalId, kind: event.kind, x: event.x, y: event.y, z: event.z, yaw: event.yaw, time: event.time })),
           criticalHits: (state.criticalHitEvents || []).map((event) => ({ eventId: event.eventId, x: event.x, y: event.y, z: event.z, time: event.time })),
           breakEvents: (state.breakEvents || []).map((event) => ({ id: event.id, block: event.block, x: event.x, y: event.y, z: event.z, time: event.time })),
           fallingSand: (state.fallingSand || []).map((sand) => ({ x: sand.x, y: sand.y, z: sand.z, progress: sand.progress, block: sand.block })),
@@ -2972,7 +2966,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       })),
       animals: (state.animals || []).map((animal) => ({ id: animal.id, kind: animal.kind, x: animal.x, y: animal.y, z: animal.z, yaw: animal.yaw, dirX: animal.dirX, dirZ: animal.dirZ, speed: animal.speed, hurtTicks: animal.hurtTicks })),
       drops: (state.drops || []).map((drop) => ({ id: drop.id, item: drop.item, count: drop.count || 1, x: drop.x, y: drop.y, z: drop.z, age: drop.age })),
-      deaths: (state.animalDeathEvents || []).map((event) => ({ eventId: event.eventId, entityId: event.animalId, kind: event.kind, x: event.x, y: event.y, z: event.z, time: event.time })),
+      deaths: (state.animalDeathEvents || []).map((event) => ({ eventId: event.eventId, entityId: event.animalId, kind: event.kind, x: event.x, y: event.y, z: event.z, yaw: event.yaw, time: event.time })),
       criticalHits: (state.criticalHitEvents || []).map((event) => ({ eventId: event.eventId, x: event.x, y: event.y, z: event.z, time: event.time })),
       breakEvents: (state.breakEvents || []).map((event) => ({ id: event.id, block: event.block, x: event.x, y: event.y, z: event.z, time: event.time })),
       fallingSand: (state.fallingSand || []).map((sand) => ({ x: sand.x, y: sand.y, z: sand.z, progress: sand.progress, block: sand.block })),
@@ -3264,9 +3258,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       voxolithFrustumPlanes[offset + 3] = plane.constant;
     }
     if (voxolithBridgeStatus.available || snapshotConsumerReady) {
-      // Match Voxolith's documented timeOfDay phase (0 midnight, .25 sunrise, .5 noon,
-      // .75 sunset) and classic-sky vocabulary. Values are linear RGB as expected by the host.
-      const atmosphereAngle = (phase - 0.25) * Math.PI * 2;
+      // Convert Moddcraft's phase (0 noon, .25 sunset, .5 midnight, .75 sunrise) to
+      // Voxolith's expected timeOfDay convention before calculating the sun/moon arc.
+      // This keeps sky, celestial direction and surface lighting in the same phase.
+      const voxolithTimeOfDay = (phase + 0.5) % 1;
+      const atmosphereAngle = (voxolithTimeOfDay - 0.25) * Math.PI * 2;
       const atmosphereElevation = Math.sin(atmosphereAngle);
       const normalize3 = (v: [number, number, number]): [number, number, number] => {
         const length = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -3297,6 +3293,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         // The WebGPU host applies its own adaptive scale. Passing the already-budgeted
         // Three.js pixel ratio here compounded both reductions and made blocks blurry.
         pixelRatio: Math.min(1.5, Math.max(0.5, window.devicePixelRatio || 1)),
+        measuredFps: latestMeasuredFps,
         qualityTier: activeQualityTier,
         daylight: atmosphereDay,
         sky: [skyColor.r, skyColor.g, skyColor.b],
@@ -3312,7 +3309,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         cloudCover: storm ? 0.96 : raining ? 0.78 : 0.26,
         cloudColor: storm ? [0.38, 0.43, 0.51] : raining ? [0.56, 0.62, 0.70] : [0.82, 0.87, 0.94],
         cloudDrift: storm ? [0.55, 0.32] : raining ? [0.32, 0.16] : [0.10, -0.06],
-        timeOfDay: phase,
+        timeOfDay: voxolithTimeOfDay,
         tick: state.time,
         raining,
         storm,

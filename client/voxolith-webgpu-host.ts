@@ -12,12 +12,13 @@ type ChunkRecord = VoxolithSnapshot['chunks'][number];
 type GpuChunk = { source: ChunkRecord; vertexBuffer: any | null; vertexCount: number; min: [number, number, number]; max: [number, number, number] };
 type GpuContext = {
   gpu: any; adapter: any; device: any; context: any; format: string; sceneFormat: string;
-  pipeline: any; handPipeline: any; skyPipeline: any; postPipeline: any;
-  uniformBuffer: any; bindGroup: any; handBindGroup: any | null; skyBindGroup: any; postBindGroup: any | null;
+  pipeline: any; handPipeline: any; shadowPipeline: any; skyPipeline: any; postPipeline: any;
+  uniformBuffer: any; bindGroup: any; handBindGroup: any | null; shadowBindGroup: any | null; skyBindGroup: any; postBindGroup: any | null;
   depthTexture: any | null; handDepthTexture: any | null; sceneColorTexture: any | null; atlasTexture: any; flatAtlasTexture: any; miningTexture: any;
   atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number;
   sceneBuffer: any | null; sceneBufferCapacity: number; sceneVertexCount: number;
   handBuffer: any | null; handBufferCapacity: number; handVertexCount: number;
+  shadowBuffer: any | null; shadowBufferCapacity: number; shadowVertexCount: number;
 };
 
 const SHADER = /* wgsl */ `
@@ -123,9 +124,9 @@ struct VertexOut {
   let texel = select(vec3<f32>(1.0, 1.0, 1.0), sampledAtlas, uv.x >= 0.0);
   let cloudTint = mix(vec3<f32>(0.42, 0.48, 0.58), vec3<f32>(1.0, 1.0, 1.0), clamp(daylight + 0.24, 0.0, 1.0));
   let materialTexel = select(texel, cloudTint, isCloud);
-  let normalLight = 0.22 + daylight * 0.78;
-  let entityLight = 0.48 + daylight * 0.52;
-  let cloudLight = 0.78 + daylight * 0.22;
+  let normalLight = 0.25 + daylight * 0.75;
+  let entityLight = 0.53 + daylight * 0.47;
+  let cloudLight = 0.80 + daylight * 0.20;
   let light = select(select(normalLight, entityLight, isSolidTint), cloudLight, isCloud);
   var shaded = materialTexel * tint * light;
 
@@ -335,12 +336,43 @@ fn bright(c: vec3<f32>) -> vec3<f32> { return max(c - vec3<f32>(0.72), vec3<f32>
   let right = textureLoad(sceneColor, clamp(coord + vec2<i32>(2, 0), vec2<i32>(0, 0), maxCoord), 0).rgb;
   let up = textureLoad(sceneColor, clamp(coord + vec2<i32>(0, -2), vec2<i32>(0, 0), maxCoord), 0).rgb;
   let down = textureLoad(sceneColor, clamp(coord + vec2<i32>(0, 2), vec2<i32>(0, 0), maxCoord), 0).rgb;
-  let glow = (bright(left) + bright(right) + bright(up) + bright(down)) * 0.045;
-  let graded = clamp((c - vec3<f32>(0.5)) * 1.07 + vec3<f32>(0.5) + glow, vec3<f32>(0.0), vec3<f32>(1.0));
+  let glow = (bright(left) + bright(right) + bright(up) + bright(down)) * 0.052;
+  let graded = clamp((c - vec3<f32>(0.5)) * 1.09 + vec3<f32>(0.5) + glow, vec3<f32>(0.0), vec3<f32>(1.0));
   let uv = pixel.xy / max(vec2<f32>(f32(size.x), f32(size.y)), vec2<f32>(1.0, 1.0));
   let radius = distance(uv, vec2<f32>(0.5)) * 1.4142;
-  let vignette = 1.0 - smoothstep(0.58, 1.0, radius) * 0.15;
+  let vignette = 1.0 - smoothstep(0.58, 1.0, radius) * 0.12;
   return vec4<f32>(graded * vignette, 1.0);
+}
+`;
+
+// Lightweight soft contact shadows for players and wildlife. A separate alpha-blended
+// pipeline keeps the texture atlas untouched and reuses the main scene depth buffer.
+const SHADOW_SHADER = /* wgsl */ `
+struct ShadowFrameUniforms { viewProjection: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> frame: ShadowFrameUniforms;
+struct ShadowVertexOut {
+  @builtin(position) position: vec4<f32>,
+  @location(0) radialCoord: vec2<f32>,
+  @location(1) strength: f32,
+};
+@vertex fn vsMain(
+  @location(0) position: vec3<f32>,
+  @location(1) uv: vec2<f32>,
+  @location(2) tint: vec3<f32>,
+  @location(3) materialFlags: f32,
+) -> ShadowVertexOut {
+  var out: ShadowVertexOut;
+  out.position = frame.viewProjection * vec4<f32>(position, 1.0);
+  out.radialCoord = (uv - vec2<f32>(0.5, 0.5)) * 2.0;
+  out.strength = clamp(tint.r, 0.0, 0.42);
+  return out;
+}
+@fragment fn fsMain(input: ShadowVertexOut) -> @location(0) vec4<f32> {
+  let radius = length(input.radialCoord);
+  let softEdge = 1.0 - smoothstep(0.22, 1.0, radius);
+  let alpha = clamp(input.strength * softEdge, 0.0, 0.34);
+  if (alpha <= 0.004) { discard; }
+  return vec4<f32>(0.018, 0.024, 0.031, alpha);
 }
 `;
 
@@ -357,6 +389,10 @@ const TRIANGLE_CORNERS = [0, 1, 2, 0, 2, 3] as const;
 function chunkKey(cx: number, cz: number): string { return `${cx},${cz}`; }
 function floorMod(n: number, m: number): number { return ((n % m) + m) % m; }
 function isWaterBlockId(id: number): boolean { return id === 32 || id === 72 || id === 73 || id === 74; }
+// These blocks are drawn as plants, thin props or open lattices rather than full cubes. A
+// neighbouring solid voxel must keep its face so the terrain cannot vanish behind their gaps.
+const NON_CUBE_VISUAL_BLOCKS = new Set([19, 20, 29, 30, 45, 81, 83, 84, 85, 96, 149, 151, 156, 159, 163, 164, 165]);
+function isNonCubeVisualBlock(id: number): boolean { return NON_CUBE_VISUAL_BLOCKS.has(id); }
 function waterFillForId(id: number): number {
   if (id === 72) return 0.75;
   if (id === 73) return 0.5;
@@ -441,10 +477,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let adaptiveGpuScale = 1.0;
   let adaptiveGpuScaleCap = 1.0;
   let prePromotionCompletionSamples = 0;
-  // Startup timings include shader compilation and buffer allocation, so they are not used
-  // to crush the image resolution. Sustained queue-completion timings drive adaptive scaling.
+  // Automatic visual reductions are permitted only when the game's measured frame rate is
+  // below 15 FPS AND GPU queue completion is consistently slower than a 15 FPS frame budget.
+  // The resolution stays at its restored value until reload; it never oscillates upward/downward.
   let slowGpuCompletionSamples = 0;
-  let fastGpuCompletionSamples = 0;
+  let lowFpsSinceAt = 0;
   let lastGpuScaleChangeAt = 0;
   let lastSubmittedFrame = 0;
   // GPU frames do not count as valid merely because queue.submit() returned. Promotion waits
@@ -475,6 +512,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let cloudTransforms: Float32Array | null = null;
   let currentEntities: VoxolithEntitySnapshot | null = null;
   const playerDeathStartTick = new Map<string, number>();
+  const mobDeathStartTick = new Map<number, number>();
 
   function hasTerrainGeometry(): boolean {
     for (const chunk of gpuChunks.values()) {
@@ -613,13 +651,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         firstSwapTexture.createView();
         const sceneFormat = 'rgba8unorm';
         const shader = device.createShaderModule({ code: SHADER, label: 'Moddcraft Voxolith-compatible voxel shader' });
+        const shadowShader = device.createShaderModule({ code: SHADOW_SHADER, label: 'Moddcraft soft contact-shadow shader' });
         const skyShader = device.createShaderModule({ code: SKY_SHADER, label: 'Voxolith classic sky atmosphere (WGSL port)' });
         const postShader = device.createShaderModule({ code: POST_SHADER, label: 'Moddcraft WebGPU post-processing shader' });
         // Compilation diagnostics are checked before any WebGPU canvas can be promoted over
         // the working Three.js renderer. Pipeline creation is async so invalid WGSL/descriptors
         // reject here and cleanly enter the normal WebGL recovery path instead of drawing black.
         const moduleEntries: Array<[string, any]> = [
-          ['voxel scene', shader], ['atmosphere sky', skyShader], ['post-processing', postShader],
+          ['voxel scene', shader], ['soft contact shadows', shadowShader], ['atmosphere sky', skyShader], ['post-processing', postShader],
         ];
         const compileMessages = (await withStartupTimeout(Promise.all(moduleEntries.map(async ([name, module]) => {
           if (typeof module.getCompilationInfo !== 'function') return [];
@@ -646,6 +685,29 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           primitive: { topology: 'triangle-list', cullMode: 'none' },
           depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
         }), 11000, 'voxel pipeline compilation');
+        if (!initIsCurrent()) { try { candidateDevice?.destroy?.(); } catch {} return; }
+        const shadowPipeline = await withStartupTimeout<any>(device.createRenderPipelineAsync({
+          label: 'Moddcraft soft contact shadows for voxel entities',
+          layout: 'auto',
+          vertex: { module: shadowShader, entryPoint: 'vsMain', buffers: [{
+            arrayStride: 36,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: 'float32x3' },
+              { shaderLocation: 1, offset: 12, format: 'float32x2' },
+              { shaderLocation: 2, offset: 20, format: 'float32x3' },
+              { shaderLocation: 3, offset: 32, format: 'float32' },
+            ],
+          }] },
+          fragment: { module: shadowShader, entryPoint: 'fsMain', targets: [{
+            format: sceneFormat,
+            blend: {
+              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+            },
+          }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+        }), 11000, 'soft contact-shadow pipeline compilation');
         if (!initIsCurrent()) { try { candidateDevice?.destroy?.(); } catch {} return; }
         const handPipeline = await withStartupTimeout<any>(device.createRenderPipelineAsync({
           label: 'Moddcraft first-person voxel hand and held-item overlay',
@@ -699,10 +761,13 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         ];
         const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: bindEntries });
         const handBindGroup = device.createBindGroup({ layout: handPipeline.getBindGroupLayout(0), entries: bindEntries });
+        const shadowBindGroup = device.createBindGroup({ layout: shadowPipeline.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uniformBuffer } },
+        ] });
         const skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: uniformBuffer } },
         ] });
-        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, skyPipeline, postPipeline, uniformBuffer, bindGroup, handBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, flatAtlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0 };
+        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, shadowPipeline, skyPipeline, postPipeline, uniformBuffer, bindGroup, handBindGroup, shadowBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, flatAtlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0, shadowBuffer: null, shadowBufferCapacity: 0, shadowVertexCount: 0 };
         // The 1×1 neutral atlas created above is valid and lets the first frame render while the real atlas uploads.
         atlasReadyForRendering = true;
         device.addEventListener?.('uncapturederror', (event: any) => {
@@ -744,6 +809,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         // the requested display resolution on every adapter; measured severe stalls can adapt it.
         adaptiveGpuScaleCap = 1.0;
         adaptiveGpuScale = 1.0;
+        slowGpuCompletionSamples = 0;
+        lowFpsSinceAt = 0;
+        lastGpuScaleChangeAt = performance.now();
         initMessage = `WebGPU is ready (${adapterSummary}). Building the first camera-near voxel chunk.`;
         resizeCanvas();
         // First chunk is built directly as a small bootstrap operation. requestIdleCallback is
@@ -793,7 +861,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     if (gpu?.handBuffer) gpu.handBuffer.destroy?.();
     if (gpu?.cloudBuffer) gpu.cloudBuffer.destroy?.();
     if (gpu?.sceneBuffer) gpu.sceneBuffer.destroy?.();
-    gpu = gpu ? { ...gpu, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, postBindGroup: null, handBindGroup: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0 } : null;
+    if (gpu?.shadowBuffer) gpu.shadowBuffer.destroy?.();
+    gpu = gpu ? { ...gpu, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, postBindGroup: null, handBindGroup: null, shadowBindGroup: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0, shadowBuffer: null, shadowBufferCapacity: 0, shadowVertexCount: 0 } : null;
     // Crucial after device loss: same-size canvases must still recreate GPU attachments.
     resizeKey = '';
   }
@@ -833,20 +902,23 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function sampleGpuCompletion(completionMs: number): void {
     const now = performance.now();
-    // 50 FPS is not a reason to degrade the image. Only count very slow completed GPU work
-    // (about 16 FPS or worse) and require a long run of samples before changing resolution.
-    if (completionMs > 60) { slowGpuCompletionSamples++; fastGpuCompletionSamples = 0; }
-    else if (completionMs < 24) { fastGpuCompletionSamples++; slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); }
-    else { slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); fastGpuCompletionSamples = Math.max(0, fastGpuCompletionSamples - 2); }
-    if (now - lastGpuScaleChangeAt < 8000) return;
-    if (slowGpuCompletionSamples >= 10 && adaptiveGpuScale > 0.60) {
+    const measuredFps = Number.isFinite(frame?.measuredFps) ? (frame?.measuredFps as number) : 60;
+    // Do not react to GPU timings alone. Preserve image quality unless the measured game FPS
+    // stays below 15 for 8 seconds and GPU work also consistently exceeds a 66.7 ms frame.
+    if (measuredFps < 15) {
+      if (lowFpsSinceAt <= 0) lowFpsSinceAt = now;
+      if (completionMs > 66.7) slowGpuCompletionSamples++;
+      else slowGpuCompletionSamples = 0;
+    } else {
+      lowFpsSinceAt = 0;
+      slowGpuCompletionSamples = 0;
+    }
+    if (now - lastGpuScaleChangeAt < 8000 || lowFpsSinceAt <= 0 || now - lowFpsSinceAt < 8000) return;
+    if (measuredFps < 15 && slowGpuCompletionSamples >= 10 && adaptiveGpuScale > 0.60) {
       adaptiveGpuScale = Math.max(0.60, adaptiveGpuScale - 0.04);
-      slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
-      initMessage = 'WebGPU is lowering internal resolution after sustained severe GPU stalls.';
-    } else if (fastGpuCompletionSamples >= 90 && adaptiveGpuScale < adaptiveGpuScaleCap && now - lastGpuScaleChangeAt > 15000) {
-      adaptiveGpuScale = Math.min(adaptiveGpuScaleCap, 1.0, adaptiveGpuScale + 0.02);
-      slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
-      initMessage = 'WebGPU restored internal resolution after sustained smooth frames.';
+      slowGpuCompletionSamples = 0;
+      lastGpuScaleChangeAt = now;
+      initMessage = 'WebGPU reduced internal resolution only after 8 seconds below 15 FPS plus sustained GPU stalls.';
     }
   }
 
@@ -1043,7 +1115,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   /** Box positioned relative to the camera basis, used for a stable first-person arm/tool. */
   function appendViewBox(
     values: number[], currentFrame: VoxolithCameraFrame, centerView: readonly [number, number, number],
-    size: readonly [number, number, number], color: readonly [number, number, number], tileId: number | null = null,
+    size: readonly [number, number, number], color: readonly [number, number, number], tileId: number | null = null, tilt = 0,
   ): void {
     const cam = currentFrame.cameraPosition;
     const right = currentFrame.cameraRight || [1, 0, 0];
@@ -1058,9 +1130,15 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const face = FACE_DATA[faceIndex];
       for (const corner of TRIANGLE_CORNERS) {
         const point = face.p[corner];
-        const lx = (point[0] - 0.5) * size[0];
-        const ly = (point[1] - 0.5) * size[1];
+        let lx = (point[0] - 0.5) * size[0];
+        let ly = (point[1] - 0.5) * size[1];
         const lz = (point[2] - 0.5) * size[2];
+        if (tilt !== 0) {
+          const cs = Math.cos(tilt), sn = Math.sin(tilt);
+          const rolledX = lx * cs - ly * sn;
+          ly = lx * sn + ly * cs;
+          lx = rolledX;
+        }
         const world: [number, number, number] = [
           center[0] + right[0] * lx + up[0] * ly + forward[0] * lz,
           center[1] + right[1] * lx + up[1] * ly + forward[1] * lz,
@@ -1117,7 +1195,20 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return (n >>> 0) / 4294967296;
   }
 
-  function buildSceneVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame, handValues: number[]): Float32Array {
+  function appendSoftShadowQuad(values: number[], x: number, y: number, z: number, radiusX: number, radiusZ: number, strength: number): void {
+    const corners: Array<{ p: [number, number, number]; uv: [number, number] }> = [
+      { p: [x - radiusX, y + 0.012, z - radiusZ], uv: [0, 0] },
+      { p: [x + radiusX, y + 0.012, z - radiusZ], uv: [1, 0] },
+      { p: [x + radiusX, y + 0.012, z + radiusZ], uv: [1, 1] },
+      { p: [x - radiusX, y + 0.012, z + radiusZ], uv: [0, 1] },
+    ];
+    for (const index of TRIANGLE_CORNERS) {
+      const vertex = corners[index];
+      pushVertex(values, vertex.p, vertex.uv, [strength, 0, 0], 5);
+    }
+  }
+
+  function buildSceneVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame, handValues: number[], shadowValues: number[]): Float32Array {
     const values: number[] = [];
     const cam = currentFrame.cameraPosition;
     const right = currentFrame.cameraRight || [1, 0, 0];
@@ -1172,6 +1263,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       } else {
         playerDeathStartTick.delete(player.id);
       }
+      if ((player.x - cam[0]) ** 2 + (player.z - cam[2]) ** 2 < 58 * 58) {
+        const shadowStrength = (0.18 + (currentFrame.daylight || 0) * 0.10) * (currentFrame.storm ? 0.82 : 1.0);
+        appendSoftShadowQuad(shadowValues, player.x, player.y, player.z, 0.40, 0.29, shadowStrength);
+      }
       const hurt = (player.hurtTicks || 0) > 0;
       const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.28, 0.52, 0.76];
       const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.86, 0.67, 0.51];
@@ -1180,14 +1275,16 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         // Articulated first-person sleeve, cuff, palm, thumb and fingers follow camera pitch/yaw
         // exactly. This was previously a single world-up box, which looked detached in Voxolith.
         const swing = Math.max(0, Math.min(1, currentFrame.handSwing || 0));
-        const pull = swing * 0.105;
+        const swingEase = swing * swing * (3 - 2 * swing);
+        const pull = swingEase * 0.19;
+        const handLift = Math.sin(swingEase * Math.PI) * 0.075;
         const handSkin: [number, number, number] = (currentFrame.handHurt || hurt) ? [1.0, 0.25, 0.21] : [0.82, 0.59, 0.43];
         const sleeve: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.82, 0.20, 0.18] : [0.22, 0.43, 0.67];
         const cuff: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.48, 0.12, 0.12] : [0.12, 0.25, 0.42];
-        appendViewBox(handValues, currentFrame, [0.405, -0.385 - pull * 0.55, 0.76 - pull * 0.55], [0.285, 0.38, 0.27], sleeve);
-        appendViewBox(handValues, currentFrame, [0.405, -0.575 - pull * 0.62, 0.82 - pull * 0.55], [0.292, 0.085, 0.282], cuff);
-        appendViewBox(handValues, currentFrame, [0.405, -0.553 - pull * 0.62, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.33, 0.55, 0.75]);
-        appendViewBox(handValues, currentFrame, [0.405, -0.665 - pull * 0.72, 0.91 - pull * 0.68], [0.215, 0.17, 0.19], handSkin);
+        appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.385 - pull * 0.55 + handLift, 0.76 - pull * 0.55], [0.285, 0.38, 0.27], sleeve);
+        appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.575 - pull * 0.62 + handLift, 0.82 - pull * 0.55], [0.292, 0.085, 0.282], cuff);
+        appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.553 - pull * 0.62 + handLift, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.33, 0.55, 0.75]);
+        appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.665 - pull * 0.72 + handLift, 0.91 - pull * 0.68], [0.215, 0.17, 0.19], handSkin);
         // Knuckle ridge and a clearer thumb pad give the blocky hand more shape without costly meshes.
         appendViewBox(handValues, currentFrame, [0.405, -0.626 - pull * 0.72, 0.958 - pull * 0.68], [0.175, 0.050, 0.035], [handSkin[0] * 0.92, handSkin[1] * 0.92, handSkin[2] * 0.92]);
         appendViewBox(handValues, currentFrame, [0.287, -0.634 - pull * 0.70, 0.88 - pull * 0.65], [0.082, 0.135, 0.125], handSkin);
@@ -1200,11 +1297,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         }
         if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
           if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162, 163, 164, 165, 166, 167].includes(player.heldItem)) {
-            appendViewBox(handValues, currentFrame, [0.355, -0.505 - pull * 0.45, 0.84 - pull * 0.8], [0.19, 0.19, 0.19], [1, 1, 1], player.heldItem);
+            // Blocks sit slightly above the palm, tilted toward the camera, and follow the swing arc.
+            appendViewBox(handValues, currentFrame,
+              [0.355 - swingEase * 0.075, -0.505 - pull * 0.45 + handLift, 0.84 - pull * 0.8],
+              [0.205, 0.205, 0.205], [1, 1, 1], player.heldItem, -0.18 - swingEase * 0.20);
           } else {
             // A readable stylised tool silhouette: wooden handle and a contrasting head.
-            appendViewBox(handValues, currentFrame, [0.35, -0.50 - pull * 0.50, 0.89 - pull * 0.72], [0.055, 0.31, 0.055], [0.49, 0.30, 0.15]);
-            appendViewBox(handValues, currentFrame, [0.35, -0.365 - pull * 0.50, 0.90 - pull * 0.72], [0.19, 0.085, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.59, 0.66, 0.70]);
+            appendViewBox(handValues, currentFrame, [0.35 - swingEase * 0.10, -0.50 - pull * 0.50 + handLift, 0.89 - pull * 0.72], [0.055, 0.31, 0.055], [0.49, 0.30, 0.15], null, -0.10 - swingEase * 0.42);
+            appendViewBox(handValues, currentFrame, [0.35 - swingEase * 0.10, -0.365 - pull * 0.50 + handLift, 0.90 - pull * 0.72], [0.19, 0.085, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.59, 0.66, 0.70], null, -0.10 - swingEase * 0.42);
           }
         }
         continue;
@@ -1235,12 +1335,57 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       }
     }
 
+    // One-shot mob death sequence driven by authoritative kill events. The corpse tips over,
+    // fades out, then emits a compact species-tinted pixel burst; event IDs prevent repetition.
+    const activeMobDeaths = new Set<number>();
+    for (const death of entities.deaths || []) {
+      const start = mobDeathStartTick.get(death.eventId) ?? death.time;
+      mobDeathStartTick.set(death.eventId, start);
+      const age = Math.max(0, renderTick - start);
+      if (age > 25) { mobDeathStartTick.delete(death.eventId); continue; }
+      activeMobDeaths.add(death.entityId);
+      const distanceSq = (death.x - cam[0]) ** 2 + (death.y - cam[1]) ** 2 + (death.z - cam[2]) ** 2;
+      if (distanceSq > 76 * 76) continue;
+      const species: Record<string, [number, number, number]> = {
+        pig: [0.91, 0.48, 0.55], sheep: [0.92, 0.89, 0.79], cow: [0.52, 0.34, 0.23],
+        chicken: [0.96, 0.84, 0.51], rabbit: [0.74, 0.61, 0.50], fox: [0.95, 0.43, 0.14],
+        wolf: [0.58, 0.56, 0.53], deer: [0.71, 0.48, 0.26],
+      };
+      const tint = species[death.kind] || [0.82, 0.78, 0.70];
+      const fadeT = Math.max(0, Math.min(1, (age - 10) / 7));
+      if (age <= 17) {
+        const t = Math.min(1, age / 10);
+        const eased = t * t * (3 - 2 * t);
+        const size: [number, number, number] = death.kind === 'chicken' || death.kind === 'rabbit' ? [0.36, 0.27, 0.42] : [0.56, 0.42, 0.68];
+        appendBox(values, [death.x, death.y + 0.20 + (1 - eased) * 0.30, death.z], size, death.yaw || 0, tint, null, 1.38 * eased);
+        if (age > 10) {
+          const shrink = Math.max(0.035, 1 - fadeT);
+          appendBox(values, [death.x, death.y + 0.16, death.z], [size[0] * shrink, size[1] * shrink, size[2] * shrink], death.yaw || 0, tint);
+        }
+      }
+      if (age >= 10) {
+        const particleAge = age - 10;
+        const particleFade = Math.max(0, 1 - particleAge / 15);
+        for (let i = 0; i < 12; i++) {
+          const seed = death.eventId * 37 + i * 19;
+          const angle = hash01(seed + 3) * Math.PI * 2;
+          const speed = 0.10 + hash01(seed + 7) * 0.34;
+          const radius = speed * particleAge * 0.075;
+          const lift = hash01(seed + 11) * 0.36 + particleAge * (0.012 + hash01(seed + 17) * 0.008);
+          const size = (0.045 + hash01(seed + 23) * 0.035) * particleFade;
+          const color: [number, number, number] = i % 3 === 0 ? [1, 0.94, 0.78] : [tint[0] * particleFade, tint[1] * particleFade, tint[2] * particleFade];
+          appendBox(values, [death.x + Math.cos(angle) * radius, death.y + 0.28 + lift, death.z + Math.sin(angle) * radius], [size, size, size], 0, color);
+        }
+      }
+    }
+
     const mobColors: Record<string, [number, number, number]> = {
       pig: [0.86, 0.47, 0.53], sheep: [0.82, 0.80, 0.72], cow: [0.45, 0.30, 0.20],
       chicken: [0.92, 0.88, 0.69], rabbit: [0.66, 0.54, 0.43], fox: [0.85, 0.34, 0.10],
       wolf: [0.48, 0.46, 0.43], deer: [0.58, 0.38, 0.20],
     };
     for (const animal of entities.animals || []) {
+      if (activeMobDeaths.has(animal.id)) continue;
       const animalDistanceSq = (animal.x - cam[0]) ** 2 + (animal.y - cam[1]) ** 2 + (animal.z - cam[2]) ** 2;
       const animalCullDistance = adaptiveGpuScaleCap < 0.5 ? 34 : adaptiveGpuScale < 0.7 ? 48 : 76;
       if (animalDistanceSq > animalCullDistance * animalCullDistance) continue;
@@ -1249,11 +1394,19 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const small = animal.kind === 'chicken' || animal.kind === 'rabbit';
       const bodySize: [number, number, number] = small ? [0.42, 0.34, 0.50] : [0.64, 0.52, 0.82];
       const headSize: [number, number, number] = small ? [0.25, 0.24, 0.25] : [0.34, 0.34, 0.34];
-      const yaw = animal.yaw || 0; // Simulation yaw already matches the mob meshes' local -Z forward axis; do not invert it.
+      // Derive the visual heading from the same authoritative movement vector as the simulation.
+      // The head is attached ahead of the body; all face features below are relative to this point.
+      const directionLength = Math.hypot(animal.dirX || 0, animal.dirZ || 0);
+      const yaw = directionLength > 0.01 ? Math.atan2(-(animal.dirX || 0), -(animal.dirZ || 0)) : (animal.yaw || 0);
       const speedFactor = Math.min(1, Math.max(0, Math.abs(animal.speed || 0) * 2.0));
       const stride = Math.sin(renderTick * 0.48 + animal.id * 1.73) * 0.13 * speedFactor;
       const front = rotateLocalOffset(animal.x, animal.z, 0, -bodySize[2] * 0.53, yaw);
       const headY = animal.y + bodySize[1] * 1.35;
+      if (animalDistanceSq < 48 * 48) {
+        const shadowStrength = (0.16 + (currentFrame.daylight || 0) * 0.08) * (currentFrame.storm ? 0.80 : 1.0);
+        appendSoftShadowQuad(shadowValues, animal.x, animal.y, animal.z,
+          small ? 0.24 : 0.35, small ? 0.20 : 0.27, shadowStrength);
+      }
       appendBox(values, [animal.x, animal.y + bodySize[1] * 0.70, animal.z], bodySize, yaw, bodyColor);
       appendBox(values, [front[0], headY, front[1]], headSize, yaw, bodyColor);
       // Muzzle and eyes face local -Z, transformed with exactly the same yaw as the body.
@@ -1261,19 +1414,19 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         : animal.kind === 'cow' ? [0.57, 0.42, 0.34] : animal.kind === 'chicken' ? [0.95, 0.59, 0.10]
         : animal.kind === 'wolf' ? [0.31, 0.29, 0.27] : animal.kind === 'fox' ? [0.91, 0.72, 0.49]
         : animal.kind === 'deer' ? [0.45, 0.28, 0.15] : base;
-      const muzzleOffset = animal.kind === 'chicken' ? bodySize[2] * 0.73 : headSize[2] * 0.68;
-      const muzzle = rotateLocalOffset(animal.x, animal.z, 0, -muzzleOffset, yaw);
+      const muzzleOffset = animal.kind === 'chicken' ? headSize[2] * 0.72 : headSize[2] * 0.68;
+      const muzzle = rotateLocalOffset(front[0], front[1], 0, -muzzleOffset, yaw);
       appendBox(values, [muzzle[0], headY - (animal.kind === 'deer' ? 0.07 : 0.04), muzzle[1]],
         [small ? 0.13 : 0.20, small ? 0.11 : 0.15, small ? 0.12 : 0.16], yaw, muzzleColor);
       for (const eyeSide of [-1, 1]) {
-        const eye = rotateLocalOffset(animal.x, animal.z, eyeSide * (small ? 0.075 : 0.105), -muzzleOffset * 0.68, yaw);
+        const eye = rotateLocalOffset(front[0], front[1], eyeSide * (small ? 0.075 : 0.105), -muzzleOffset * 0.55, yaw);
         appendBox(values, [eye[0], headY + 0.035, eye[1]], [0.045, 0.045, 0.035], yaw, [0.035, 0.027, 0.022]);
       }
       if (animal.kind === 'wolf' || animal.kind === 'fox' || animal.kind === 'rabbit' || animal.kind === 'deer') {
         const earHeight = animal.kind === 'deer' ? 0.24 : animal.kind === 'rabbit' ? 0.32 : 0.18;
         const earY = headY + (animal.kind === 'deer' ? 0.23 : 0.20);
         for (const side of [-1, 1]) {
-          const ear = rotateLocalOffset(animal.x, animal.z, side * (small ? 0.075 : 0.13), -muzzleOffset * 0.47, yaw);
+          const ear = rotateLocalOffset(front[0], front[1], side * (small ? 0.075 : 0.13), -muzzleOffset * 0.20, yaw);
           appendBox(values, [ear[0], earY, ear[1]], [animal.kind === 'rabbit' ? 0.075 : 0.095, earHeight, 0.075], yaw,
             animal.kind === 'fox' ? [0.78, 0.25, 0.10] : animal.kind === 'wolf' ? [0.37, 0.35, 0.33] : animal.kind === 'deer' ? [0.70, 0.50, 0.28] : [0.73, 0.48, 0.45]);
         }
@@ -1306,7 +1459,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       } else if (animal.kind === 'fox') {
         const tail = rotateLocalOffset(animal.x,animal.z,0,bodySize[2]*0.74,yaw);
         appendBox(values,[tail[0],animal.y+0.39,tail[1]],[0.24,0.25,0.44],yaw,[0.88,0.39,0.12],null,0.35);
-        appendBox(values,[tail[0],animal.y+0.39,tail[1]+Math.cos(yaw)*0.04],[0.22,0.18,0.13],yaw,[0.94,0.87,0.74]);
+        const tailTip = rotateLocalOffset(animal.x, animal.z, 0, bodySize[2] * 0.89, yaw);
+        appendBox(values,[tailTip[0],animal.y+0.39,tailTip[1]],[0.22,0.18,0.13],yaw,[0.94,0.87,0.74]);
       }
       const legY = animal.y + (small ? 0.12 : 0.18);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
@@ -1397,7 +1551,20 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   function uploadSceneGeometry(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): void {
     if (!gpu) return;
     const handValues: number[] = [];
-    const data = buildSceneVertices(entities, currentFrame, handValues);
+    const shadowValues: number[] = [];
+    const data = buildSceneVertices(entities, currentFrame, handValues, shadowValues);
+    const shadowData = new Float32Array(shadowValues);
+    const shadowBytes = Math.max(4, shadowData.byteLength);
+    if (!gpu.shadowBuffer || gpu.shadowBufferCapacity < shadowBytes) {
+      const old = gpu.shadowBuffer;
+      let capacity = Math.max(4096, gpu.shadowBufferCapacity || 0);
+      while (capacity < shadowBytes) capacity *= 2;
+      gpu.shadowBuffer = gpu.device.createBuffer({ size: capacity, usage: 0x20 | 0x08 }); // VERTEX | COPY_DST
+      gpu.shadowBufferCapacity = capacity;
+      old?.destroy?.();
+    }
+    if (shadowData.length) gpu.device.queue.writeBuffer(gpu.shadowBuffer, 0, shadowData);
+    gpu.shadowVertexCount = shadowData.length / 9;
     const bytes = Math.max(4, data.byteLength);
     if (!gpu.sceneBuffer || gpu.sceneBufferCapacity < bytes) {
       const old = gpu.sceneBuffer;
@@ -1605,8 +1772,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
                 faceVisible = false;
               }
             } else {
-              // Keep terrain faces at the shoreline; the water surface is built separately.
-              faceVisible = neighbour === 0 || neighbourIsWater;
+              // Keep exposed sides beside water AND non-cubic props (grass, flowers, bamboo,
+              // torches, mushrooms, lichen and open lattice). Those props do not fill their
+              // whole voxel cell, so culling the neighbouring face made solid blocks vanish
+              // behind the plants and let the far side of the world show through.
+              faceVisible = neighbour === 0 || neighbourIsWater || isNonCubeVisualBlock(neighbour);
             }
             if (!faceVisible) continue;
             const tile = tileForBlock(id, faceIndex);
@@ -1954,7 +2124,17 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         pass.setVertexBuffer(0, chunk.vertexBuffer);
         pass.draw(chunk.vertexCount, 1, 0, 0);
       }
-      // Dynamic scene stream contains voxel characters, held items, drops, falling sand,
+      // Soft, alpha-blended contact shadows sit on the terrain without writing over its depth.
+      // The same depth buffer clips them naturally behind walls and other nearer voxel faces.
+      if (gpu.shadowBuffer && gpu.shadowVertexCount > 0 && gpu.shadowBindGroup) {
+        pass.setPipeline(gpu.shadowPipeline);
+        pass.setBindGroup(0, gpu.shadowBindGroup);
+        pass.setVertexBuffer(0, gpu.shadowBuffer);
+        pass.draw(gpu.shadowVertexCount, 1, 0, 0);
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bindGroup);
+      }
+      // Dynamic scene stream contains voxel characters, wildlife, drops, falling sand,
       // impact/death particles and GPU rain. Every object shares the terrain depth buffer,
       // so entities are actually hidden behind the blocks rather than merely painted on top.
       if (gpu.sceneBuffer && gpu.sceneVertexCount > 0) {
@@ -2146,6 +2326,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         prePromotionCompletionSamples = 0;
         adaptiveGpuScaleCap = 1.0;
         adaptiveGpuScale = 1.0;
+        slowGpuCompletionSamples = 0;
+        lowFpsSinceAt = 0;
+        lastGpuScaleChangeAt = performance.now();
         initMessage = 'WebGPU compatibility renderer enabled; starting a fresh adapter and camera-chunk build.';
         // Always make Tentar WebGPU novamente a real restart, even if the previous attempt
         // was stuck (rather than formally failed) after adapter creation or during chunk building.

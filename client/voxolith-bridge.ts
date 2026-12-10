@@ -19,7 +19,7 @@ export type VoxolithEntitySnapshot = {
   players: Array<{ id: string; x: number; y: number; z: number; yaw: number; pitch?: number; vx?: number; vy?: number; vz?: number; health: number; hunger?: number; dead: boolean; heldItem: number; heldCount?: number; hurtTicks?: number; isLocal?: boolean }>;
   animals: Array<{ id: number; kind: string; x: number; y: number; z: number; yaw: number; dirX?: number; dirZ?: number; speed?: number; hurtTicks: number }>;
   drops: Array<{ id: number; item: number; count: number; x: number; y: number; z: number; age?: number }>;
-  deaths?: Array<{ eventId: number; entityId: number; kind: string; x: number; y: number; z: number; time: number }>;
+  deaths?: Array<{ eventId: number; entityId: number; kind: string; x: number; y: number; z: number; yaw?: number; time: number }>;
   criticalHits?: Array<{ eventId: number; x: number; y: number; z: number; time: number }>;
   breakEvents?: Array<{ id: number; block: number; x: number; y: number; z: number; time: number }>;
   fallingSand?: Array<{ x: number; y: number; z: number; progress: number; block?: number }>;
@@ -57,6 +57,8 @@ export type VoxolithCameraFrame = {
   viewportWidth: number;
   viewportHeight: number;
   pixelRatio: number;
+  /** Smoothed measured frame rate; automatic quality reduction is forbidden at 15 FPS or above. */
+  measuredFps?: number;
   /** 0=eco, 1=balanced, 2=high; used for coordinated adaptive workload, never displayed. */
   qualityTier?: number;
   daylight: number;
