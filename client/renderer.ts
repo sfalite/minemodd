@@ -10,7 +10,7 @@ import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
 import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
 import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
-import { getVoxolithBridgeStatus, getVoxolithSuggestedQualityTier, wantsVoxolithSnapshots, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
+import { getVoxolithBridgeStatus, wantsVoxolithSnapshots, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithGraphicsSettings, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -194,6 +194,44 @@ function atlasUv(tileId: number, corner: number): [number, number] {
   const vBottom = 1 - ((row + 1) * ATLAS_TILE_SIZE - inset) / ATLAS_HEIGHT;
   const corners: [number, number][] = [[u0, vBottom], [u0, vTop], [u1, vTop], [u1, vBottom]];
   return corners[corner] || corners[0];
+}
+
+/** Build a runtime-only flat-color version of a pixel-art canvas. Each tile becomes one
+ * representative color while its original alpha mask stays intact for plants/item silhouettes.
+ * This never mutates the source canvas or packaged texture assets.
+ */
+function createFlatColorCanvas(source: HTMLCanvasElement, columns = 1, rows = 1): HTMLCanvasElement {
+  const output = document.createElement('canvas');
+  output.width = Math.max(1, source.width);
+  output.height = Math.max(1, source.height);
+  const context = output.getContext('2d', { willReadFrequently: true });
+  if (!context || source.width <= 0 || source.height <= 0) return output;
+  context.drawImage(source, 0, 0, output.width, output.height);
+  let image: ImageData;
+  try { image = context.getImageData(0, 0, output.width, output.height); }
+  catch { return output; }
+  const tileWidth = output.width / Math.max(1, columns);
+  const tileHeight = output.height / Math.max(1, rows);
+  for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
+    const x0 = Math.floor(col * tileWidth), x1 = Math.min(output.width, Math.ceil((col + 1) * tileWidth));
+    const y0 = Math.floor(row * tileHeight), y1 = Math.min(output.height, Math.ceil((row + 1) * tileHeight));
+    let r = 0, g = 0, b = 0, count = 0;
+    const stepX = Math.max(1, Math.floor((x1 - x0) / 24));
+    const stepY = Math.max(1, Math.floor((y1 - y0) / 24));
+    for (let y = y0; y < y1; y += stepY) for (let x = x0; x < x1; x += stepX) {
+      const i = (y * output.width + x) * 4;
+      if (image.data[i + 3] < 96) continue;
+      r += image.data[i]; g += image.data[i + 1]; b += image.data[i + 2]; count++;
+    }
+    const color = count ? [Math.round(r / count), Math.round(g / count), Math.round(b / count)] : [112, 112, 112];
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * output.width + x) * 4;
+      if (image.data[i + 3] === 0) continue;
+      image.data[i] = color[0]; image.data[i + 1] = color[1]; image.data[i + 2] = color[2];
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return output;
 }
 
 function createWaterTexture(): THREE.CanvasTexture {
@@ -620,6 +658,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   };
   let activeQualityTier = initialQualityTier; // 0=eco, 1=balanced, 2=high
   let manualShadowsEnabled = true;
+  let manualTexturesEnabled = true;
   let manualResolutionScale = 1.0;
   let manualReflectionsEnabled = true;
   let manualPostProcessingEnabled = true;
@@ -982,8 +1021,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   publishCloudsToVoxolith();
 
   const blockAtlasCanvas = createBlockAtlasCanvas();
+  const flatBlockAtlasCanvas = createFlatColorCanvas(blockAtlasCanvas, 8, 21);
   setVoxolithTextureAtlas(blockAtlasCanvas);
   const blockAtlasTexture = new THREE.CanvasTexture(blockAtlasCanvas);
+  const flatBlockAtlasTexture = new THREE.CanvasTexture(flatBlockAtlasCanvas);
   blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
   blockAtlasTexture.magFilter = THREE.NearestFilter;
   blockAtlasTexture.minFilter = THREE.NearestFilter;
@@ -991,7 +1032,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   blockAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
   blockAtlasTexture.generateMipmaps = false;
   blockAtlasTexture.needsUpdate = true;
+  flatBlockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
+  flatBlockAtlasTexture.magFilter = THREE.NearestFilter;
+  flatBlockAtlasTexture.minFilter = THREE.NearestFilter;
+  flatBlockAtlasTexture.wrapS = THREE.ClampToEdgeWrapping;
+  flatBlockAtlasTexture.wrapT = THREE.ClampToEdgeWrapping;
+  flatBlockAtlasTexture.generateMipmaps = false;
+  flatBlockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();
+  const flatDropTextures = new Map<number, THREE.CanvasTexture>();
   const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide });
   // Held objects reuse the same actual 3D models as world drops (cubes, tools,
   // plants and faceted item meshes), rather than flattening non-block items into icon planes.
@@ -2225,12 +2274,27 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     return texture;
   }
+  function flatTextureForDrop(itemId: number): THREE.CanvasTexture {
+    let texture = flatDropTextures.get(itemId);
+    if (!texture) {
+      const flatCanvas = createFlatColorCanvas(createItemIconCanvas(itemId, 64));
+      texture = new THREE.CanvasTexture(flatCanvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false;
+      texture.needsUpdate = true;
+      flatDropTextures.set(itemId, texture);
+    }
+    return texture;
+  }
 
   const solidDropBlockIds = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17, 18, 21, 40, 41, 42, 43, 44, 45, 46, 47, 50, 51, 52, 53, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71, 75, 76, 77, 78]);
   function makeDropObject(itemId: number): THREE.Group {
     const root = new THREE.Group();
-    const map = textureForDrop(itemId);
+    const map = manualTexturesEnabled ? textureForDrop(itemId) : flatTextureForDrop(itemId);
     const iconMaterial = new THREE.MeshLambertMaterial({ map, color: 0xffffff, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide });
+    iconMaterial.userData.moddcraftItemTextureId = itemId;
     const brownMaterial = new THREE.MeshLambertMaterial({ color: 0x8a5a32 });
     const darkMaterial = new THREE.MeshLambertMaterial({ color: 0x565e68 });
     const redMaterial = new THREE.MeshLambertMaterial({ color: 0xe24b3b });
@@ -2255,6 +2319,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     } else if (itemId === 19 || itemId === 20 || itemId === 26 || itemId === 27 || itemId === 81 || itemId === 83 || itemId === 84 || itemId === 85) {
       const color = itemId === 19 ? 0xf3d94f : itemId === 20 ? 0xd94847 : itemId === 26 ? 0xe6e3d9 : itemId === 81 ? 0x7088f5 : itemId === 83 ? 0x98613e : itemId === 84 ? 0xd94141 : itemId === 85 ? 0x35884d : 0x5f9c40;
       const plantMaterial = new THREE.MeshLambertMaterial({ color, map: itemId === 27 ? map : null, transparent: itemId === 19 || itemId === 20 || itemId === 26, alphaTest: 0.05, side: THREE.DoubleSide });
+      if (itemId === 27) plantMaterial.userData.moddcraftItemTextureId = itemId;
       materials.push(plantMaterial);
       add(new THREE.PlaneGeometry(0.18, 0.28), plantMaterial, 0, 0, 0, 0, 0.0, -0.2);
       add(new THREE.PlaneGeometry(0.18, 0.28), plantMaterial, 0, 0, 0, 0, Math.PI / 2, -0.2);
@@ -3046,6 +3111,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const selectedIndex = Math.max(0, Math.min(8, Math.trunc(self.selected || 0)));
     const selectedCount = self.counts?.[selectedIndex] || 0;
     const selectedItemId = selectedCount > 0 ? (self.slots?.[selectedIndex] || 0) : 0;
+    // In first person, the held item replaces the entire bare hand; the hand returns only
+    // when the selected hotbar slot is empty. The item remains anchored at the palm position.
+    handRoot.visible = !self.dead && !thirdPerson && selectedItemId <= 0;
     syncLocalHeldItem(selectedItemId);
     heldItemRoot.visible = !self.dead && !thirdPerson && selectedItemId > 0;
 
@@ -3265,6 +3333,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         resolutionScale: manualResolutionScale,
         shadowsEnabled: manualShadowsEnabled,
         reflectionsEnabled: manualReflectionsEnabled,
+        texturesEnabled: manualTexturesEnabled,
         measuredFps: latestMeasuredFps,
         qualityTier: activeQualityTier,
         daylight: atmosphereDay,
@@ -3391,8 +3460,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     waterMaterial.dispose();
     waterTexture.dispose();
     blockAtlasTexture.dispose();
+    flatBlockAtlasTexture.dispose();
     for (const texture of dropTextures.values()) texture.dispose();
+    for (const texture of flatDropTextures.values()) texture.dispose();
     dropTextures.clear();
+    flatDropTextures.clear();
     disposeLocalNavigation();
     composer.dispose();
     try { threeWebGpuRenderer?.dispose?.(); } catch { /* best-effort cleanup */ }
@@ -3404,34 +3476,67 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
 
-  function setGraphicsSettings(settings: { qualityTier?: number; resolutionScale?: number; shadows?: boolean; reflections?: boolean; postProcessing?: boolean }): void {
+  function setGraphicsSettings(settings: { qualityTier?: number; resolutionScale?: number; shadows?: boolean; reflections?: boolean; postProcessing?: boolean; textures?: boolean }): void {
     if (typeof settings.qualityTier === 'number') applyQualityTier(settings.qualityTier);
+
     if (typeof settings.resolutionScale === 'number' && Number.isFinite(settings.resolutionScale)) {
-      manualResolutionScale = Math.max(0.5, Math.min(1.5, settings.resolutionScale));
-      canvasWidth = 0; canvasHeight = 0; resize();
-      if (threeWebGpuReady && threeWebGpuRenderer) {
-        try {
-          const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
-          const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
-          threeWebGpuRenderer.setPixelRatio(Math.max(0.5, Math.min(2, renderPixelRatioForTier(activeQualityTier, width, height) * manualResolutionScale)));
-          threeWebGpuRenderer.setSize(width, height, false);
-        } catch { /* The stable renderer remains available if the optional path rejects a setting. */ }
+      const nextResolutionScale = Math.max(0.5, Math.min(1.5, settings.resolutionScale));
+      if (Math.abs(nextResolutionScale - manualResolutionScale) > 0.0001) {
+        manualResolutionScale = nextResolutionScale;
+        canvasWidth = 0; canvasHeight = 0; resize();
+        if (threeWebGpuReady && threeWebGpuRenderer) {
+          try {
+            const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
+            const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
+            threeWebGpuRenderer.setPixelRatio(Math.max(0.5, Math.min(2, renderPixelRatioForTier(activeQualityTier, width, height) * manualResolutionScale)));
+            threeWebGpuRenderer.setSize(width, height, false);
+          } catch { /* The stable renderer remains available if the optional path rejects a setting. */ }
+        }
       }
     }
-    if (typeof settings.shadows === 'boolean') {
+    if (typeof settings.shadows === 'boolean' && settings.shadows !== manualShadowsEnabled) {
       manualShadowsEnabled = settings.shadows;
       renderer.shadowMap.enabled = manualShadowsEnabled;
       sun.castShadow = manualShadowsEnabled;
       if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = manualShadowsEnabled;
       requestShadowRefresh(); lastShadowUpdateBucket = -1;
     }
-    if (typeof settings.reflections === 'boolean') {
+    if (typeof settings.reflections === 'boolean' && settings.reflections !== manualReflectionsEnabled) {
       manualReflectionsEnabled = settings.reflections;
       waterMaterial.specular.setHex(manualReflectionsEnabled ? 0x6e9fc2 : 0x000000);
       waterMaterial.shininess = manualReflectionsEnabled ? 22 : 0;
       waterMaterial.needsUpdate = true;
     }
-    if (typeof settings.postProcessing === 'boolean') manualPostProcessingEnabled = settings.postProcessing;
+    if (typeof settings.postProcessing === 'boolean' && settings.postProcessing !== manualPostProcessingEnabled) manualPostProcessingEnabled = settings.postProcessing;
+    if (typeof settings.textures === 'boolean' && settings.textures !== manualTexturesEnabled) {
+      manualTexturesEnabled = settings.textures;
+      blockMaterial.map = manualTexturesEnabled ? blockAtlasTexture : flatBlockAtlasTexture;
+      blockMaterial.needsUpdate = true;
+      waterMaterial.map = manualTexturesEnabled ? waterTexture : null;
+      waterMaterial.color.setHex(manualTexturesEnabled ? 0xffffff : 0x5c9bc5);
+      waterMaterial.needsUpdate = true;
+      scene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+          const itemId = material.userData?.moddcraftItemTextureId;
+          if (!Number.isInteger(itemId)) continue;
+          const nextMap = manualTexturesEnabled ? textureForDrop(itemId) : flatTextureForDrop(itemId);
+          if (material.map !== nextMap) { material.map = nextMap; material.needsUpdate = true; }
+        }
+      });
+    }
+
+    // Keep the WebGPU/Voxolith compatibility renderer on the exact same manual settings.
+    // The bridge stores these values before a match starts and replays them if the host initializes later.
+    setVoxolithGraphicsSettings({
+      qualityTier: activeQualityTier,
+      resolutionScale: manualResolutionScale,
+      shadowsEnabled: manualShadowsEnabled,
+      reflectionsEnabled: manualReflectionsEnabled,
+      texturesEnabled: manualTexturesEnabled,
+      postProcessingEnabled: manualPostProcessingEnabled,
+    });
   }
 
   function setHandAction(active: boolean) {

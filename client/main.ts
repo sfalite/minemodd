@@ -303,16 +303,42 @@ const resolutionValue = document.getElementById('resolution-value') as HTMLOutpu
 const shadowsControl = document.getElementById('graphics-shadows') as HTMLInputElement;
 const reflectionsControl = document.getElementById('graphics-reflections') as HTMLInputElement;
 const postFxControl = document.getElementById('graphics-postfx') as HTMLInputElement;
-function applyManualGraphicsSettings(): void {
-  resolutionValue.value = `${resolutionControl.value}%`;
-  renderer.setGraphicsSettings({
-    qualityTier: Number(qualityControl.value),
-    resolutionScale: Number(resolutionControl.value) / 100,
-    shadows: shadowsControl.checked,
-    reflections: reflectionsControl.checked,
-    postProcessing: postFxControl.checked,
-  });
+const texturesControl = document.getElementById('graphics-textures') as HTMLInputElement;
+const GRAPHICS_STORAGE_KEY = 'moddcraft.graphics-settings.v1';
+function restoreSavedGraphicsSettings(): void {
+  try {
+    const raw = localStorage.getItem(GRAPHICS_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof saved.qualityTier === 'number' && Number.isFinite(saved.qualityTier)) {
+      qualityControl.value = String(Math.max(0, Math.min(2, Math.trunc(saved.qualityTier))));
+    }
+    if (typeof saved.resolutionScale === 'number' && Number.isFinite(saved.resolutionScale)) {
+      const percent = Math.round(Math.max(0.5, Math.min(1.5, saved.resolutionScale)) * 100 / 10) * 10;
+      resolutionControl.value = String(Math.max(50, Math.min(150, percent)));
+    }
+    if (typeof saved.textures === 'boolean') texturesControl.checked = saved.textures;
+    if (typeof saved.shadows === 'boolean') shadowsControl.checked = saved.shadows;
+    if (typeof saved.reflections === 'boolean') reflectionsControl.checked = saved.reflections;
+    if (typeof saved.postProcessing === 'boolean') postFxControl.checked = saved.postProcessing;
+  } catch { /* Browser storage may be unavailable; use the visible default Settings. */ }
 }
+function applyManualGraphicsSettings(save = true): void {
+  const qualityTier = Number(qualityControl.value);
+  const resolutionScale = Number(resolutionControl.value) / 100;
+  const shadows = shadowsControl.checked;
+  const reflections = reflectionsControl.checked;
+  const postProcessing = postFxControl.checked;
+  const textures = texturesControl.checked;
+  resolutionValue.value = `${resolutionControl.value}%`;
+  renderer.setGraphicsSettings({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures });
+  if (save) {
+    try {
+      localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures }));
+    } catch { /* Settings still apply for this session when storage is blocked. */ }
+  }
+}
+restoreSavedGraphicsSettings();
 function closeSettings(): void { settingsPanel.classList.add('hidden'); settingsToggle.classList.remove('active'); settingsToggle.setAttribute('aria-expanded', 'false'); }
 settingsToggle.addEventListener('click', () => {
   const opening = settingsPanel.classList.contains('hidden');
@@ -322,11 +348,13 @@ settingsToggle.addEventListener('click', () => {
   if (opening) { ui.setCraftOpen(false); canvas.blur(); }
 });
 settingsClose.addEventListener('click', closeSettings);
-for (const control of [qualityControl, resolutionControl, shadowsControl, reflectionsControl, postFxControl]) {
-  control.addEventListener('input', applyManualGraphicsSettings);
-  control.addEventListener('change', applyManualGraphicsSettings);
+for (const control of [qualityControl, resolutionControl, shadowsControl, reflectionsControl, postFxControl, texturesControl]) {
+  control.addEventListener('input', () => applyManualGraphicsSettings(true));
+  control.addEventListener('change', () => applyManualGraphicsSettings(true));
 }
-applyManualGraphicsSettings();
+// Apply the saved Settings before the first match/render frame. There is no FPS-driven rewrite;
+// only a player edit or this startup restore can change the selected graphics options.
+applyManualGraphicsSettings(false);
 
 function clampPitch(value: number): number {
   return Math.max(-1.45, Math.min(1.45, value));

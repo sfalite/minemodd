@@ -13,7 +13,7 @@ type GpuChunk = { source: ChunkRecord; vertexBuffer: any | null; vertexCount: nu
 type GpuContext = {
   gpu: any; adapter: any; device: any; context: any; format: string; sceneFormat: string;
   pipeline: any; handPipeline: any; shadowPipeline: any; skyPipeline: any; postPipeline: any;
-  uniformBuffer: any; bindGroup: any; handBindGroup: any | null; shadowBindGroup: any | null; skyBindGroup: any; postBindGroup: any | null;
+  uniformBuffer: any; postOptionsBuffer: any; bindGroup: any; handBindGroup: any | null; shadowBindGroup: any | null; skyBindGroup: any; postBindGroup: any | null;
   depthTexture: any | null; handDepthTexture: any | null; sceneColorTexture: any | null; atlasTexture: any; flatAtlasTexture: any; miningTexture: any;
   atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number;
   sceneBuffer: any | null; sceneBufferCapacity: number; sceneVertexCount: number;
@@ -102,8 +102,16 @@ struct VertexOut {
       atlasTexel = vec4<f32>(mix(tileBase.rgb, atlasTexel.rgb, clamp(atlasTexel.a, 0.0, 1.0)), 1.0);
     }
   } else {
+    // Textureless mode keeps each block's representative color. Sample the original atlas only
+    // for alpha masks so cross-shaped grass/flowers and view-model sprites do not become squares.
     atlasTexel = textureSampleLevel(flatAtlas, blockSampler, safeUv, 0.0);
-    if (uv.x >= 0.0 && isOpaqueVoxelFace) { atlasTexel.a = 1.0; }
+    if (uv.x >= 0.0 && isOpaqueVoxelFace) {
+      atlasTexel.a = 1.0;
+    } else if (uv.x >= 0.0) {
+      let alphaMask = textureSampleLevel(blockAtlas, blockSampler, safeUv, 0.0);
+      if (alphaMask.a < 0.12) { discard; }
+      atlasTexel.a = alphaMask.a;
+    }
   }
   let sampledAtlas = atlasTexel.rgb;
 
@@ -317,6 +325,7 @@ fn linearToSrgb(v: f32) -> f32 {
 // compatibility renderer's own offscreen colour texture, so it remains active when WebGPU is primary.
 const POST_SHADER = /* wgsl */ `
 @group(0) @binding(0) var sceneColor: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> postOptions: vec4<f32>;
 struct FullscreenOut { @builtin(position) position: vec4<f32> };
 @vertex fn vsMain(@builtin(vertex_index) index: u32) -> FullscreenOut {
   var positions = array<vec2<f32>, 3>(
@@ -332,6 +341,7 @@ fn bright(c: vec3<f32>) -> vec3<f32> { return max(c - vec3<f32>(0.72), vec3<f32>
   let maxCoord = vec2<i32>(i32(size.x) - 1, i32(size.y) - 1);
   let coord = clamp(vec2<i32>(pixel.xy), vec2<i32>(0, 0), maxCoord);
   let c = textureLoad(sceneColor, coord, 0).rgb;
+  if (postOptions.x < 0.5) { return vec4<f32>(c, 1.0); }
   let left = textureLoad(sceneColor, clamp(coord + vec2<i32>(-2, 0), vec2<i32>(0, 0), maxCoord), 0).rgb;
   let right = textureLoad(sceneColor, clamp(coord + vec2<i32>(2, 0), vec2<i32>(0, 0), maxCoord), 0).rgb;
   let up = textureLoad(sceneColor, clamp(coord + vec2<i32>(0, -2), vec2<i32>(0, 0), maxCoord), 0).rgb;
@@ -467,22 +477,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let initMessage = 'WebGPU experimental renderer is off. Press F8 to try it.';
   let pumpScheduled = false;
   let frame: VoxolithCameraFrame | null = null;
+  let appliedPostProcessingEnabled: boolean | null = null;
   let resizeKey = '';
   // At most one render command may be in flight. The previous implementation could queue
   // multiple complete scene uploads while the GPU was behind, causing growing input/render lag.
   let renderInFlight = false;
   let renderFlightToken = 0;
-  // Preserve native display resolution by default. Adaptive scaling is an emergency measure
-  // reserved for severe, sustained GPU queue stalls, not ordinary fluctuations around 50 FPS.
-  let adaptiveGpuScale = 1.0; // fixed at 1.0; automatic graphics adjustment is disabled
-  let adaptiveGpuScaleCap = 1.0;
-  let prePromotionCompletionSamples = 0;
-  // Automatic visual reductions are permitted only when the game's measured frame rate is
-  // below 15 FPS AND GPU queue completion is consistently slower than a 15 FPS frame budget.
-  // The resolution stays at its restored value until reload; it never oscillates upward/downward.
-  let slowGpuCompletionSamples = 0;
-  let lowFpsSinceAt = 0;
-  let lastGpuScaleChangeAt = 0;
+  // Graphics are fully manual. No FPS/GPU timing sample may lower or raise quality.
+  let prePromotionCompletionSamples = 0; // validation count only; never selects a quality tier
   let lastSubmittedFrame = 0;
   // GPU frames do not count as valid merely because queue.submit() returned. Promotion waits
   // for ordered queue completion; a generation invalidates callbacks after resize/failure/disable.
@@ -744,6 +746,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (!initIsCurrent()) { try { candidateDevice?.destroy?.(); } catch {} return; }
         // FrameUniforms is 19 vec4-sized slots (two matrices plus eleven vec4 values).
         const uniformBuffer = device.createBuffer({ size: 304, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
+        const postOptionsBuffer = device.createBuffer({ size: 16, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
+        device.queue.writeBuffer(postOptionsBuffer, 0, new Float32Array([1, 0, 0, 0]));
+        appliedPostProcessingEnabled = null;
         // Until the renderer supplies its exact atlas, show a neutral fallback texture.
         let atlasTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST
         device.queue.writeTexture({ texture: atlasTexture }, new Uint8Array([190, 190, 190, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
@@ -767,7 +772,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: uniformBuffer } },
         ] });
-        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, shadowPipeline, skyPipeline, postPipeline, uniformBuffer, bindGroup, handBindGroup, shadowBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, flatAtlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0, shadowBuffer: null, shadowBufferCapacity: 0, shadowVertexCount: 0 };
+        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, shadowPipeline, skyPipeline, postPipeline, uniformBuffer, postOptionsBuffer, bindGroup, handBindGroup, shadowBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, flatAtlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0, shadowBuffer: null, shadowBufferCapacity: 0, shadowVertexCount: 0 };
         // The 1×1 neutral atlas created above is valid and lets the first frame render while the real atlas uploads.
         atlasReadyForRendering = true;
         device.addEventListener?.('uncapturederror', (event: any) => {
@@ -805,13 +810,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           const info = adapter.info;
           if (info) adapterSummary = [info.description, info.vendor, info.architecture].filter(Boolean).join(' / ') || adapterSummary;
         } catch { /* Adapter information is optional and may be privacy-restricted. */ }
-        // Adapter labels are not reliable enough to downscale the image up front. Start at
-        // the requested display resolution on every adapter; measured severe stalls can adapt it.
-        adaptiveGpuScaleCap = 1.0;
-        adaptiveGpuScale = 1.0;
-        slowGpuCompletionSamples = 0;
-        lowFpsSinceAt = 0;
-        lastGpuScaleChangeAt = performance.now();
+        // Start using the exact manual quality/resolution settings selected in Settings.
+        // Timing data is validation-only; it never changes the player's chosen graphics.
         initMessage = `WebGPU is ready (${adapterSummary}). Building the first camera-near voxel chunk.`;
         resizeCanvas();
         // First chunk is built directly as a small bootstrap operation. requestIdleCallback is
@@ -869,8 +869,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function resizeCanvas(): void {
     if (!gpu || !frame) return;
-    const tierCap = frame.qualityTier === 0 ? 1.0 : frame.qualityTier === 1 ? 1.0 : 1.25;
-    const dpr = Math.max(0.35, Math.min(frame.pixelRatio || 1, tierCap, 1.25) * Math.max(0.5, Math.min(1.5, frame.resolutionScale ?? 1)) * Math.min(adaptiveGpuScale, adaptiveGpuScaleCap));
+    const qualityScale = frame.qualityTier === 0 ? 0.70 : frame.qualityTier === 1 ? 0.90 : 1.0;
+    const selectedResolution = Math.max(0.5, Math.min(1.5, frame.resolutionScale ?? 1));
+    const dpr = Math.max(0.35, Math.min(1.5, (frame.pixelRatio || 1) * qualityScale * selectedResolution));
     const width = Math.max(1, Math.floor(frame.viewportWidth * dpr));
     const height = Math.max(1, Math.floor(frame.viewportHeight * dpr));
     const key = `${width}x${height}`;
@@ -897,11 +898,12 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST
     gpu.postBindGroup = gpu.device.createBindGroup({ layout: gpu.postPipeline.getBindGroupLayout(0), entries: [
       { binding: 0, resource: gpu.sceneColorTexture.createView() },
+      { binding: 1, resource: { buffer: gpu.postOptionsBuffer } },
     ] });
   }
 
   function sampleGpuCompletion(_completionMs: number): void {
-    // Deliberately disabled: the player controls quality/resolution from Settings.
+    // Deliberately inert for protocol compatibility: graphics never change from timing data.
   }
 
   function rebuildBindGroup(): void {
@@ -1033,7 +1035,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const values: number[] = [];
     // transforms contain world-space x,y,z,sx,sy,sz tuples. UV x=-1 selects a flat cloud
     // material in the fragment shader; it still shares the terrain's depth buffer.
-    const maxPuffs = adaptiveGpuScaleCap < 0.5 ? 42 : adaptiveGpuScale < 0.7 ? 84 : 220;
+    const qualityTier = frame?.qualityTier ?? 1;
+    const maxPuffs = qualityTier <= 0 ? 80 : qualityTier === 1 ? 150 : 220;
     let puffCount = 0;
     for (let i = 0; i + 5 < transforms.length && puffCount < maxPuffs; i += 6) {
       const x = transforms[i], y = transforms[i + 1], z = transforms[i + 2];
@@ -1263,19 +1266,22 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const handSkin: [number, number, number] = (currentFrame.handHurt || hurt) ? [1.0, 0.25, 0.21] : [0.82, 0.59, 0.43];
         const sleeve: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.82, 0.20, 0.18] : [0.22, 0.43, 0.67];
         const cuff: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.48, 0.12, 0.12] : [0.12, 0.25, 0.42];
-        appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.385 - pull * 0.55 + handLift, 0.76 - pull * 0.55], [0.285, 0.38, 0.27], sleeve);
-        appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.575 - pull * 0.62 + handLift, 0.82 - pull * 0.55], [0.292, 0.085, 0.282], cuff);
-        appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.553 - pull * 0.62 + handLift, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.33, 0.55, 0.75]);
-        appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.665 - pull * 0.72 + handLift, 0.91 - pull * 0.68], [0.215, 0.17, 0.19], handSkin);
-        // Knuckle ridge and a clearer thumb pad give the blocky hand more shape without costly meshes.
-        appendViewBox(handValues, currentFrame, [0.405, -0.626 - pull * 0.72, 0.958 - pull * 0.68], [0.175, 0.050, 0.035], [handSkin[0] * 0.92, handSkin[1] * 0.92, handSkin[2] * 0.92]);
-        appendViewBox(handValues, currentFrame, [0.287, -0.634 - pull * 0.70, 0.88 - pull * 0.65], [0.082, 0.135, 0.125], handSkin);
-        for (let finger = 0; finger < 4; finger++) {
-          const x = 0.326 + finger * 0.052;
-          const y = -0.735 - (finger === 1 || finger === 2 ? 0.008 : 0) - pull * 0.72;
-          const z = 0.925 - pull * 0.68;
-          appendViewBox(handValues, currentFrame, [x, y, z], [0.046, 0.085, 0.115], handSkin);
-          appendViewBox(handValues, currentFrame, [x, y - 0.006, z + 0.034], [0.034, 0.026, 0.018], [Math.min(1, handSkin[0] + 0.12), Math.min(1, handSkin[1] + 0.10), Math.min(1, handSkin[2] + 0.08)]);
+        const hasHeldItem = player.heldItem > 0 && (player.heldCount || 0) > 0;
+        if (!hasHeldItem) {
+          appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.385 - pull * 0.55 + handLift, 0.76 - pull * 0.55], [0.285, 0.38, 0.27], sleeve);
+          appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.575 - pull * 0.62 + handLift, 0.82 - pull * 0.55], [0.292, 0.085, 0.282], cuff);
+          appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.553 - pull * 0.62 + handLift, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.33, 0.55, 0.75]);
+          appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.665 - pull * 0.72 + handLift, 0.91 - pull * 0.68], [0.215, 0.17, 0.19], handSkin);
+          // Knuckle ridge and a clearer thumb pad give the blocky hand more shape without costly meshes.
+          appendViewBox(handValues, currentFrame, [0.405, -0.626 - pull * 0.72, 0.958 - pull * 0.68], [0.175, 0.050, 0.035], [handSkin[0] * 0.92, handSkin[1] * 0.92, handSkin[2] * 0.92]);
+          appendViewBox(handValues, currentFrame, [0.287, -0.634 - pull * 0.70, 0.88 - pull * 0.65], [0.082, 0.135, 0.125], handSkin);
+          for (let finger = 0; finger < 4; finger++) {
+            const x = 0.326 + finger * 0.052;
+            const y = -0.735 - (finger === 1 || finger === 2 ? 0.008 : 0) - pull * 0.72;
+            const z = 0.925 - pull * 0.68;
+            appendViewBox(handValues, currentFrame, [x, y, z], [0.046, 0.085, 0.115], handSkin);
+            appendViewBox(handValues, currentFrame, [x, y - 0.006, z + 0.034], [0.034, 0.026, 0.018], [Math.min(1, handSkin[0] + 0.12), Math.min(1, handSkin[1] + 0.10), Math.min(1, handSkin[2] + 0.08)]);
+          }
         }
         if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
           if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162, 163, 164, 165, 166, 167].includes(player.heldItem)) {
@@ -1369,7 +1375,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     for (const animal of entities.animals || []) {
       if (activeMobDeaths.has(animal.id)) continue;
       const animalDistanceSq = (animal.x - cam[0]) ** 2 + (animal.y - cam[1]) ** 2 + (animal.z - cam[2]) ** 2;
-      const animalCullDistance = adaptiveGpuScaleCap < 0.5 ? 34 : adaptiveGpuScale < 0.7 ? 48 : 76;
+      const qualityTier = currentFrame.qualityTier ?? 1;
+      const animalCullDistance = qualityTier <= 0 ? 34 : qualityTier === 1 ? 54 : 76;
       if (animalDistanceSq > animalCullDistance * animalCullDistance) continue;
       const base = mobColors[animal.kind] || [0.64, 0.62, 0.54];
       const bodyColor: [number, number, number] = animal.hurtTicks > 0 ? [1.0, 0.12, 0.12] : base;
@@ -1944,6 +1951,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     try {
       resizeCanvas();
       const { device, context, pipeline, uniformBuffer, bindGroup } = gpu;
+      const postProcessingEnabled = frame.postProcessingEnabled !== false;
+      if (appliedPostProcessingEnabled !== postProcessingEnabled) {
+        device.queue.writeBuffer(gpu.postOptionsBuffer, 0, new Float32Array([postProcessingEnabled ? 1 : 0, 0, 0, 0]));
+        appliedPostProcessingEnabled = postProcessingEnabled;
+      }
       visibleChunksToDraw.length = 0;
       let visibleVertices = 0;
       let visibleSources = 0;
@@ -2080,7 +2092,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       // Never replace detailed atlas sampling with the low-device flat-color palette just
       // because internal resolution is adaptive. The flat palette is only a loading fallback
       // until the real atlas has uploaded; texture assets and texel detail remain unchanged.
-      const detailedTextures = atlasUploaded;
+      const detailedTextures = atlasUploaded && frame.texturesEnabled !== false;
       uniformData.set([detailedTextures ? 1 : 0, isCameraSubmerged() ? 1 : 0, frame.qualityTier ?? 1, frame.reflectionsEnabled === false ? 0 : 1], 72);
       device.queue.writeBuffer(uniformBuffer, 0, uniformData);
       device.pushErrorScope('validation');
@@ -2185,8 +2197,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         // reset promotion when the player looks up or briefly leaves the loaded terrain window.
         if (!terrainEverValidated && !primaryLatched) consecutiveValidFrames = 0;
         lastSubmittedFrame = performance.now();
-        sampleGpuCompletion(completionMs);
-        initMessage = `WebGPU primary latched: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere/materials + manual graphics settings active. Renderer selection is stable until explicit disable or fatal device/shader error.`;
+        // Timing is observed only for renderer validation; it never changes graphics settings.
+        initMessage = `WebGPU primary latched: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere/materials + manual Settings controls active. Renderer selection is stable until explicit disable or fatal device/shader error.`;
         updateCanvasVisibility();
       }).catch((error) => {
         if (generationAtSubmit !== renderGeneration || !enabled || !gpu || gpu.device !== device) return;
@@ -2306,11 +2318,6 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         startupStartedAt = performance.now();
         renderFlightToken++; renderInFlight = false;
         prePromotionCompletionSamples = 0;
-        adaptiveGpuScaleCap = 1.0;
-        adaptiveGpuScale = 1.0;
-        slowGpuCompletionSamples = 0;
-        lowFpsSinceAt = 0;
-        lastGpuScaleChangeAt = performance.now();
         initMessage = 'WebGPU compatibility renderer enabled; starting a fresh adapter and camera-chunk build.';
         // Always make Tentar WebGPU novamente a real restart, even if the previous attempt
         // was stuck (rather than formally failed) after adapter creation or during chunk building.
@@ -2382,16 +2389,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         ? `${text}\n${diagnostics}\nThe WebGPU compatibility scene has passed visible-chunk/frame checks. Three.js is a fatal-error/disabled fallback; the full upstream Voxolith renderer source is not bundled.`
         : `${text}\n${diagnostics}`;
     },
-    getSuggestedQualityTier: () => {
-      // Never recommend a tier until the real queue-completion sampler has collected enough
-      // visible terrain frames. Renderer quality changes are driven by GPU timing, not guesses.
-      if (!enabled || failed || !gpu || prePromotionCompletionSamples < 5) return null;
-      // Keep the full visual tier while the render scale is healthy; do not turn a
-      // normal 0.82 adaptive scale into an automatic shadow/view-distance downgrade.
-      if (adaptiveGpuScale <= 0.60) return 0;
-      if (adaptiveGpuScale <= 0.68) return 1;
-      return 2;
-    },
+    getSuggestedQualityTier: () => null,
     dispose: () => {
       enabled = false; renderFlightToken++; renderInFlight = false; initGeneration++; playerDeathStartTick.clear(); updateCanvasVisibility();
       disposeGpuBuffers();

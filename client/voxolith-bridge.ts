@@ -61,6 +61,10 @@ export type VoxolithCameraFrame = {
   resolutionScale?: number;
   shadowsEnabled?: boolean;
   reflectionsEnabled?: boolean;
+  /** False selects the per-tile flat-color palette while retaining alpha masks for plants. */
+  texturesEnabled?: boolean;
+  /** Enables/disables the full-screen WebGPU post-processing pass. */
+  postProcessingEnabled?: boolean;
   /** Smoothed measured frame rate; automatic quality reduction is forbidden at 15 FPS or above. */
   measuredFps?: number;
   /** 0=eco, 1=balanced, 2=high; used for coordinated adaptive workload, never displayed. */
@@ -92,6 +96,15 @@ export type VoxolithCameraFrame = {
   handSwing?: number;
   handHurt?: boolean;
 };
+export type VoxolithGraphicsSettings = {
+  qualityTier: number;
+  resolutionScale: number;
+  shadowsEnabled: boolean;
+  reflectionsEnabled: boolean;
+  texturesEnabled: boolean;
+  postProcessingEnabled: boolean;
+};
+
 export type VoxolithHost = {
   protocolVersion?: number;
   canRender: () => boolean;
@@ -139,6 +152,53 @@ let latestTextureAtlas: CanvasImageSource | null = null;
 let latestMiningTexture: CanvasImageSource | null = null;
 let latestCloudTransforms: Float32Array | null = null;
 let latestEntities: VoxolithEntitySnapshot | null = null;
+let latestFrame: VoxolithCameraFrame | null = null;
+let graphicsSettings: VoxolithGraphicsSettings = {
+  qualityTier: 1,
+  resolutionScale: 1,
+  shadowsEnabled: true,
+  reflectionsEnabled: true,
+  texturesEnabled: true,
+  postProcessingEnabled: true,
+};
+function applyGraphicsSettingsToFrame(frame: VoxolithCameraFrame): VoxolithCameraFrame {
+  return {
+    ...frame,
+    qualityTier: graphicsSettings.qualityTier,
+    resolutionScale: graphicsSettings.resolutionScale,
+    shadowsEnabled: graphicsSettings.shadowsEnabled,
+    reflectionsEnabled: graphicsSettings.reflectionsEnabled,
+    texturesEnabled: graphicsSettings.texturesEnabled,
+    postProcessingEnabled: graphicsSettings.postProcessingEnabled,
+  };
+}
+export function setVoxolithGraphicsSettings(settings: Partial<VoxolithGraphicsSettings>): void {
+  const next: VoxolithGraphicsSettings = { ...graphicsSettings };
+  if (typeof settings.qualityTier === 'number' && Number.isFinite(settings.qualityTier)) {
+    next.qualityTier = Math.max(0, Math.min(2, Math.trunc(settings.qualityTier)));
+  }
+  if (typeof settings.resolutionScale === 'number' && Number.isFinite(settings.resolutionScale)) {
+    next.resolutionScale = Math.max(0.5, Math.min(1.5, settings.resolutionScale));
+  }
+  if (typeof settings.shadowsEnabled === 'boolean') next.shadowsEnabled = settings.shadowsEnabled;
+  if (typeof settings.reflectionsEnabled === 'boolean') next.reflectionsEnabled = settings.reflectionsEnabled;
+  if (typeof settings.texturesEnabled === 'boolean') next.texturesEnabled = settings.texturesEnabled;
+  if (typeof settings.postProcessingEnabled === 'boolean') next.postProcessingEnabled = settings.postProcessingEnabled;
+  const changed = next.qualityTier !== graphicsSettings.qualityTier ||
+    next.resolutionScale !== graphicsSettings.resolutionScale ||
+    next.shadowsEnabled !== graphicsSettings.shadowsEnabled ||
+    next.reflectionsEnabled !== graphicsSettings.reflectionsEnabled ||
+    next.texturesEnabled !== graphicsSettings.texturesEnabled ||
+    next.postProcessingEnabled !== graphicsSettings.postProcessingEnabled;
+  if (!changed) return;
+  graphicsSettings = next;
+  if (latestFrame) {
+    latestFrame = applyGraphicsSettingsToFrame(latestFrame);
+    try { currentHost()?.setFrame?.(latestFrame); } catch (error) {
+      lastHostError = error instanceof Error ? error.message : String(error);
+    }
+  }
+}
 export function registerVoxolithHost(host: VoxolithHost | null): void {
   registeredHost = host;
   if (initializedHost !== host) initializedHost = null;
@@ -147,6 +207,7 @@ export function registerVoxolithHost(host: VoxolithHost | null): void {
     if (host && latestMiningTexture) host.setMiningTexture?.(latestMiningTexture);
     if (host && latestCloudTransforms) host.setClouds?.(latestCloudTransforms.slice());
     if (host && latestEntities) host.setEntities?.(latestEntities);
+    if (host && latestFrame) host.setFrame?.(latestFrame);
   } catch { /* optional Voxolith host must not block WebGL boot */ }
 }
 function currentHost(): VoxolithHost | undefined {
@@ -229,7 +290,8 @@ export function setVoxolithEntities(entities: VoxolithEntitySnapshot): void {
   catch (error) { lastHostError = error instanceof Error ? error.message : String(error); }
 }
 export function setVoxolithCameraFrame(frame: VoxolithCameraFrame): void {
-  try { currentHost()?.setFrame?.(frame); } catch (error) {
+  latestFrame = applyGraphicsSettingsToFrame(frame);
+  try { currentHost()?.setFrame?.(latestFrame); } catch (error) {
     lastHostError = error instanceof Error ? error.message : String(error);
   }
 }
