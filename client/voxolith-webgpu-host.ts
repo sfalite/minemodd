@@ -376,15 +376,15 @@ struct ShadowVertexOut {
   var out: ShadowVertexOut;
   out.position = frame.viewProjection * vec4<f32>(position, 1.0);
   out.radialCoord = (uv - vec2<f32>(0.5, 0.5)) * 2.0;
-  out.strength = clamp(tint.r, 0.0, 0.62);
+  out.strength = clamp(tint.r, 0.0, 0.84);
   return out;
 }
 @fragment fn fsMain(input: ShadowVertexOut) -> @location(0) vec4<f32> {
   let radius = length(input.radialCoord);
-  let softEdge = 1.0 - smoothstep(0.12, 1.0, radius);
-  let alpha = clamp(input.strength * softEdge, 0.0, 0.58);
+  let softEdge = 1.0 - smoothstep(0.06, 1.0, radius);
+  let alpha = clamp(input.strength * softEdge, 0.0, 0.74);
   if (alpha <= 0.004) { discard; }
-  return vec4<f32>(0.018, 0.024, 0.031, alpha);
+  return vec4<f32>(0.008, 0.011, 0.016, alpha);
 }
 `;
 
@@ -710,7 +710,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             },
           }] },
           primitive: { topology: 'triangle-list', cullMode: 'none' },
-          depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal', depthBias: -2, depthBiasSlopeScale: -1.0 },
+          depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal', depthBias: -8, depthBiasSlopeScale: -1.35 },
         }), 11000, 'soft contact-shadow pipeline compilation');
         if (!initIsCurrent()) { try { candidateDevice?.destroy?.(); } catch {} return; }
         const handPipeline = await withStartupTimeout<any>(device.createRenderPipelineAsync({
@@ -789,7 +789,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (atlasSource) uploadTextureAtlas(atlasSource);
         if (miningTextureSource) uploadMiningTexture(miningTextureSource);
         if (cloudTransforms) uploadCloudGeometry(cloudTransforms);
-        if (currentEntities && frame) uploadSceneGeometry(currentEntities, frame);
+        if (currentEntities && frame) {
+          uploadSceneGeometry(currentEntities, frame);
+          uploadShadowGeometry(currentEntities, frame);
+          uploadHandGeometry(currentEntities, frame);
+        }
         device.lost?.then((info: any) => {
           // destroy() during a user retry also resolves device.lost. Ignore callbacks from the
           // old generation so they cannot mark the brand-new device as lost or stall its frame lock.
@@ -1183,12 +1187,28 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return (n >>> 0) / 4294967296;
   }
 
-  function appendSoftShadowQuad(values: number[], x: number, y: number, z: number, radiusX: number, radiusZ: number, strength: number): void {
+  function findShadowGroundY(x: number, feetY: number, z: number): number {
+    // The simulation can put entity feet a few hundredths above/below the voxel top. Find the
+    // nearest solid surface below the feet so the decal does not end up buried inside the floor.
+    const bx = Math.floor(x), bz = Math.floor(z);
+    const startY = Math.floor(feetY + 0.12);
+    for (let offset = 0; offset <= 6; offset++) {
+      const by = startY - offset;
+      const block = getWorldBlock(bx, by, bz);
+      if (block > 0 && !isWaterBlockId(block)) return by + 1;
+    }
+    return feetY;
+  }
+
+  function appendSoftShadowQuad(values: number[], x: number, groundY: number, z: number, radiusX: number, radiusZ: number, strength: number): void {
+    // Keep the decal just above the real voxel surface; the negative depth bias resolves
+    // raster precision without making the shadow float visibly over the terrain.
+    const y = groundY + 0.024;
     const corners: Array<{ p: [number, number, number]; uv: [number, number] }> = [
-      { p: [x - radiusX, y + 0.035, z - radiusZ], uv: [0, 0] },
-      { p: [x + radiusX, y + 0.035, z - radiusZ], uv: [1, 0] },
-      { p: [x + radiusX, y + 0.035, z + radiusZ], uv: [1, 1] },
-      { p: [x - radiusX, y + 0.035, z + radiusZ], uv: [0, 1] },
+      { p: [x - radiusX, y, z - radiusZ], uv: [0, 0] },
+      { p: [x + radiusX, y, z - radiusZ], uv: [1, 0] },
+      { p: [x + radiusX, y, z + radiusZ], uv: [1, 1] },
+      { p: [x - radiusX, y, z + radiusZ], uv: [0, 1] },
     ];
     for (const index of TRIANGLE_CORNERS) {
       const vertex = corners[index];
@@ -1196,7 +1216,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
   }
 
-  function buildSceneVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame, handValues: number[], shadowValues: number[]): Float32Array {
+  function buildSceneVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): Float32Array {
     const values: number[] = [];
     const cam = currentFrame.cameraPosition;
     const right = currentFrame.cameraRight || [1, 0, 0];
@@ -1251,65 +1271,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       } else {
         playerDeathStartTick.delete(player.id);
       }
-      if ((player.x - cam[0]) ** 2 + (player.z - cam[2]) ** 2 < 58 * 58) {
-        const shadowStrength = (0.25 + (currentFrame.daylight || 0) * 0.10) * (currentFrame.storm ? 0.86 : 1.0);
-        if (currentFrame.shadowsEnabled !== false) appendSoftShadowQuad(shadowValues, player.x, player.y, player.z, 0.40, 0.29, shadowStrength);
-      }
       const hurt = (player.hurtTicks || 0) > 0;
       const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.28, 0.52, 0.76];
       const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.86, 0.67, 0.51];
       const pants: [number, number, number] = hurt ? [0.9, 0.12, 0.12] : [0.19, 0.28, 0.42];
-      if (player.isLocal && !currentFrame.thirdPerson) {
-        // Articulated first-person sleeve, cuff, palm, thumb and fingers follow camera pitch/yaw
-        // exactly. This was previously a single world-up box, which looked detached in Voxolith.
-        const swing = Math.max(0, Math.min(1, currentFrame.handSwing || 0));
-        const swingEase = swing * swing * (3 - 2 * swing);
-        const pull = swingEase * 0.19;
-        const handLift = Math.sin(swingEase * Math.PI) * 0.075;
-        const handSkin: [number, number, number] = (currentFrame.handHurt || hurt) ? [1.0, 0.25, 0.21] : [0.82, 0.59, 0.43];
-        const sleeve: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.82, 0.20, 0.18] : [0.22, 0.43, 0.67];
-        const cuff: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.48, 0.12, 0.12] : [0.12, 0.25, 0.42];
-        const hasHeldItem = player.heldItem > 0 && (player.heldCount || 0) > 0;
-        if (!hasHeldItem) {
-          appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.385 - pull * 0.55 + handLift, 0.76 - pull * 0.55], [0.285, 0.38, 0.27], sleeve);
-          appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.575 - pull * 0.62 + handLift, 0.82 - pull * 0.55], [0.292, 0.085, 0.282], cuff);
-          appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.553 - pull * 0.62 + handLift, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.33, 0.55, 0.75]);
-          appendViewBox(handValues, currentFrame, [0.405 - swingEase * 0.045, -0.665 - pull * 0.72 + handLift, 0.91 - pull * 0.68], [0.215, 0.17, 0.19], handSkin);
-          // Knuckle ridge and a clearer thumb pad give the blocky hand more shape without costly meshes.
-          appendViewBox(handValues, currentFrame, [0.405, -0.626 - pull * 0.72, 0.958 - pull * 0.68], [0.175, 0.050, 0.035], [handSkin[0] * 0.92, handSkin[1] * 0.92, handSkin[2] * 0.92]);
-          appendViewBox(handValues, currentFrame, [0.287, -0.634 - pull * 0.70, 0.88 - pull * 0.65], [0.082, 0.135, 0.125], handSkin);
-          for (let finger = 0; finger < 4; finger++) {
-            const x = 0.326 + finger * 0.052;
-            const y = -0.735 - (finger === 1 || finger === 2 ? 0.008 : 0) - pull * 0.72;
-            const z = 0.925 - pull * 0.68;
-            appendViewBox(handValues, currentFrame, [x, y, z], [0.046, 0.085, 0.115], handSkin);
-            appendViewBox(handValues, currentFrame, [x, y - 0.006, z + 0.034], [0.034, 0.026, 0.018], [Math.min(1, handSkin[0] + 0.12), Math.min(1, handSkin[1] + 0.10), Math.min(1, handSkin[2] + 0.08)]);
-          }
-        }
-        if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
-          if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162, 163, 164, 165, 166, 167, 168, 169, 170].includes(player.heldItem)) {
-            // Blocks sit slightly above the palm, tilted toward the camera, and follow the swing arc.
-            appendViewBox(handValues, currentFrame,
-              [0.355 - swingEase * 0.075, -0.455 - pull * 0.45 + handLift, 0.84 - pull * 0.8],
-              [0.205, 0.205, 0.205], [1, 1, 1], player.heldItem, -0.18 - swingEase * 0.20);
-          } else if (player.heldItem === 172) {
-            appendViewBox(handValues, currentFrame, [0.355, -0.475 + handLift, 0.84 - pull * 0.6], [0.105, 0.075, 0.09], [0.68, 0.56, 0.35], null, -0.18 - swingEase * 0.20);
-            appendViewBox(handValues, currentFrame, [0.395, -0.425 + handLift, 0.84 - pull * 0.6], [0.068, 0.072, 0.066], [0.79, 0.69, 0.48], null, -0.45 - swingEase * 0.20);
-            appendViewBox(handValues, currentFrame, [0.423, -0.382 + handLift, 0.84 - pull * 0.6], [0.035, 0.055, 0.035], [0.91, 0.84, 0.68], null, -0.60 - swingEase * 0.20);
-          } else if (player.heldItem === 173) {
-            appendViewBox(handValues, currentFrame, [0.355, -0.475 + handLift, 0.84 - pull * 0.6], [0.19, 0.17, 0.16], [0.31, 0.66, 0.25], null, -0.05 - swingEase * 0.20);
-            appendViewBox(handValues, currentFrame, [0.355, -0.422 + handLift, 0.92 - pull * 0.6], [0.12, 0.025, 0.025], [0.72, 0.94, 0.48], null, -0.05 - swingEase * 0.20);
-            appendViewBox(handValues, currentFrame, [0.325, -0.455 + handLift, 0.922 - pull * 0.6], [0.018, 0.025, 0.018], [0.10, 0.17, 0.08]);
-            appendViewBox(handValues, currentFrame, [0.385, -0.455 + handLift, 0.922 - pull * 0.6], [0.018, 0.025, 0.018], [0.10, 0.17, 0.08]);
-          } else {
-            // A readable stylised pickaxe silhouette for wooden, stone and iron tools.
-            appendViewBox(handValues, currentFrame, [0.35 - swingEase * 0.10, -0.50 - pull * 0.50 + handLift, 0.89 - pull * 0.72], [0.055, 0.31, 0.055], [0.49, 0.30, 0.15], null, -0.10 - swingEase * 0.42);
-            appendViewBox(handValues, currentFrame, [0.35 - swingEase * 0.10, -0.365 - pull * 0.50 + handLift, 0.90 - pull * 0.72], [0.19, 0.085, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.78, 0.82, 0.85], null, -0.10 - swingEase * 0.42);
-            appendViewBox(handValues, currentFrame, [0.42 - swingEase * 0.10, -0.395 - pull * 0.50 + handLift, 0.90 - pull * 0.72], [0.07, 0.105, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.78, 0.82, 0.85], null, -0.10 - swingEase * 0.42);
-          }
-        }
-        continue;
-      }
+      if (player.isLocal && !currentFrame.thirdPerson) continue;
       const x = player.x, y = player.y, z = player.z;
       // Player yaw in the simulation matches camera yaw. The model's forward axis is local -Z,
       // while Three/WebGPU box rotation uses the opposite sign; applying -yaw makes the body
@@ -1407,11 +1373,6 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const stride = Math.sin(renderTick * 0.48 + animal.id * 1.73) * 0.13 * speedFactor;
       const front = rotateLocalOffset(animal.x, animal.z, 0, -bodySize[2] * 0.53, yaw);
       const headY = animal.y + (frog ? 0.53 : goat ? 1.14 : bodySize[1] * 1.35);
-      if (animalDistanceSq < 48 * 48) {
-        const shadowStrength = (0.22 + (currentFrame.daylight || 0) * 0.10) * (currentFrame.storm ? 0.84 : 1.0);
-        if (currentFrame.shadowsEnabled !== false) appendSoftShadowQuad(shadowValues, animal.x, animal.y, animal.z,
-          small ? 0.24 : 0.35, small ? 0.20 : 0.27, shadowStrength);
-      }
       appendBox(values, [animal.x, animal.y + bodySize[1] * 0.70, animal.z], bodySize, yaw, bodyColor);
       appendBox(values, [front[0], headY, front[1]], headSize, yaw, bodyColor);
       // Muzzle and eyes face local -Z, transformed with exactly the same yaw as the body.
@@ -1579,25 +1540,96 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return new Float32Array(values);
   }
 
+  function buildShadowVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): Float32Array {
+    const values: number[] = [];
+    if (currentFrame.shadowsEnabled === false) return new Float32Array(values);
+    const cam = currentFrame.cameraPosition;
+    for (const player of entities.players || []) {
+      if (player.dead) continue;
+      const dx = player.x - cam[0], dz = player.z - cam[2];
+      if (dx * dx + dz * dz > 58 * 58) continue;
+      const groundY = findShadowGroundY(player.x, player.y, player.z);
+      const heightFade = Math.max(0.28, 1 - Math.max(0, player.y - groundY) * 0.28);
+      const strength = (0.52 + (currentFrame.daylight || 0) * 0.13) * (currentFrame.storm ? 0.90 : 1.0) * heightFade;
+      appendSoftShadowQuad(values, player.x, groundY, player.z, 0.46, 0.34, strength);
+    }
+    for (const animal of entities.animals || []) {
+      const dx = animal.x - cam[0], dy = animal.y - cam[1], dz = animal.z - cam[2];
+      if (dx * dx + dy * dy + dz * dz > 48 * 48) continue;
+      const small = animal.kind === 'chicken' || animal.kind === 'rabbit' || animal.kind === 'frog';
+      const groundY = findShadowGroundY(animal.x, animal.y, animal.z);
+      const heightFade = Math.max(0.28, 1 - Math.max(0, animal.y - groundY) * 0.28);
+      const strength = (0.46 + (currentFrame.daylight || 0) * 0.12) * (currentFrame.storm ? 0.88 : 1.0) * heightFade;
+      appendSoftShadowQuad(values, animal.x, groundY, animal.z,
+        small ? 0.29 : 0.40, small ? 0.23 : 0.31, strength);
+    }
+    return new Float32Array(values);
+  }
+
+  function buildHandVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): Float32Array {
+    const values: number[] = [];
+    if (currentFrame.thirdPerson) return new Float32Array(values);
+    for (const player of entities.players || []) {
+      if (!player.isLocal || player.dead) continue;
+      const hurt = (player.hurtTicks || 0) > 0;
+
+        // Articulated first-person sleeve, cuff, palm, thumb and fingers follow camera pitch/yaw
+        // exactly. This was previously a single world-up box, which looked detached in Voxolith.
+        const swing = Math.max(0, Math.min(1, currentFrame.handSwing || 0));
+        const swingEase = swing * swing * (3 - 2 * swing);
+        const pull = swingEase * 0.19;
+        const handLift = Math.sin(swingEase * Math.PI) * 0.075;
+        const handSkin: [number, number, number] = (currentFrame.handHurt || hurt) ? [1.0, 0.25, 0.21] : [0.82, 0.59, 0.43];
+        const sleeve: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.82, 0.20, 0.18] : [0.22, 0.43, 0.67];
+        const cuff: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.48, 0.12, 0.12] : [0.12, 0.25, 0.42];
+        const hasHeldItem = player.heldItem > 0 && (player.heldCount || 0) > 0;
+        if (!hasHeldItem) {
+          appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.385 - pull * 0.55 + handLift, 0.76 - pull * 0.55], [0.285, 0.38, 0.27], sleeve);
+          appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.575 - pull * 0.62 + handLift, 0.82 - pull * 0.55], [0.292, 0.085, 0.282], cuff);
+          appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.553 - pull * 0.62 + handLift, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.33, 0.55, 0.75]);
+          appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.665 - pull * 0.72 + handLift, 0.91 - pull * 0.68], [0.215, 0.17, 0.19], handSkin);
+          // Knuckle ridge and a clearer thumb pad give the blocky hand more shape without costly meshes.
+          appendViewBox(values, currentFrame, [0.405, -0.626 - pull * 0.72, 0.958 - pull * 0.68], [0.175, 0.050, 0.035], [handSkin[0] * 0.92, handSkin[1] * 0.92, handSkin[2] * 0.92]);
+          appendViewBox(values, currentFrame, [0.287, -0.634 - pull * 0.70, 0.88 - pull * 0.65], [0.082, 0.135, 0.125], handSkin);
+          for (let finger = 0; finger < 4; finger++) {
+            const x = 0.326 + finger * 0.052;
+            const y = -0.735 - (finger === 1 || finger === 2 ? 0.008 : 0) - pull * 0.72;
+            const z = 0.925 - pull * 0.68;
+            appendViewBox(values, currentFrame, [x, y, z], [0.046, 0.085, 0.115], handSkin);
+            appendViewBox(values, currentFrame, [x, y - 0.006, z + 0.034], [0.034, 0.026, 0.018], [Math.min(1, handSkin[0] + 0.12), Math.min(1, handSkin[1] + 0.10), Math.min(1, handSkin[2] + 0.08)]);
+          }
+        }
+        if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
+          if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162, 163, 164, 165, 166, 167, 168, 169, 170].includes(player.heldItem)) {
+            // Blocks sit slightly above the palm, tilted toward the camera, and follow the swing arc.
+            appendViewBox(values, currentFrame,
+              [0.355 - swingEase * 0.075, -0.455 - pull * 0.45 + handLift, 0.84 - pull * 0.8],
+              [0.205, 0.205, 0.205], [1, 1, 1], player.heldItem, -0.18 - swingEase * 0.20);
+          } else if (player.heldItem === 172) {
+            appendViewBox(values, currentFrame, [0.355, -0.475 + handLift, 0.84 - pull * 0.6], [0.105, 0.075, 0.09], [0.68, 0.56, 0.35], null, -0.18 - swingEase * 0.20);
+            appendViewBox(values, currentFrame, [0.395, -0.425 + handLift, 0.84 - pull * 0.6], [0.068, 0.072, 0.066], [0.79, 0.69, 0.48], null, -0.45 - swingEase * 0.20);
+            appendViewBox(values, currentFrame, [0.423, -0.382 + handLift, 0.84 - pull * 0.6], [0.035, 0.055, 0.035], [0.91, 0.84, 0.68], null, -0.60 - swingEase * 0.20);
+          } else if (player.heldItem === 173) {
+            appendViewBox(values, currentFrame, [0.355, -0.475 + handLift, 0.84 - pull * 0.6], [0.19, 0.17, 0.16], [0.31, 0.66, 0.25], null, -0.05 - swingEase * 0.20);
+            appendViewBox(values, currentFrame, [0.355, -0.422 + handLift, 0.92 - pull * 0.6], [0.12, 0.025, 0.025], [0.72, 0.94, 0.48], null, -0.05 - swingEase * 0.20);
+            appendViewBox(values, currentFrame, [0.325, -0.455 + handLift, 0.922 - pull * 0.6], [0.018, 0.025, 0.018], [0.10, 0.17, 0.08]);
+            appendViewBox(values, currentFrame, [0.385, -0.455 + handLift, 0.922 - pull * 0.6], [0.018, 0.025, 0.018], [0.10, 0.17, 0.08]);
+          } else {
+            // A readable stylised pickaxe silhouette for wooden, stone and iron tools.
+            appendViewBox(values, currentFrame, [0.35 - swingEase * 0.10, -0.50 - pull * 0.50 + handLift, 0.89 - pull * 0.72], [0.055, 0.31, 0.055], [0.49, 0.30, 0.15], null, -0.10 - swingEase * 0.42);
+            appendViewBox(values, currentFrame, [0.35 - swingEase * 0.10, -0.365 - pull * 0.50 + handLift, 0.90 - pull * 0.72], [0.19, 0.085, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.78, 0.82, 0.85], null, -0.10 - swingEase * 0.42);
+            appendViewBox(values, currentFrame, [0.42 - swingEase * 0.10, -0.395 - pull * 0.50 + handLift, 0.90 - pull * 0.72], [0.07, 0.105, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.78, 0.82, 0.85], null, -0.10 - swingEase * 0.42);
+          }
+        }
+    }
+    return new Float32Array(values);
+  }
+
   const MIN_SCENE_UPLOAD_INTERVAL_MS = 1000 / 30;
   let lastSceneGeometryUploadAt = -10000;
   function uploadSceneGeometry(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): void {
     if (!gpu) return;
-    const handValues: number[] = [];
-    const shadowValues: number[] = [];
-    const data = buildSceneVertices(entities, currentFrame, handValues, shadowValues);
-    const shadowData = new Float32Array(shadowValues);
-    const shadowBytes = Math.max(4, shadowData.byteLength);
-    if (!gpu.shadowBuffer || gpu.shadowBufferCapacity < shadowBytes) {
-      const old = gpu.shadowBuffer;
-      let capacity = Math.max(4096, gpu.shadowBufferCapacity || 0);
-      while (capacity < shadowBytes) capacity *= 2;
-      gpu.shadowBuffer = gpu.device.createBuffer({ size: capacity, usage: 0x20 | 0x08 }); // VERTEX | COPY_DST
-      gpu.shadowBufferCapacity = capacity;
-      old?.destroy?.();
-    }
-    if (shadowData.length) gpu.device.queue.writeBuffer(gpu.shadowBuffer, 0, shadowData);
-    gpu.shadowVertexCount = shadowData.length / 9;
+    const data = buildSceneVertices(entities, currentFrame);
     const bytes = Math.max(4, data.byteLength);
     if (!gpu.sceneBuffer || gpu.sceneBufferCapacity < bytes) {
       const old = gpu.sceneBuffer;
@@ -1609,7 +1641,28 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
     if (data.length) gpu.device.queue.writeBuffer(gpu.sceneBuffer, 0, data);
     gpu.sceneVertexCount = data.length / 9;
-    const handData = new Float32Array(handValues);
+    lastSceneGeometryUploadAt = performance.now();
+  }
+
+  function uploadShadowGeometry(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): void {
+    if (!gpu) return;
+    const shadowData = buildShadowVertices(entities, currentFrame);
+    const shadowBytes = Math.max(4, shadowData.byteLength);
+    if (!gpu.shadowBuffer || gpu.shadowBufferCapacity < shadowBytes) {
+      const old = gpu.shadowBuffer;
+      let capacity = Math.max(4096, gpu.shadowBufferCapacity || 0);
+      while (capacity < shadowBytes) capacity *= 2;
+      gpu.shadowBuffer = gpu.device.createBuffer({ size: capacity, usage: 0x20 | 0x08 }); // VERTEX | COPY_DST
+      gpu.shadowBufferCapacity = capacity;
+      old?.destroy?.();
+    }
+    if (shadowData.length) gpu.device.queue.writeBuffer(gpu.shadowBuffer, 0, shadowData);
+    gpu.shadowVertexCount = shadowData.length / 9;
+  }
+
+  function uploadHandGeometry(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): void {
+    if (!gpu) return;
+    const handData = buildHandVertices(entities, currentFrame);
     const handBytes = Math.max(4, handData.byteLength);
     if (!gpu.handBuffer || gpu.handBufferCapacity < handBytes) {
       const old = gpu.handBuffer;
@@ -1621,7 +1674,6 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
     if (handData.length) gpu.device.queue.writeBuffer(gpu.handBuffer, 0, handData);
     gpu.handVertexCount = handData.length / 9;
-    lastSceneGeometryUploadAt = performance.now();
   }
 
   function tileForBlock(id: number, faceIndex: number): number {
@@ -1713,6 +1765,28 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     appendSolidPlantBladeGpu(values, [[x+0.36,cy-0.045,z+0.5],[x+0.50,cy-0.065,z+0.40],[x+0.64,cy+0.015,z+0.5],[x+0.50,cy+0.065,z+0.60]], 21, petal);
     appendSolidPlantBladeGpu(values, [[x+0.50,cy-0.045,z+0.36],[x+0.60,cy-0.065,z+0.5],[x+0.50,cy+0.015,z+0.64],[x+0.40,cy+0.065,z+0.5]], 21, petal);
     appendBox(values,[x+0.5,cy,z+0.5],[0.075,0.075,0.075],0,id === 163 ? [0.95,0.75,0.18] : [1.0,0.86,0.30],6);
+  }
+
+  function voxelAmbientShade(blockX: number, blockY: number, blockZ: number, faceIndex: number): number {
+    // Lightweight voxel ambient occlusion around exposed faces. Four neighbouring samples per
+    // face keep the mesh build cheap while adding dark contact regions under ledges and at joins.
+    const normal = FACE_DATA[faceIndex].d;
+    const base: [number, number, number] = [blockX + normal[0], blockY + normal[1], blockZ + normal[2]];
+    const tangentAxes = [0, 1, 2].filter((axis) => normal[axis] === 0);
+    if (tangentAxes.length !== 2) return 1;
+    let blocked = 0;
+    const blocksLight = (id: number): boolean => id > 0 && !isWaterBlockId(id) && !isNonCubeVisualBlock(id);
+    for (const axis of tangentAxes) {
+      for (const sign of [-1, 1]) {
+        const sample = [base[0], base[1], base[2]];
+        sample[axis] += sign;
+        if (blocksLight(getWorldBlock(sample[0], sample[1], sample[2]))) blocked++;
+      }
+    }
+    if (blocked >= 3) return 0.72;
+    if (blocked === 2) return 0.83;
+    if (blocked === 1) return 0.93;
+    return 1;
   }
 
   function buildChunkVertices(chunk: ChunkRecord): Float32Array {
@@ -1825,10 +1899,12 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
               return [startX + x + point[0], y + localY, startZ + z + point[2]] as const;
             });
             const faceMaterialFlags = currentIsWater && faceIndex !== 2 && faceIndex !== 3 ? 2.25 : materialFlags;
+            const ambientShade = currentIsWater ? 1 : voxelAmbientShade(startX + x, y, startZ + z, faceIndex);
             for (const corner of TRIANGLE_CORNERS) {
               const point = worldPoints[corner];
               const uv = atlasUvForFace(tile, face.p[corner], faceIndex);
-              pushVertex(values, point, uv, [tint[0] * face.shade, tint[1] * face.shade, tint[2] * face.shade], faceMaterialFlags);
+              const shade = face.shade * ambientShade;
+              pushVertex(values, point, uv, [tint[0] * shade, tint[1] * shade, tint[2] * shade], faceMaterialFlags);
             }
           }
         }
@@ -2411,8 +2487,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         // finished reading. Keep the newest camera frame, but upload dynamic geometry only
         // for submissions we can actually issue.
         const now = performance.now();
-        if (currentEntities && now - lastSceneGeometryUploadAt >= MIN_SCENE_UPLOAD_INTERVAL_MS) {
-          uploadSceneGeometry(currentEntities, nextFrame);
+        if (currentEntities) {
+          if (now - lastSceneGeometryUploadAt >= MIN_SCENE_UPLOAD_INTERVAL_MS) {
+            uploadSceneGeometry(currentEntities, nextFrame);
+          }
+          // Viewmodel vertices are camera-relative in world space, so update them at the same
+          // cadence as the camera matrix; only the much larger world/entity stream stays at 30 Hz.
+          uploadShadowGeometry(currentEntities, nextFrame);
+          uploadHandGeometry(currentEntities, nextFrame);
         }
         renderFrame();
       }
