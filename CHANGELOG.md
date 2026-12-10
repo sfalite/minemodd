@@ -1,3 +1,12 @@
+## V0.1 ALPHA.89 — third-person smoothing, voxel shadows and Babylon.js renderer
+
+- Fixed the underlying Voxolith third-person avatar jitter: the local avatar is removed from the 30 Hz aggregate entity buffer and rendered from a dedicated, small vertex buffer updated with the same interpolated position/yaw as the camera on every submitted frame. The local avatar shadow is also built from that pose.
+- Increased Voxolith's lightweight corner/ledge ambient occlusion to make block joins and overhangs read with more depth. Voxolith still uses local voxel shading plus soft contact shadows for characters/animals rather than a complete dynamic sun-shadow map over every world block.
+- Improved Three.js's PBR appearance using standard physically based block materials, ACES filmic tone mapping, and tuned shadow-map resolutions/biases. Existing manual graphics controls remain authoritative.
+- Added Babylon.js 9.39.0 as a third manually selectable renderer in Settings, alongside Three.js and the experimental Voxolith WebGPU compatibility renderer. Babylon reuses existing chunk geometry and the original block atlas, applies PBR materials, directional shadow maps, ACES tone mapping and optional FXAA/restrained bloom, and leaves Three.js available as a fallback if Babylon initialization fails. Babylon's entity models are currently simplified block models.
+- Original texture, audio and other asset files were not intentionally modified.
+- Checks completed: TypeScript transpilation for the changed renderer files; package/moddio JSON parsing; archive integrity; comparison of original asset files against the previous ALPHA.88 package. A live published modd.io/WebGPU/desktop/mobile visual test was not available.
+
 ## ALPHA.88 — visible Voxolith contact shadows and steady first-person hand
 
 ### Voxolith shadows and hand update

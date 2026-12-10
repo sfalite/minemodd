@@ -1,11 +1,17 @@
-## ALPHA.88 — visible Voxolith contact shadows and steady first-person hand
+## ALPHA.89 — smooth Voxolith third-person avatar, block shading and Babylon.js
 
-### ALPHA.88 — Voxolith shadows and first-person hand
+### Renderer choices
 
-- Rebuilt contact-shadow placement from the actual voxel surface below each player/animal, increased contrast, and refreshed shadow vertices at the display-frame cadence so they stay attached while moving. Added lightweight local voxel ambient occlusion around exposed faces/ledges for visible depth in the world.
-- Separated the Voxolith first-person hand/tool buffer from the throttled world/entity stream. The hand now follows each accepted camera frame instead of holding stale camera-relative vertices between 30 Hz world updates.
-- The detailed texture assets remain unchanged. Voxolith shadows here are contact shadows for players and wildlife, not a full dynamic sun-shadow map for every block/tree/building.
-- Checks: the Voxolith host passes a standalone TypeScript semantic check; project JSON files parse. Visual confirmation on modd.io/WebGPU still requires an actual game session.
+Open **Settings → Renderer** to choose one of three independent backends: Three.js (default), Voxolith WebGPU (experimental compatibility renderer), or Babylon.js (experimental WebGL2/PBR renderer). The selected backend changes only when the player selects it. Babylon.js reuses existing voxel chunk geometry and the game's original block atlas; it currently uses simplified block-model characters/animals. If its initialization fails, Three.js remains the visible fallback. On an actual modd.io import, verify renderer switching and graphics settings on the target browser/GPU.
+
+### ALPHA.89 — fixes and graphics updates
+
+- Fixed the root cause of local-player shaking in Voxolith third person: the local avatar no longer stays inside the throttled 30 Hz aggregate entity buffer. A tiny dedicated vertex buffer tracks the same interpolated position and yaw as the camera on each submitted frame; the contact shadow follows that pose too.
+- Strengthened voxel corner/ledge ambient occlusion in Voxolith so block joins and overhang undersides show clearer depth. This is low-cost local voxel shading plus contact shadows for characters/animals, not a complete sun-shadow map across every block.
+- Improved Three.js block materials with physically based roughness/metalness, ACES filmic tone mapping, and refined directional shadow maps/bias.
+- Added Babylon.js 9.39.0 as the third selectable renderer in Settings. It reuses the current chunk geometry and original block atlas, renders PBR voxel materials and directional block shadows, and supports optional FXAA/restrained bloom. Its first-pass player/animal models are simplified block models; Three.js remains the fallback if Babylon initialization fails.
+- Original image, texture and audio assets remain unchanged.
+- Static validation: renderer TypeScript transpilation, JSON and lockfile consistency, archive integrity, and asset comparison with ALPHA.88. A live published modd.io/WebGPU/Babylon/mobile visual test was not available.
 
 
 ## ALPHA.87 — renderer controls, mobile camera and shadows

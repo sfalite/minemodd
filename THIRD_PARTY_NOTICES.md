@@ -1,3 +1,10 @@
+## Babylon.js core renderer dependency
+
+- Package: `@babylonjs/core` 9.39.0
+- Homepage/repository: https://www.babylonjs.com/ and https://github.com/BabylonJS/Babylon.js
+- License: Apache License 2.0 (`Apache-2.0`); the package distribution includes the upstream license/notice files. See https://www.apache.org/licenses/LICENSE-2.0.
+- Babylon.js is used as an installed dependency for the optional renderer backend. The Moddcraft adapter code in `client/babylon-renderer.ts` is project-specific glue; no Babylon.js engine source was copied into the game source.
+
 ## Procedural-generation references and adaptations
 
 The following public projects informed feature selection and algorithm design. Their standalone application source is not copied into Moddcraft; the compatible portions are independently implemented in the shared deterministic voxel generator.
