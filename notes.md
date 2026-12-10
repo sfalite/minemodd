@@ -6,3 +6,5 @@ Moddcraft C74: WebGPU warm-up cost now triggers a single adaptive internal-resol
 - Three.js/WebGL remains the safe fallback. The upstream Voxolith renderer package is not bundled; the local WebGPU compatibility host follows its snapshot bridge.
 - Local checks performed: TypeScript syntax for implementation files, isolated types for worldgen/mesh/textures/bridge/host, deterministic chunk generation across positive/negative coordinates, JSON validation and ZIP integrity.
 - Not verified here: official Modd.io build, Security Check, or published multiplayer runtime.
+
+ALPHA.88: Voxolith contact shadows now sample the solid voxel surface beneath entities and refresh per frame; first-person hand/tool vertices update independently per frame to prevent camera-relative jitter. Textures unchanged. Live GPU visual validation remains pending.

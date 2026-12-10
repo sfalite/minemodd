@@ -1,3 +1,12 @@
+## ALPHA.88 — visible Voxolith contact shadows and steady first-person hand
+
+### Voxolith shadows and hand update
+- Shadow decals now find the nearby solid voxel surface under each entity, use higher contrast/soft falloff, and refresh every accepted render frame. Terrain faces also apply lightweight local voxel occlusion near ledges/joins.
+- The first-person hand and held-item geometry now gets its own per-frame upload, while the larger world/entity vertex stream remains throttled to about 30 Hz to avoid restoring the old CPU load.
+- No texture assets were changed. These are contact shadows for players and wildlife rather than full dynamic sun shadows for world geometry.
+- Verified: standalone TypeScript semantic check for the Voxolith host; JSON parse and ZIP integrity checks. A live modd.io/WebGPU visual run was not available.
+
+
 ## V0.1 ALPHA.87 — mobile controls, manual renderer selection and shadow improvements
 
 - Removed F8 renderer toggle; Settings is the only renderer selection UI.

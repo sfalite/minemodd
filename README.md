@@ -1,3 +1,13 @@
+## ALPHA.88 — visible Voxolith contact shadows and steady first-person hand
+
+### ALPHA.88 — Voxolith shadows and first-person hand
+
+- Rebuilt contact-shadow placement from the actual voxel surface below each player/animal, increased contrast, and refreshed shadow vertices at the display-frame cadence so they stay attached while moving. Added lightweight local voxel ambient occlusion around exposed faces/ledges for visible depth in the world.
+- Separated the Voxolith first-person hand/tool buffer from the throttled world/entity stream. The hand now follows each accepted camera frame instead of holding stale camera-relative vertices between 30 Hz world updates.
+- The detailed texture assets remain unchanged. Voxolith shadows here are contact shadows for players and wildlife, not a full dynamic sun-shadow map for every block/tree/building.
+- Checks: the Voxolith host passes a standalone TypeScript semantic check; project JSON files parse. Visual confirmation on modd.io/WebGPU still requires an actual game session.
+
+
 ## ALPHA.87 — renderer controls, mobile camera and shadows
 
 - Removed F8 as a renderer-switch shortcut. The renderer can only be changed from Settings; the status text no longer instructs players to use F8.
