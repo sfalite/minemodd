@@ -10,7 +10,7 @@ import { cloudVisualNoise } from './visual-noise.js';
 import { prefetchTerrainChunk } from './chunk-worker-client.js';
 import { buildChunkMeshesOffThread, disposeChunkMeshWorker, type WorkerChunkMeshes } from './chunk-mesh-worker-client.js';
 import { createMobBehaviorController, type MobBehaviorController } from './mob-behavior.js';
-import { getVoxolithBridgeStatus, getVoxolithSuggestedQualityTier, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
+import { getVoxolithBridgeStatus, getVoxolithSuggestedQualityTier, wantsVoxolithSnapshots, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
 import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
@@ -2733,12 +2733,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         !isVoxolithPrimaryRenderer() && now - threeWebGpuEligibleSince > 10500) {
       void initializeThreeWebGpuFallback();
     }
-    if (now - lastVoxolithSnapshotAt > (voxolithBridgeStatus.available ? 900 : 1400)) {
+    const snapshotConsumerReady = wantsVoxolithSnapshots();
+    if (now - lastVoxolithSnapshotAt > (snapshotConsumerReady ? 450 : 1400)) {
       lastVoxolithSnapshotAt = now;
-      // Re-check the optional host periodically so a separately bundled Voxolith runtime
-      // can register after the Modd.io client has started, without delaying gameplay boot.
+      // Re-check WebGPU capability separately from snapshot interest. An enabled host may be
+      // waiting for its adapter/device, but it must receive bootstrap chunks while initializing.
       voxolithBridgeStatus = getVoxolithBridgeStatus();
-      if (voxolithBridgeStatus.available) {
+      if (snapshotConsumerReady || voxolithBridgeStatus.available) {
       const centerCx = Math.floor(self.x / CHUNK), centerCz = Math.floor(self.z / CHUNK);
       const snapshotChunks: VoxolithSnapshot['chunks'] = [];
       // Broaden the host window so an experimental WebGPU/Voxolith renderer has sufficient
@@ -2781,6 +2782,38 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         const [cx, cz] = key.split(',').map(Number);
         addSnapshotChunk(key, cx, cz, base);
         snapshotKeys.add(key);
+      }
+      // Guaranteed bootstrap: asynchronous mesh/cache workers must not be the only path that
+      // can provide the player's actual chunk to WebGPU. Check actual emitted snapshots instead
+      // of snapshotKeys: a key can be marked seen before validation rejects its data length.
+      const centerKey = terrainChunkKey(centerCx, centerCz);
+      const expectedChunkBytes = CHUNK * WORLD_H * CHUNK;
+      const centerSnapshotPresent = () => snapshotChunks.some((chunk) => chunk.cx === centerCx && chunk.cz === centerCz);
+      if (!centerSnapshotPresent()) {
+        let centerData = getChunkData(state, centerCx, centerCz);
+        // Repair a malformed in-memory cache rather than forwarding it or waiting forever.
+        // Procedural generation is deterministic, so rebuilding this single chunk is safe.
+        if (!(centerData instanceof Uint8Array) || centerData.length !== expectedChunkBytes) {
+          const rebuiltBase = generateTerrainChunk(state.worldSeed, centerCx, centerCz);
+          baseChunkData.set(centerKey, rebuiltBase);
+          const version = Math.round(state.chunkVersions?.[centerKey] || 0);
+          const signature = chunkEditSignature(state, centerKey);
+          centerData = signature ? rebuiltBase.slice() : rebuiltBase;
+          if (signature) applyTerrainModifications(centerData, centerCx, centerCz, state.modifiedChunks);
+          chunkData.set(centerKey, { blocks: centerData, version, signature });
+        }
+        const centerBase = baseChunkData.get(centerKey) || centerData;
+        addSnapshotChunk(centerKey, centerCx, centerCz, centerBase);
+        // Final path uses the validated effective chunk if a stale base cache prevented the
+        // shared helper from accepting it. Always emit at least the camera chunk when valid.
+        if (!centerSnapshotPresent() && centerData instanceof Uint8Array && centerData.length === expectedChunkBytes) {
+          const centerEntry = chunkData.get(centerKey);
+          const effective = centerEntry?.blocks instanceof Uint8Array && centerEntry.blocks.length === expectedChunkBytes
+            ? centerEntry.blocks : centerData;
+          snapshotChunks.push({ cx: centerCx, cz: centerCz, blocks: effective,
+            revision: centerEntry?.version ?? Math.round(state.chunkVersions?.[centerKey] || 0),
+            editSignature: centerEntry?.signature ?? chunkEditSignature(state, centerKey) });
+        }
       }
       // Voxolith uses a palette-indexed voxel store; Moddcraft's stable block IDs are
       // passed directly as palette slots, with 0 reserved for air/transparent space.
@@ -2839,7 +2872,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           },
         },
       };
-      forwardVoxolithSnapshot(snapshot);
+      const snapshotForwarded = forwardVoxolithSnapshot(snapshot);
+      if (!snapshotForwarded && now - lastVoxolithBridgeCheckAt > 250) {
+        // Recheck a bridge that changed state while the snapshot was assembled.
+        voxolithBridgeStatus = getVoxolithBridgeStatus();
+        lastVoxolithBridgeCheckAt = now;
+      }
       }
     }
     // Dynamic entity transforms are sent independently from the chunk stream so players,

@@ -76,9 +76,12 @@ try {
   const strongGpuDevice = !coarsePointerForGpu && hardwareThreadsForGpu >= 8 &&
     (deviceMemoryForGpu >= 8 || (deviceMemoryForGpu === 0 && hardwareThreadsForGpu >= 12)) &&
     viewportPixelsForGpu <= 5_200_000;
+  // Explicit query override is useful to diagnose a capable WebGPU browser whose device
+  // heuristics are unavailable. Automatic selection remains conservative for weak hardware.
+  const forceWebGpuFromUrl = webGpuPreference === '1';
   const nativeWebGpuAvailable = !!gpuNavigator.gpu && window.isSecureContext;
-  renderer.setThreeWebGPUFallbackAllowed(webGpuPreference !== '0' && strongGpuDevice);
-  if (webGpuPreference !== '0' && strongGpuDevice && nativeWebGpuAvailable) {
+  renderer.setThreeWebGPUFallbackAllowed(webGpuPreference !== '0' && (strongGpuDevice || forceWebGpuFromUrl));
+  if (webGpuPreference !== '0' && (strongGpuDevice || forceWebGpuFromUrl) && nativeWebGpuAvailable) {
     webGpuTerrainRequested = true;
     webGpuStatusPanel.style.display = 'block';
     setWebGpuStatusText('Checking WebGPU access… Three.js stays visible until WebGPU terrain is validated.');

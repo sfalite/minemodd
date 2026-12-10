@@ -14,7 +14,7 @@ type GpuContext = {
   gpu: any; adapter: any; device: any; context: any; format: string; sceneFormat: string;
   pipeline: any; handPipeline: any; skyPipeline: any; postPipeline: any;
   uniformBuffer: any; bindGroup: any; handBindGroup: any | null; skyBindGroup: any; postBindGroup: any | null;
-  depthTexture: any | null; handDepthTexture: any | null; sceneColorTexture: any | null; atlasTexture: any; miningTexture: any;
+  depthTexture: any | null; handDepthTexture: any | null; sceneColorTexture: any | null; atlasTexture: any; flatAtlasTexture: any; miningTexture: any;
   atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number;
   sceneBuffer: any | null; sceneBufferCapacity: number; sceneVertexCount: number;
   handBuffer: any | null; handBufferCapacity: number; handVertexCount: number;
@@ -34,11 +34,13 @@ struct FrameUniforms {
   cloudColorTime: vec4<f32>,
   cameraPositionStorm: vec4<f32>,
   viewportWind: vec4<f32>,
+  renderOptions: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(0) @binding(1) var blockAtlas: texture_2d<f32>;
 @group(0) @binding(2) var blockSampler: sampler;
 @group(0) @binding(3) var miningCrackTexture: texture_2d<f32>;
+@group(0) @binding(4) var flatAtlas: texture_2d<f32>;
 
 // The voxel material shader is compiled independently from SKY_SHADER; keep the small,
 // deterministic value-noise function in this WGSL module as well (water glints use it).
@@ -77,13 +79,22 @@ struct VertexOut {
   let isCrack = uv.x <= -2.5;
   let isCloud = uv.x < 0.0 && uv.x > -1.5;
   let isSolidTint = uv.x <= -1.5 && uv.x > -2.5;
-  // Always sample the atlas with an explicit level before applying per-fragment effects.
-  // This avoids implicit-derivative textureSample calls in non-uniform control flow.
+  // Side faces are marked with flag 2.25. If the camera is submerged, discard only those
+  // faces so the water does not form opaque blue wall panels around the player. Top/bottom
+  // surfaces and the surrounding terrain remain visible.
+  let isWaterSide = materialFlags > 2.15 && materialFlags < 2.35;
+  if (frame.renderOptions.y > 0.5 && isWaterSide) { discard; }
+  // Very weak devices use a 1-pixel-per-tile color palette instead of sampling the full pixel-art
+  // atlas. The original atlas remains untouched for inventory and stronger quality tiers.
   let safeUv = clamp(uv, vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0));
-  let atlasTexel = textureSampleLevel(blockAtlas, blockSampler, safeUv, 0.0);
-  // Transparent cutout textures (flowers, grass, leaves, lichen) must not render as opaque tiles.
-  // Solid block tiles carry alpha=1, so this is safe for every atlas-backed voxel fragment.
-  if (uv.x >= 0.0 && atlasTexel.a < 0.12) { discard; }
+  var atlasTexel = vec4<f32>(0.52, 0.52, 0.52, 1.0);
+  if (frame.renderOptions.x > 0.5) {
+    atlasTexel = textureSampleLevel(blockAtlas, blockSampler, safeUv, 0.0);
+    // Transparent cutout textures are only used in detailed mode; low mode uses flat colors.
+    if (uv.x >= 0.0 && atlasTexel.a < 0.12) { discard; }
+  } else {
+    atlasTexel = textureSampleLevel(flatAtlas, blockSampler, safeUv, 0.0);
+  }
   let sampledAtlas = atlasTexel.rgb;
 
   // Mining overlay: uv.x is a sentinel, tint.r carries the local face U, tint.g is progress,
@@ -151,6 +162,7 @@ struct FrameUniforms {
   cloudColorTime: vec4<f32>,
   cameraPositionStorm: vec4<f32>,
   viewportWind: vec4<f32>,
+  renderOptions: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 struct SkyVertexOut { @builtin(position) position: vec4<f32> };
@@ -611,11 +623,13 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           fragment: { module: postShader, entryPoint: 'fsMain', targets: [{ format }] },
           primitive: { topology: 'triangle-list', cullMode: 'none' },
         });
-        // FrameUniforms is 18 vec4-sized slots (two matrices plus ten vec4 values).
-        const uniformBuffer = device.createBuffer({ size: 288, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
+        // FrameUniforms is 19 vec4-sized slots (two matrices plus eleven vec4 values).
+        const uniformBuffer = device.createBuffer({ size: 304, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
         // Until the renderer supplies its exact atlas, show a neutral fallback texture.
         let atlasTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST
         device.queue.writeTexture({ texture: atlasTexture }, new Uint8Array([190, 190, 190, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
+        const flatAtlasTexture = device.createTexture({ label: 'Moddcraft low-device flat tile palette', size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 });
+        device.queue.writeTexture({ texture: flatAtlasTexture }, new Uint8Array([120, 145, 108, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
         const atlasSampler = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
         const miningTexture = device.createTexture({ size: { width: 1, height: 1, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 });
         device.queue.writeTexture({ texture: miningTexture }, new Uint8Array([255, 255, 255, 0]), { bytesPerRow: 4, rowsPerImage: 1 }, { width: 1, height: 1, depthOrArrayLayers: 1 });
@@ -624,13 +638,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           { binding: 1, resource: atlasTexture.createView() },
           { binding: 2, resource: atlasSampler },
           { binding: 3, resource: miningTexture.createView() },
+          { binding: 4, resource: flatAtlasTexture.createView() },
         ];
         const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: bindEntries });
         const handBindGroup = device.createBindGroup({ layout: handPipeline.getBindGroupLayout(0), entries: bindEntries });
         const skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: uniformBuffer } },
         ] });
-        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, skyPipeline, postPipeline, uniformBuffer, bindGroup, handBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0 };
+        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, skyPipeline, postPipeline, uniformBuffer, bindGroup, handBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, flatAtlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0 };
         device.addEventListener?.('uncapturederror', (event: any) => {
           if (gpu?.device !== device || !enabled) return;
           failed = true; ready = false; primaryLatched = false; renderGeneration++;
@@ -689,6 +704,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     if (gpu?.handDepthTexture) gpu.handDepthTexture.destroy?.();
     if (gpu?.sceneColorTexture) gpu.sceneColorTexture.destroy?.();
     if (gpu?.atlasTexture) gpu.atlasTexture.destroy?.();
+    if (gpu?.flatAtlasTexture) gpu.flatAtlasTexture.destroy?.();
     if (gpu?.miningTexture) gpu.miningTexture.destroy?.();
     if (gpu?.handBuffer) gpu.handBuffer.destroy?.();
     if (gpu?.cloudBuffer) gpu.cloudBuffer.destroy?.();
@@ -700,7 +716,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function resizeCanvas(): void {
     if (!gpu || !frame) return;
-    const tierCap = frame.qualityTier === 0 ? 1.0 : frame.qualityTier === 1 ? 1.25 : 1.5;
+    const tierCap = frame.qualityTier === 0 ? 0.72 : frame.qualityTier === 1 ? 1.0 : 1.25;
     const dpr = Math.max(0.5, Math.min(frame.pixelRatio || 1, tierCap, 1.25) * adaptiveGpuScale);
     const width = Math.max(1, Math.floor(frame.viewportWidth * dpr));
     const height = Math.max(1, Math.floor(frame.viewportHeight * dpr));
@@ -754,6 +770,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       { binding: 1, resource: gpu.atlasTexture.createView() },
       { binding: 2, resource: gpu.atlasSampler },
       { binding: 3, resource: gpu.miningTexture.createView() },
+      { binding: 4, resource: gpu.flatAtlasTexture.createView() },
     ];
     gpu.bindGroup = gpu.device.createBindGroup({ layout: gpu.pipeline.getBindGroupLayout(0), entries });
     gpu.handBindGroup = gpu.device.createBindGroup({ layout: gpu.handPipeline.getBindGroupLayout(0), entries });
@@ -768,17 +785,41 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       if (!atlasUploaded) { lastSubmittedFrame = 0; consecutiveValidFrames = 0; }
       updateCanvasVisibility(); return;
     }
+    let nextTexture: any = null;
+    let nextFlatTexture: any = null;
     try {
-      const nextTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST; required by Dawn's external-image upload path
+      nextTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST
       gpu.device.queue.copyExternalImageToTexture({ source: anySource }, { texture: nextTexture }, { width, height, depthOrArrayLayers: 1 });
+      // Each texel in this 8x21 palette is a smoothed representative of one source tile. It
+      // removes per-pixel texture detail on very weak devices without touching source assets.
+      const flatCanvas = document.createElement('canvas');
+      flatCanvas.width = 8; flatCanvas.height = 21;
+      const flatContext = flatCanvas.getContext('2d');
+      if (flatContext) {
+        flatContext.imageSmoothingEnabled = true;
+        const tileWidth = width / 8, tileHeight = height / 21;
+        for (let row = 0; row < 21; row++) {
+          for (let col = 0; col < 8; col++) {
+            const sx = col * tileWidth + tileWidth * 0.12;
+            const sy = row * tileHeight + tileHeight * 0.12;
+            flatContext.drawImage(anySource, sx, sy, tileWidth * 0.76, tileHeight * 0.76, col, row, 1, 1);
+          }
+        }
+        nextFlatTexture = gpu.device.createTexture({ label: 'Moddcraft low-device flat tile palette', size: { width: 8, height: 21, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 });
+        gpu.device.queue.copyExternalImageToTexture({ source: flatCanvas }, { texture: nextFlatTexture }, { width: 8, height: 21, depthOrArrayLayers: 1 });
+      }
       const oldTexture = gpu.atlasTexture;
+      const oldFlatTexture = gpu.flatAtlasTexture;
       gpu.atlasTexture = nextTexture;
+      if (nextFlatTexture) gpu.flatAtlasTexture = nextFlatTexture;
       rebuildBindGroup();
       if (oldTexture) oldTexture.destroy?.();
+      if (nextFlatTexture && oldFlatTexture) oldFlatTexture.destroy?.();
       atlasUploaded = true;
-      initMessage = `WebGPU atlas loaded (${width}×${height}); waiting for visible terrain.`;
+      initMessage = `WebGPU atlas loaded (${width}×${height}); simplified flat palette ready for low-power mode.`;
       updateCanvasVisibility();
     } catch (error) {
+      nextTexture?.destroy?.(); nextFlatTexture?.destroy?.();
       if (!primaryLatched) { atlasUploaded = false; lastSubmittedFrame = 0; consecutiveValidFrames = 0; }
       initMessage = `WebGPU texture upload failed${primaryLatched ? '; keeping the last valid WebGPU frame' : '; Three.js/WebGL remains active'} (${error instanceof Error ? error.message : String(error)}).`;
       updateCanvasVisibility();
@@ -1273,6 +1314,13 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return chunk.blocks[(y * size + lz) * size + lx] || 0;
   }
 
+  function isCameraSubmerged(): boolean {
+    if (!frame || !snapshot) return false;
+    const [x, y, z] = frame.cameraPosition;
+    if (![x, y, z].every(Number.isFinite)) return false;
+    return isWaterBlockId(getWorldBlock(Math.floor(x), Math.floor(y), Math.floor(z)));
+  }
+
   function paletteColor(type: number): [number, number, number] {
     const palette = snapshot?.paletteRGBA;
     const offset = Math.max(0, Math.min(255, type)) * 4;
@@ -1431,10 +1479,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
               }
               return [startX + x + point[0], y + localY, startZ + z + point[2]] as const;
             });
+            const faceMaterialFlags = currentIsWater && faceIndex !== 2 && faceIndex !== 3 ? 2.25 : materialFlags;
             for (const corner of TRIANGLE_CORNERS) {
               const point = worldPoints[corner];
               const uv = atlasUvForFace(tile, face.p[corner], faceIndex);
-              pushVertex(values, point, uv, [tint[0] * face.shade, tint[1] * face.shade, tint[2] * face.shade], materialFlags);
+              pushVertex(values, point, uv, [tint[0] * face.shade, tint[1] * face.shade, tint[2] * face.shade], faceMaterialFlags);
             }
           }
         }
@@ -1639,7 +1688,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (!primaryLatched) { renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0; }
         updateCanvasVisibility(); return;
       }
-      const uniformData = new Float32Array(72);
+      const uniformData = new Float32Array(76);
       uniformData.set(frame.viewProjection, 0);
       const inverse = frame.inverseViewProjection && frame.inverseViewProjection.length >= 16 && Array.from(frame.inverseViewProjection).every(Number.isFinite)
         ? frame.inverseViewProjection
@@ -1655,6 +1704,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       uniformData.set([...(frame.cloudColor || [0.82, 0.87, 0.94]), (frame.tick || 0) / 20], 60);
       uniformData.set([frame.cameraPosition[0], frame.cameraPosition[1], frame.cameraPosition[2], frame.storm ? 1 : frame.raining ? 0.35 : 0], 64);
       uniformData.set([canvas.width || frame.viewportWidth, canvas.height || frame.viewportHeight, ...(frame.cloudDrift || [0.1, -0.06])], 68);
+      // At tier zero (or very low measured GPU scale), sample a single color per atlas tile
+      // instead of detailed texels. The second flag disables water's vertical panels underwater.
+      const detailedTextures = (frame.qualityTier ?? 1) > 0 && adaptiveGpuScale >= 0.68;
+      uniformData.set([detailedTextures ? 1 : 0, isCameraSubmerged() ? 1 : 0, frame.qualityTier ?? 1, 0], 72);
       device.queue.writeBuffer(uniformBuffer, 0, uniformData);
       device.pushErrorScope('validation');
       validationScopeOpen = true;
@@ -1785,6 +1838,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     // pending. Requiring `ready` here starved the renderer of initial chunks and camera frames
     // until its next poll; primary-renderer checks below still require a validated GPU frame.
     canRender: () => enabled && !failed && !!((navigator as Navigator & { gpu?: unknown }).gpu) && window.isSecureContext,
+    wantsSnapshots: () => enabled && !failed,
     initialize: (config) => { if (config.protocolVersion !== 2) throw new Error(`Unsupported Voxolith bridge protocol ${config.protocolVersion}`); },
     consumeSnapshot: (next) => {
       if (!enabled || failed) return;
@@ -1848,6 +1902,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         primaryLatched = false;
         renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0;
         lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
+        initMessage = 'WebGPU compatibility renderer is disabled; Three.js/WebGL remains active. Use F8 or ?webgpu=1 to test WebGPU manually.';
+      } else if (!wasEnabled) {
+        initMessage = 'WebGPU compatibility renderer enabled; waiting for adapter initialization and initial world chunks.';
       }
       if (value) {
         if (!wasEnabled) primaryLatched = false;

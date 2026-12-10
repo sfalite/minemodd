@@ -89,6 +89,8 @@ export type VoxolithCameraFrame = {
 export type VoxolithHost = {
   protocolVersion?: number;
   canRender: () => boolean;
+  /** True when the host is enabled and wants authoritative world snapshots, even while GPU init is pending. */
+  wantsSnapshots?: () => boolean;
   initialize?: (config: VoxolithBridgeInit) => void;
   /** Snapshot consumers should copy the typed arrays they retain beyond this call. */
   consumeSnapshot: (snapshot: VoxolithSnapshot) => void;
@@ -142,8 +144,12 @@ export function registerVoxolithHost(host: VoxolithHost | null): void {
   } catch { /* optional Voxolith host must not block WebGL boot */ }
 }
 function currentHost(): VoxolithHost | undefined {
-  // Prefer a separately bundled upstream Voxolith host if one is injected after Moddcraft
-  // startup; otherwise use the registered protocol-compatible adapter.
+  // Prefer the locally registered protocol-v2 host created by this game. A stale or unrelated
+  // global with the same name must not shadow the host that receives the local chunk snapshots.
+  if (registeredHost && registeredHost.protocolVersion === 2 &&
+      typeof registeredHost.consumeSnapshot === 'function' && typeof registeredHost.setFrame === 'function') {
+    return registeredHost;
+  }
   return (typeof window !== 'undefined' ? window.ModdcraftVoxolith : undefined) || registeredHost || undefined;
 }
 export function getVoxolithBridgeStatus(): VoxolithBridgeStatus {
@@ -168,10 +174,18 @@ export function getVoxolithBridgeStatus(): VoxolithBridgeStatus {
     return { available: false, reason: `Voxolith initialization failed (${lastHostError}); using Three.js/WebGL.` };
   }
 }
-export function forwardVoxolithSnapshot(snapshot: VoxolithSnapshot): boolean {
-  const status = getVoxolithBridgeStatus();
+export function wantsVoxolithSnapshots(): boolean {
   const host = currentHost();
-  if (!status.available || !host) return false;
+  if (!host || typeof host.consumeSnapshot !== 'function') return false;
+  try { return host.wantsSnapshots?.() ?? host.canRender(); }
+  catch { return false; }
+}
+export function forwardVoxolithSnapshot(snapshot: VoxolithSnapshot): boolean {
+  const host = currentHost();
+  // Do not re-run the full feature-detection gate here: that gate deliberately reports
+  // unavailable while adapter initialization is pending, but the enabled host must still
+  // receive its initial chunks during that period. wantsSnapshots() is the protocol gate.
+  if (!host || typeof host.consumeSnapshot !== 'function' || !wantsVoxolithSnapshots()) return false;
   try {
     if (initializedHost !== host) {
       host.initialize?.(INIT);
