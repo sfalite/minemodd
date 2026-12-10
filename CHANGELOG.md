@@ -1,4 +1,10 @@
-## V0.1 ALPHA.81 — Voxolith held-item grip and mob death effects
+## V0.1 ALPHA.82 — Manual graphics settings and first-person grip
+
+- Removed FPS-based automatic quality and internal-resolution adjustments from the main renderer and Voxolith host.
+- Added a Settings panel with manual quality tier, resolution scale, shadows, water specular/reflections toggle, and post-processing controls.
+- Repositioned held blocks/items above the first-person palm.
+
+## V0.1 ALPHA.82 — Voxolith held-item grip and mob death effects
 
 - Improved the first-person hand swing arc and made held blocks/tools follow the palm with a more readable tilt and impact motion.
 - Added a one-shot Voxolith mob death sequence: brief tip-over/fade followed by species-tinted pixel particles with a few pale highlights.
