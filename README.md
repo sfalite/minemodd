@@ -1,10 +1,31 @@
+## ALPHA.94 — Babylon.js restored as a truly on-demand third renderer
+
+- Restored Babylon.js as a third choice alongside Three.js and the Voxolith WebGPU compatibility renderer.
+- Unlike the earlier attempt, `renderer.ts` has no runtime top-level import of Babylon. The Babylon module and its WebGL engine are loaded only after Babylon.js is explicitly selected in **Settings → Renderer**; Three.js/Voxolith startup does not evaluate Babylon's engine module.
+- Babylon reuses the existing voxel chunk geometry and the original block atlas, with PBR materials, directional shadow maps for nearby terrain chunks, FXAA and restrained optional bloom. The manual quality, shadow, reflection, texture and post-processing controls apply to Babylon too; its terrain radius is limited to 2/3/4 chunks in Eco/Balanced/High to reduce duplicate GPU geometry on integrated graphics.
+- While Babylon initializes or if it fails, Three.js remains visible as the fallback. Renderer choice remains manual.
+- Babylon 9.39.0 is declared only in the nested `npm/` renderer dependency manifest, not in the root modd.io manifest. No local Node.js installation is required merely to import the ZIP in the editor.
+- Validation: TypeScript syntax/transpile, JSON parsing, manifest/lockfile consistency and ZIP integrity checked locally. A real published modd.io Security Check, GPU rendering session and mobile device test are not available from this environment, so Security Check restoration and visual performance must not be considered confirmed.
+
+# Moddcraft V0.1 ALPHA.94
+
+### Security Check recovery build (Babylon.js rollback)
+
+- Removed the newly added `@babylonjs/core` dependency and `client/babylon-renderer.ts` adapter from the active project. This is a deliberate rollback to isolate the Security Check regression first reported after Babylon.js was introduced.
+- Restored the explicit `sim`, `server`, and `client` entry-point fields in `moddio.json`; these were removed in ALPHA.92 even though they existed in the previous project manifest.
+- Removed the root CLI dependency/scripts and Node engine declaration from this import package. No local Node.js installation or CLI command is required just to import the supplied project files into the editor.
+- Preserved the Three.js and Voxolith renderers. Three.js retains PBR block materials, ACES tone mapping and stronger manually controlled shadow maps. Voxolith retains the dedicated local-player buffer and the interpolated player position/yaw needed to reduce third-person jitter.
+- No original texture, image, audio or music files were changed.
+
+**Validation limitation:** this environment cannot execute the hosted modd.io Security Check itself. This version removes the only added renderer dependency linked to the reported regression and restores the previous manifest entry points, but the actual hosted panel must be observed after importing this recovery build. Babylon.js is intentionally absent from this recovery package; it should be reintroduced only after the platform accepts the baseline again.
+
 ## ALPHA.91 — ruleset version and validation workflow alignment
 
 
 ### Ruleset / Security Check investigation
 
 - Bumped `sim.ts` from the stale `0.1-alpha.56` ruleset identifier to `0.1-alpha.91`, so the current simulation revision is explicitly versioned. Kept `playersPerRoom` and `tickRate` in `moddio.json`, since the current publish-check documentation recognizes those metadata fields.
-- Switched the root CLI devDependency to the `latest` dist tag, matching the current official CLI guidance.
+- Earlier ALPHA.91 had changed the root CLI devDependency to the `latest` dist tag; ALPHA.93 removes that CLI metadata from this import-oriented recovery package.
 - Local audit: JSON and lockfile consistency, TypeScript syntax, local import resolution and runtime package declarations checked.
 - Limitation: the official CLI and hosted Security Check/review could not be executed here because npm registry DNS resolution failed. The source cannot force a platform-owned panel to appear.
 

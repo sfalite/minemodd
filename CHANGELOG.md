@@ -1,4 +1,27 @@
-## V0.1 ALPHA.91 — ruleset version and validation workflow alignment
+
+## ALPHA.94
+- Restored Babylon.js as a third optional render backend alongside Three.js and Voxolith.
+- Made the Babylon implementation genuinely on-demand using a dynamic import; non-Babylon startup no longer executes Babylon engine code.
+- Added Babylon PBR voxel materials, terrain shadow receiving/casting, ACES tone mapping, optional FXAA/bloom, and settings synchronization while preserving the original texture atlas.
+- Keeps Three.js on screen until Babylon has rendered visible terrain, and retains Three.js as a fallback on dynamic import or initialization failures.
+- No original images, textures, audio, or music were changed.
+
+## ALPHA.93 — Security Check recovery after Babylon.js integration
+
+- Temporarily removed Babylon.js 9.39.0 from the runtime dependency graph, its renderer adapter, and Settings. This isolates the regression introduced with the third renderer instead of leaving the dependency inside a lazy-loaded module that the build system may still need to resolve.
+- Restored explicit `sim.ts`, `server.ts`, and `client/index.html` paths in `moddio.json`; those fields were deleted in ALPHA.92 and are restored for compatibility with the project's previous loading format.
+- Removed the root CLI dependency, scripts, and local Node engine declaration; the supplied project can be imported without asking the user to install Node.js.
+- Kept Three.js and Voxolith available. Ported the independent Three.js PBR/ACES/shadow improvements and kept Voxolith's interpolated local-player pose data.
+- Original image, texture, audio, and music assets are unchanged.
+- Static checks only; the hosted Security Check has not been run from this environment.
+
+# Changelog
+
+## ALPHA.92
+- Removed redundant `sim`, `server` and `client` path fields from `moddio.json` to match the current modd.io SDK's conventional source paths.
+- Added root npm scripts for `moddio dev`, `moddio test` and `moddio publish`.
+- Synchronized the HTML title and visible version badge with ALPHA.92.
+- The official CLI could not be executed in this environment because the npm registry DNS lookup failed (`EAI_AGAIN`). The hosted Security Check/review has not been triggered or verified here.
 
 - Bumped the stale simulation ruleset identifier from `0.1-alpha.56` to `0.1-alpha.91`; retained the documented `playersPerRoom` / `tickRate` metadata in `moddio.json`.
 - Bumped the deterministic simulation ruleset version to `0.1-alpha.91`.

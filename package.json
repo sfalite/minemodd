@@ -1,11 +1,5 @@
 {
   "name": "@moddio-games/moddcraft",
   "private": true,
-  "type": "module",
-  "devDependencies": {
-    "moddio": "latest"
-  },
-  "engines": {
-    "node": ">=22"
-  }
+  "type": "module"
 }

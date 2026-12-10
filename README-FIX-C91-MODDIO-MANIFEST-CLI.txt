@@ -1,3 +1,5 @@
+HISTORICAL NOTE — ALPHA.93 supersedes the `latest` CLI dependency change. The current import package removes local CLI metadata and does not ask the user to install Node.js.
+
 MODDCRAFT V0.1 ALPHA.91 — ruleset version and validation workflow alignment
 
 Changes

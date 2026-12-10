@@ -1,10 +1,3 @@
-## Babylon.js core renderer dependency
-
-- Package: `@babylonjs/core` 9.39.0
-- Homepage/repository: https://www.babylonjs.com/ and https://github.com/BabylonJS/Babylon.js
-- License: Apache License 2.0 (`Apache-2.0`); the package distribution includes the upstream license/notice files. See https://www.apache.org/licenses/LICENSE-2.0.
-- Babylon.js is used as an installed dependency for the optional renderer backend. The Moddcraft adapter code in `client/babylon-renderer.ts` is project-specific glue; no Babylon.js engine source was copied into the game source.
-
 ## Procedural-generation references and adaptations
 
 The following public projects informed feature selection and algorithm design. Their standalone application source is not copied into Moddcraft; the compatible portions are independently implemented in the shared deterministic voxel generator.
@@ -22,6 +15,13 @@ These references are algorithm/design inspiration only; no implementation source
 - The terrain generator uses the `fastnoise-lite` JavaScript package and OpenSimplex2 noise fields. FastNoiseLite is distributed under the MIT License; see the upstream `LICENSE` file for the full notice and terms. No source files from the separate erosion, ProceduralTerrains, or procedural-world demo applications are bundled in this project; their concepts are implemented as Moddcraft-specific deterministic CPU modules.
 
 # Third-party notices
+
+## Babylon.js Core
+
+- Package: `@babylonjs/core` 9.39.0
+- Project: https://github.com/BabylonJS/Babylon.js
+- License: Apache License 2.0
+- Used only by the optional `client/babylon-renderer.ts` backend, loaded with a dynamic import after the player chooses Babylon.js in Settings.
 
 ## Voxolith renderer and engine atmosphere behavior
 

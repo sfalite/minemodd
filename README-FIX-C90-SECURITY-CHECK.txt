@@ -1,3 +1,5 @@
+HISTORICAL NOTE — ALPHA.93 supersedes the Babylon lazy-loading approach described here: the Babylon dependency/adapter was removed from the active runtime while recovering the Security Check, and the previous manifest entrypoint fields were restored.
+
 Moddcraft V0.1 ALPHA.90 — security-check and renderer startup audit
 
 Changes made

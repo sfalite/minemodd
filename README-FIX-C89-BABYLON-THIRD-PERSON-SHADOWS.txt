@@ -1,3 +1,5 @@
+HISTORICAL NOTE — describes ALPHA.89, not the active ALPHA.93 package. Babylon.js was added in ALPHA.89 and intentionally removed from the active runtime in ALPHA.93 to isolate the missing Security Check regression. The current package has only Three.js and Voxolith in Settings.
+
 Moddcraft V0.1 ALPHA.89 — renderer update
 
 1. Import the complete ZIP into modd.io, keeping the project structure intact.

@@ -1,3 +1,7 @@
+Moddcraft ALPHA.93: recovery package after the Security Check stopped appearing following the Babylon.js integration. Removed the @babylonjs/core dependency and adapter, restored explicit sim/server/client manifest paths, and removed the root CLI/scripts/Node engine declaration so importing the package does not require local Node.js. Three.js and Voxolith remain available, the original asset files are unchanged, and the hosted Security Check cannot be executed from this environment.
+
+Moddcraft ALPHA.92: manifest cleanup for the current modd.io SDK and helper scripts for official CLI dev/test/publish. Hosted review still requires a successful `moddio publish` after CLI login. This environment could not resolve registry.npmjs.org (`EAI_AGAIN`), so official test/publish were not run.
+
 Moddcraft ALPHA.91: simulation ruleset version bumped from stale alpha.56 to alpha.91; root CLI dependency uses the latest official release channel; documented moddio.json player/tick fields retained. Static checks passed, but the hosted Security Check remains unverified because registry DNS access was unavailable.
 
 Moddcraft C74: WebGPU warm-up cost now triggers a single adaptive internal-resolution reduction rather than a startup rejection. Worldgen has calmer plains, gentler small-scale relief, softer ridges/ravines, and a fresh C74 terrain cache. Moddcraft Alpha 0.1.56 (C56)
