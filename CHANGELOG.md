@@ -1,3 +1,23 @@
+## ALPHA.95 — SDK packaging and security audit
+
+- Restored the root `moddio` SDK/CLI dependency and standard scripts.
+- Removed undocumented custom entry-path keys from `moddio.json`; conventional SDK entry files remain at the project root paths.
+- Corrected the ruleset version to `0.1-alpha.95`.
+- Converted Babylon.js to individual public-module imports and kept its renderer load-on-demand.
+- Added official registry integrity hashes for all six lockfile entries that were missing them.
+- Confirmed all 32 TypeScript files parse, relative imports resolve, package dependency declarations match the lockfile, and original assets remain unchanged.
+- Static checks are not a substitute for the hosted modd.io build and Security Check; those have not been executed in this environment.
+
+## ALPHA.95 — security/build configuration audit
+
+- Restored the root `moddio` SDK/CLI dev dependency and standard scripts, which were absent from ALPHA.94 even though the source imports `@moddio/sim`, `@moddio/server`, and `@moddio/client/browser`.
+- Normalized `moddio.json` to the current documented metadata keys and conventional entry-point paths; game slug, 16-player cap, and 20 Hz tick rate are unchanged.
+- Bumped the simulation ruleset version to `0.1-alpha.95` so it no longer advertises the older alpha.93 ruleset.
+- Replaced the broad `@babylonjs/core` barrel import with individual public module imports, reducing the optional renderer's import surface while retaining Babylon.js as the third render option.
+- Removed obsolete historical README/AI notes from the upload source; runtime code, original textures, images, sounds and music remain.
+- Static checks cover all TypeScript syntax, local import resolution, manifest/dependency consistency, the server/simulation restricted-API scan and ZIP integrity.
+- The official remote build and hosted Security Check remain unverified: the npm registry could not resolve (`EAI_AGAIN`) in this environment, and no authenticated modd.io publish was performed.
+
 
 ## ALPHA.94
 - Restored Babylon.js as a third optional render backend alongside Three.js and Voxolith.

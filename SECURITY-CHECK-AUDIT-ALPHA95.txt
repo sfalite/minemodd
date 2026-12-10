@@ -1,0 +1,23 @@
+MODDCRAFT ALPHA.95 — WHOLE-PROJECT SECURITY CHECK AUDIT
+
+Concrete project-level findings fixed
+1. The root package.json had no `moddio` dependency or standard SDK scripts, even though sim.ts, server.ts, and client/main.ts import the SDK's `@moddio/*` modules. The project now restores `moddio@0.13.0` and the standard `dev`, `test`, `play`, and `publish` scripts.
+2. moddio.json contained custom `sim`, `server`, and `client` keys not present in the current documented manifest shape. It now uses conventional SDK entry paths with supported metadata.
+3. The simulation still identified itself as ruleset version alpha.93 while the package was alpha.94. It now identifies itself as alpha.95.
+4. The optional Babylon adapter imported the entire `@babylonjs/core` barrel. It now imports the individual public modules used by the renderer and is still loaded only after the player chooses Babylon.js.
+5. Six pinned npm lock entries were missing `integrity` hashes. The hashes have now been filled from the registry metadata for those exact package versions. Every registry-resolved package in the lockfile now has an integrity hash.
+6. Removed stale historical investigation files that were not runtime inputs, to reduce irrelevant files in the submitted source.
+
+Whole-project checks performed
+- All 32 TypeScript source/declaration files parsed with zero syntax diagnostics.
+- JSON parse checks passed for moddio.json, package.json, npm/package.json, npm/package-lock.json, and tsconfig.json.
+- The nested dependency manifest and lockfile direct dependency maps agree (18 dependencies).
+- All relative TypeScript imports and worker module references resolve to project source files.
+- All third-party package imports are declared in npm/package.json; no undeclared third-party imports were found.
+- The authoritative sim/server/world-generation source was scanned for forbidden time/random, browser-global, dynamic-import, network, eval/Function, and locale APIs; no matches remained after comments/strings were excluded.
+- No external script/CDN/network URL was found in client code or asset references.
+- All 14 original image, texture, and audio files match the preceding package byte-for-byte.
+- ZIP integrity passed; moddio.json, sim.ts, server.ts, client/, npm/, and assets/ are at the archive root, not nested inside another folder.
+
+Important limitation
+The hosted Security Check is controlled by modd.io. Official documentation says the platform starts its automatic review when the project is successfully built and submitted through the publishing workflow. It cannot be forced to appear with a source-code flag or by changing a ZIP alone. The current environment cannot authenticate to the user's modd.io account, and registry access from the shell failed with DNS EAI_AGAIN, so the official SDK build/test and authenticated upload were not run here. The lockfile hashes above were verified from the official npm registry through the available web fetch tool. This report does not claim that the hosted panel has appeared or that the platform has accepted the project.
