@@ -1240,6 +1240,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     // grass side, grass top, and log-end textures and are not block IDs.
     if (isWaterBlockId(id)) return 116;
     if (id === 1) return faceIndex === 2 ? 34 : faceIndex === 3 ? 2 : 33;
+    if (id === 162) return 5;
     if (id === 4 && (faceIndex === 2 || faceIndex === 3)) return 35;
     return Math.max(0, Math.min(167, id));
   }
@@ -1275,17 +1276,47 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return [0.24 + ((h & 255) / 255) * 0.42, 0.24 + (((h >>> 8) & 255) / 255) * 0.42, 0.24 + (((h >>> 16) & 255) / 255) * 0.42];
   }
 
-  function appendCrossPlant(values: number[], worldX: number, y: number, worldZ: number, tileId: number, height = 0.92, tint: [number, number, number] = [1, 1, 1]): void {
-    // Two crossed, double-sided atlas quads preserve alpha-cutout silhouettes instead of
-    // turning a flower/grass sprite into six opaque faces of a cube.
-    const a = [[0.16,0.02,0.18],[0.84,0.02,0.82],[0.84,height,0.82],[0.16,height,0.18]] as const;
-    const b = [[0.82,0.02,0.16],[0.18,0.02,0.84],[0.18,height,0.84],[0.82,height,0.16]] as const;
-    const front = [0,1,2,0,2,3], back = [0,2,1,0,3,2];
-    for (const points of [a,b]) for (const order of [front,back]) for (const index of order) {
-      const p = points[index];
-      const uv = atlasUvForFace(tileId, p, 0);
-      pushVertex(values, [worldX + p[0], y + p[1], worldZ + p[2]], uv, tint);
+  function appendSolidPlantBladeGpu(values: number[], points: readonly (readonly [number, number, number])[], tileId: number, tint: readonly [number, number, number]): void {
+    // Opaque atlas-backed blade: the tile is fully opaque, so the silhouette comes from geometry,
+    // not transparent pixels across a whole square sprite.
+    const columns = 8, rows = 21, tileSize = 64, inset = 1;
+    const col = tileId % columns, row = Math.floor(tileId / columns);
+    const u0 = (col * tileSize + inset) / (columns * tileSize);
+    const u1 = ((col + 1) * tileSize - inset) / (columns * tileSize);
+    const v0 = (row * tileSize + inset) / (rows * tileSize);
+    const v1 = ((row + 1) * tileSize - inset) / (rows * tileSize);
+    const uvByCorner: readonly (readonly [number, number])[] = [[u0, v1], [u1, v1], [u1, v0], [u0, v0]];
+    const front = [0, 1, 2, 0, 2, 3], back = [0, 2, 1, 0, 3, 2];
+    for (const order of [front, back]) for (const index of order) pushVertex(values, points[index], uvByCorner[index], tint);
+  }
+
+  function appendVoxelGrassGpu(values: number[], x: number, y: number, z: number, height: number, variety: number): void {
+    const greenA: [number, number, number] = [0.72, 0.94, 0.50];
+    const greenB: [number, number, number] = [0.54, 0.82, 0.38];
+    const blades: Array<{ points: readonly (readonly [number, number, number])[]; tint: [number, number, number] }> = [
+      { points: [[x+0.32,y+0.02,z+0.34],[x+0.43,y+0.02,z+0.37],[x+0.56,y+height*0.78,z+0.52],[x+0.49,y+height*0.45,z+0.47]], tint: greenA },
+      { points: [[x+0.60,y+0.02,z+0.35],[x+0.70,y+0.02,z+0.39],[x+0.48,y+height*0.66,z+0.55],[x+0.57,y+height*0.35,z+0.50]], tint: greenB },
+      { points: [[x+0.43,y+0.02,z+0.59],[x+0.54,y+0.02,z+0.62],[x+0.39,y+height,z+0.45],[x+0.46,y+height*0.50,z+0.54]], tint: variety % 2 ? greenB : greenA },
+    ];
+    for (const blade of blades) appendSolidPlantBladeGpu(values, blade.points, 34, blade.tint);
+  }
+
+  function appendFlowerPlantGpu(values: number[], x: number, y: number, z: number, id: number, height: number): void {
+    const stemTop = id === 165 ? height * 0.60 : height * 0.78;
+    appendBox(values, [x+0.5,y+stemTop*0.52,z+0.5], [0.055,stemTop,0.055], 0, [0.64,0.87,0.47], 34);
+    appendSolidPlantBladeGpu(values, [[x+0.36,y+height*0.34,z+0.47],[x+0.48,y+height*0.37,z+0.49],[x+0.53,y+height*0.49,z+0.50],[x+0.43,y+height*0.42,z+0.47]], 5, [0.70,0.92,0.49]);
+    appendSolidPlantBladeGpu(values, [[x+0.52,y+height*0.45,z+0.50],[x+0.64,y+height*0.48,z+0.53],[x+0.59,y+height*0.59,z+0.54],[x+0.51,y+height*0.53,z+0.51]], 5, [0.61,0.88,0.42]);
+    if (id === 165) {
+      appendBox(values,[x+0.5,y+height*0.71,z+0.5],[0.36,0.16,0.34],0,[0.38,0.88,0.77],21);
+      appendBox(values,[x+0.43,y+height*0.76,z+0.44],[0.045,0.035,0.045],0,[0.93,1.0,0.95],21);
+      appendBox(values,[x+0.57,y+height*0.73,z+0.55],[0.04,0.035,0.04],0,[0.93,1.0,0.95],21);
+      return;
     }
+    const petal: [number,number,number] = id === 19 ? [1.0,0.84,0.20] : id === 20 ? [0.96,0.28,0.31] : id === 81 ? [0.48,0.65,1.0] : id === 163 ? [0.98,0.95,0.86] : [0.76,0.51,0.98];
+    const cy = y + height*0.79;
+    appendSolidPlantBladeGpu(values, [[x+0.36,cy-0.045,z+0.5],[x+0.50,cy-0.065,z+0.40],[x+0.64,cy+0.015,z+0.5],[x+0.50,cy+0.065,z+0.60]], 21, petal);
+    appendSolidPlantBladeGpu(values, [[x+0.50,cy-0.045,z+0.36],[x+0.60,cy-0.065,z+0.5],[x+0.50,cy+0.015,z+0.64],[x+0.40,cy+0.065,z+0.5]], 21, petal);
+    appendBox(values,[x+0.5,cy,z+0.5],[0.075,0.075,0.075],0,id === 163 ? [0.95,0.75,0.18] : [1.0,0.86,0.30],6);
   }
 
   function buildChunkVertices(chunk: ChunkRecord): Float32Array {
@@ -1310,10 +1341,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             appendBox(values, [startX + x + 0.5, y + 0.215, startZ + z + 0.5], [0.17, 0.035, 0.17], 0, [0.42, 0.65, 0.34], 96);
             continue;
           }
-          if ([19,20,29,30,81,85,163,164,165].includes(id)) {
-            const heightById: Record<number, number> = {19:0.78,20:0.78,29:0.52,30:0.90,81:0.78,85:0.78,163:0.82,164:0.87,165:0.58};
-            const glowTint: [number,number,number] = id === 165 ? [0.72,1.0,0.91] : [1,1,1];
-            appendCrossPlant(values, startX + x, y, startZ + z, id, heightById[id] || 0.84, glowTint);
+          if (id === 29 || id === 30 || id === 85) {
+            const grassHeight = id === 29 ? 0.54 : id === 30 ? 0.90 : 0.76;
+            appendVoxelGrassGpu(values, startX + x, y, startZ + z, grassHeight, id);
+            continue;
+          }
+          if (id === 19 || id === 20 || id === 81 || id === 163 || id === 164 || id === 165) {
+            const flowerHeight = id === 165 ? 0.62 : id === 164 ? 0.87 : id === 163 ? 0.82 : 0.78;
+            appendFlowerPlantGpu(values, startX + x, y, startZ + z, id, flowerHeight);
             continue;
           }
           if (id === 83 || id === 84) {
@@ -1323,8 +1358,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             continue;
           }
           if (id === 45) {
-            appendBox(values, [startX+x+0.5,y+0.36,startZ+z+0.5], [0.13,0.60,0.13],0,[0.48,0.31,0.18],45);
-            appendBox(values, [startX+x+0.5,y+0.73,startZ+z+0.5], [0.22,0.24,0.22],0,[1.0,0.69,0.24],45);
+            appendBox(values, [startX+x+0.5,y+0.36,startZ+z+0.5], [0.13,0.60,0.13],0,[0.48,0.31,0.18],4);
+            appendBox(values, [startX+x+0.5,y+0.73,startZ+z+0.5], [0.22,0.24,0.22],0,[1.0,0.69,0.24],21);
             continue;
           }
           if (id === 156) {
@@ -1347,8 +1382,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             continue;
           }
           if (id === 151) {
-            if (((x+y+z)&1) === 0) appendBox(values,[startX+x+0.5,y+0.48,startZ+z+0.96],[0.82,0.68,0.04],0,[0.30,0.88,0.65],151);
-            else appendBox(values,[startX+x+0.04,y+0.48,startZ+z+0.5],[0.04,0.68,0.82],0,[0.30,0.88,0.65],151);
+            if (((x+y+z)&1) === 0) appendBox(values,[startX+x+0.5,y+0.48,startZ+z+0.96],[0.82,0.68,0.04],0,[0.30,0.88,0.65],5);
+            else appendBox(values,[startX+x+0.04,y+0.48,startZ+z+0.5],[0.04,0.68,0.82],0,[0.30,0.88,0.65],5);
             continue;
           }
           for (let faceIndex = 0; faceIndex < FACE_DATA.length; faceIndex++) {
@@ -1440,42 +1475,19 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     if (idle) idle(process, { timeout: 180 }); else window.setTimeout(() => process(), 0);
   }
 
-  function intersectsFrustum(chunk: GpuChunk, planes: Float32Array): boolean {
+  function intersectsFrustumBounds(cx: number, cz: number, planes: Float32Array, size: number, height: number): boolean {
     if (planes.length < 24) return true;
+    const minX = cx * size, maxX = (cx + 1) * size;
+    const minY = 0, maxY = height;
+    const minZ = cz * size, maxZ = (cz + 1) * size;
     for (let i = 0; i < 6; i++) {
       const j = i * 4, nx = planes[j], ny = planes[j + 1], nz = planes[j + 2], d = planes[j + 3];
-      const x = nx >= 0 ? chunk.max[0] : chunk.min[0];
-      const y = ny >= 0 ? chunk.max[1] : chunk.min[1];
-      const z = nz >= 0 ? chunk.max[2] : chunk.min[2];
-      if (nx * x + ny * y + nz * z + d < 0) return false;
+      const x = nx >= 0 ? maxX : minX;
+      const y = ny >= 0 ? maxY : minY;
+      const z = nz >= 0 ? maxZ : minZ;
+      if (nx * x + ny * y + nz * z + d < -1.25) return false;
     }
     return true;
-  }
-
-  function hasProjectedTerrain(chunk: GpuChunk, matrix: Float32Array): boolean {
-    // Conservative homogeneous clip test: reject an AABB only if all eight corners
-    // are outside the same clip plane. Testing whether any one corner is inside the
-    // viewport incorrectly culls tall chunks when looking sharply up or down.
-    if (matrix.length < 16 || !Array.from(matrix).every(Number.isFinite)) return true;
-    const e = matrix;
-    const clips: Array<[number, number, number, number]> = [];
-    for (const x of [chunk.min[0], chunk.max[0]])
-      for (const y of [chunk.min[1], chunk.max[1]])
-        for (const z of [chunk.min[2], chunk.max[2]]) {
-          const cx = e[0] * x + e[4] * y + e[8] * z + e[12];
-          const cy = e[1] * x + e[5] * y + e[9] * z + e[13];
-          const cz = e[2] * x + e[6] * y + e[10] * z + e[14];
-          const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
-          if (![cx, cy, cz, cw].every(Number.isFinite)) return true;
-          clips.push([cx, cy, cz, cw]);
-        }
-    if (clips.every(p => p[3] <= 1e-5)) return false;
-    const outsideTests: Array<(p: [number, number, number, number]) => boolean> = [
-      p => p[0] < -p[3], p => p[0] > p[3],
-      p => p[1] < -p[3], p => p[1] > p[3],
-      p => p[2] < 0, p => p[2] > p[3],
-    ];
-    return !outsideTests.some(outside => clips.every(outside));
   }
 
   function hasPrimaryRenderableFrame(): boolean {
@@ -1500,7 +1512,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
     // Validate the camera data before touching the WebGPU canvas. A malformed matrix or
     // an empty snapshot must leave Three.js/WebGL responsible for the visible terrain.
-    if (frame.viewProjection.length < 16 || !Array.from(frame.viewProjection).every(Number.isFinite) ||
+    if (frame.viewProjection.length < 16 || !frame.viewProjection.every(Number.isFinite) ||
         !frame.sky.every(Number.isFinite) || !Number.isFinite(frame.daylight)) {
       if (!primaryLatched) {
         renderGeneration++;
@@ -1526,18 +1538,17 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       let visibleChunkPending = false;
       const size = snapshot?.chunkSize || 8;
       const height = snapshot?.worldHeight || 96;
-      const verticalLook = Math.abs(frame.cameraForward?.[1] || 0) > 0.92;
-      // Readiness is judged against chunks that overlap the actual camera frustum, not
-      // merely any GPU buffer anywhere in the world. Missing/stale visible chunks keep
-      // the proven Three.js renderer visible until their replacements are built.
+      const cameraX = frame.cameraPosition[0], cameraZ = frame.cameraPosition[2];
+      // A small safety ring prevents false-negative frustum tests from leaving WebGPU waiting
+      // forever with an empty visible set. Chunk culling avoids per-frame temporary objects and
+      // the duplicate projected-AABB pass; texture resolution and atlas sampling remain unchanged.
+      const safetyRadiusSq = (size * 2.6) ** 2;
       for (const [key, source] of chunkMap) {
-        const bounds: GpuChunk = {
-          source, vertexBuffer: null, vertexCount: 0,
-          min: [source.cx * size, 0, source.cz * size],
-          max: [(source.cx + 1) * size, height, (source.cz + 1) * size],
-        };
-        if (!verticalLook && frame.frustumPlanes.length >= 24 && !intersectsFrustum(bounds, frame.frustumPlanes)) continue;
-        if (!verticalLook && !hasProjectedTerrain(bounds, frame.viewProjection)) continue;
+        const centerX = (source.cx + 0.5) * size, centerZ = (source.cz + 0.5) * size;
+        const dx = centerX - cameraX, dz = centerZ - cameraZ;
+        const nearCamera = dx * dx + dz * dz <= safetyRadiusSq;
+        const inFrustum = intersectsFrustumBounds(source.cx, source.cz, frame.frustumPlanes, size, height);
+        if (!inFrustum && !nearCamera) continue;
         visibleSources++;
         const built = gpuChunks.get(key);
         if (!built) {
@@ -1558,7 +1569,39 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         visibleChunksToDraw.push(built);
         visibleVertices += built.vertexCount;
       }
-      const hasVisibleTerrain = visibleChunksToDraw.length > 0 && visibleVertices > 0;
+      let hasVisibleTerrain = visibleChunksToDraw.length > 0 && visibleVertices > 0;
+      if (!hasVisibleTerrain && !visibleChunkPending && chunkMap.size > 0) {
+        // Culling fallback: select the nearest current meshes when the frustum data has a
+        // transient false negative, and explicitly queue nearby source chunks whose meshes
+        // are missing/stale. This avoids a dead-end status where no frame is submitted and no
+        // work is queued to make camera-local terrain available. It runs only on empty views.
+        const fallbackRadiusSq = (size * 12) ** 2;
+        const nearestSources = [...chunkMap.entries()]
+          .map(([key, source]) => {
+            const dx = (source.cx + 0.5) * size - cameraX;
+            const dz = (source.cz + 0.5) * size - cameraZ;
+            return { key, source, distanceSq: dx * dx + dz * dz };
+          })
+          .sort((a, b) => a.distanceSq - b.distanceSq)
+          .slice(0, 18);
+        for (const candidate of nearestSources) {
+          if (candidate.distanceSq > fallbackRadiusSq) break;
+          const built = gpuChunks.get(candidate.key);
+          const current = !!built && built.source.revision === candidate.source.revision &&
+            built.source.editSignature === candidate.source.editSignature;
+          if (!current || !built) {
+            markDirty(candidate.key);
+            visibleChunkPending = true;
+            continue;
+          }
+          if (!built.vertexBuffer || built.vertexCount <= 0) continue;
+          if (visibleChunksToDraw.some((entry) => entry === built)) continue;
+          visibleChunksToDraw.push(built);
+          visibleVertices += built.vertexCount;
+          if (visibleChunksToDraw.length >= 9) break;
+        }
+        hasVisibleTerrain = visibleChunksToDraw.length > 0 && visibleVertices > 0;
+      }
       // A primary frame must have complete, current terrain for everything intersecting this
       // view. A partial set of chunks can look like a black/empty world while nearby meshes are
       // still compiling. Only a genuinely sky-facing camera may use a sky-only primary frame.
@@ -1575,9 +1618,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         initMessage = primaryLatched
           ? (visibleChunkPending ? 'WebGPU remains primary while nearby chunks rebuild; retaining the last completed scene.' : 'WebGPU remains primary; retaining the last completed scene for this camera view.')
           : (visibleChunkPending
-            ? 'Waiting for all camera-visible WebGPU chunks; Three.js/WebGL remains visible to prevent terrain gaps.'
-            : 'No complete camera-visible WebGPU terrain yet; Three.js/WebGL remains visible.');
-        if (visibleSources > 0 || visibleChunkPending) scheduleBuildPump();
+            ? 'Building camera-near WebGPU chunks; Three.js/WebGL remains visible until terrain is complete.'
+            : chunkMap.size === 0
+              ? 'Waiting for world chunk snapshots; Three.js/WebGL remains visible.'
+              : 'No non-empty WebGPU terrain mesh near the camera yet; waiting for nearby chunk data while Three.js/WebGL remains visible.');
+        if (visibleSources > 0 || visibleChunkPending || dirtyQueue.length > 0) scheduleBuildPump();
         updateCanvasVisibility(); return;
       }
       if (visibleChunkPending) scheduleBuildPump();
