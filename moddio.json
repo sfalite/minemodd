@@ -1,6 +1,6 @@
 {
   "name": "moddcraft",
-  "title": "Moddcraft V0.1 ALPHA.69",
+  "title": "Moddcraft V0.1 ALPHA.70",
   "sim": "sim.ts",
   "server": "server.ts",
   "client": "client/index.html",

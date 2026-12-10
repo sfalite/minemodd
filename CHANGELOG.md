@@ -1,3 +1,11 @@
+Moddcraft Alpha 0.1.70 (C70) — prevent WebGPU chunk snapshot starvation
+
+- Add a deadline to terrain module-worker requests; if a hosted editor constructs a worker but never returns its Comlink response, terminate it and use the deterministic local generator.
+- Put a deadline on IndexedDB reads so a blocked cache cannot hold the sole camera-chunk prefetch slot forever; after a cache timeout, skip further slow cache reads for this session.
+- Prioritize player chunk and near neighbours for WebGPU snapshots, while retaining a single bounded generation task at a time; transient chunk failures get retry backoff so one task cannot starve every neighbour.
+- Add richer snapshot diagnostics for counts received, accepted, rejected and payload age.
+- Preserve Three.js/WebGL as the visible fallback until a complete WebGPU terrain frame is validated.
+
 Moddcraft Alpha 0.1.69 (C69) — automatic device-aware rendering quality
 
 - Scale internal rendering resolution according to viewport pixel count, devicePixelRatio, and eco/balanced/high tier. Texture atlas source resolution and nearest filtering are unchanged.

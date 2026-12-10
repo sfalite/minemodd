@@ -1,6 +1,6 @@
-Moddcraft Alpha 0.1.69 (C69) — automatic device-aware rendering quality
+Moddcraft Alpha 0.1.70 (C70) — WebGPU snapshot starvation fix
 
-C69 adds silent adaptive quality profiles based on hardware hints, viewport pixel budget, live frame timing and (when active) real WebGPU queue-completion timing. It adjusts render resolution, shadow cost, view distance/fog, cloud density and expensive post-processing. Original texture sources and atlas texel resolution remain unchanged.
+C70 fixes a persistent “Waiting for world chunk snapshots” state by bounding stalled IndexedDB reads and module-worker RPCs, disabling a cache that times out repeatedly, falling back to deterministic chunk generation, and prioritizing player-near snapshot warmup and using short per-chunk retry backoff so one failure cannot starve all neighbouring chunks. The WebGPU status now reports incoming/accepted/rejected chunk snapshot counts to distinguish a producer stall from malformed payloads. C69 adaptive quality behavior is retained.
 
 Moddcraft Alpha 0.1.68 (C68) — WebGPU chunk snapshot delivery and bounded snapshot merging
 
