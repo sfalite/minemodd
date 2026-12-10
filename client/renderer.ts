@@ -1073,8 +1073,29 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const rainCycleIndex = new Int32Array(RAIN_COUNT); rainCycleIndex.fill(-1);
   const rainImpact = new Uint8Array(RAIN_COUNT);
   const rainLastY = new Float32Array(RAIN_COUNT); rainLastY.fill(Number.NaN);
+  const rainOffsetX = new Float32Array(RAIN_COUNT);
+  const rainOffsetZ = new Float32Array(RAIN_COUNT);
+  let rainOffsetSeed = Number.NaN;
   let rainClock = 0;
   let rainCollisionFrame = 0;
+  function prepareRainOffsets(worldSeed: number): number {
+    const seed = worldSeed >>> 0;
+    const seedPhase = (seed % 10007) * 0.00017;
+    if (rainOffsetSeed === seed) return seedPhase;
+    const goldenAngle = 2.399963229728653;
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const turn = ((i * 0.7548776662466927 + seedPhase) % 1 + 1) % 1;
+      const radius = 1.5 + Math.sqrt(turn) * 28;
+      const angle = i * goldenAngle + seedPhase * 6.283185307179586;
+      rainOffsetX[i] = Math.cos(angle) * radius;
+      rainOffsetZ[i] = Math.sin(angle) * radius;
+    }
+    rainOffsetSeed = seed;
+    rainCycleIndex.fill(-1);
+    rainImpact.fill(0);
+    rainLastY.fill(Number.NaN);
+    return seedPhase;
+  }
 
   type WaterSplashParticle = { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; maxLife: number };
   const MAX_RAIN_SPLASH_PARTICLES = 384;
@@ -1398,6 +1419,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // still culls each mesh tightly; this coarse chunk test avoids even submitting hidden
   // chunk meshes to the renderer and lets generation prioritize what the camera can see.
   const visibleChunkKeys = new Set<string>();
+  const visibleChunkRaycastCandidates: THREE.Object3D[] = [];
+  let lastChunkMaintenanceAt = -10000;
+  let lastChunkMaintenanceCenter = '';
+  let lastBlockRaycastAt = -10000;
   const chunkViewFrustum = new THREE.Frustum();
   const chunkViewProjection = new THREE.Matrix4();
   const voxolithFrustum = new THREE.Frustum();
@@ -1422,6 +1447,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   setVoxolithVisible(document.visibilityState === 'visible');
   let lastVoxolithSnapshotAt = -10000;
   let lastVoxolithSnapshotTriggerAt = -10000;
+  let lastVoxolithEntitiesAt = -10000;
+  let hasVoxolithEntities = false;
   let lastVoxolithBridgeCheckAt = -10000;
   const chunkSignatureCache = new WeakMap<object, Map<string, string>>();
   function chunkEditSignature(state: RenderState, key: string): string {
@@ -2075,6 +2102,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     chunkViewFrustum.setFromProjectionMatrix(chunkViewProjection);
     chunkViewFrustumReady = true;
     visibleChunkKeys.clear();
+    visibleChunkRaycastCandidates.length = 0;
     for (const [key, entry] of chunks) {
       const comma = key.indexOf(',');
       if (comma < 0) continue;
@@ -2087,13 +2115,26 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       // Solid chunk meshes remain in the Three.js scene even in WebGPU mode: they write
       // depth but not color, so entities are still correctly occluded by terrain from the
       // independent WebGPU canvas. Water stays in the transparent overlay to keep animation.
-      if (entry.mesh) entry.mesh.visible = inView;
+      if (entry.mesh) {
+        entry.mesh.visible = inView;
+        if (inView && entry.mesh.parent === scene && entry.mesh.geometry.getAttribute('position')?.count) {
+          visibleChunkRaycastCandidates.push(entry.mesh);
+        }
+      }
       if (entry.waterMesh) entry.waterMesh.visible = inView;
     }
   }
 
   function syncChunks(state: RenderState, focusX: number, focusZ: number) {
     currentRenderState = state;
+    const centerTag = `${state.worldSeed}:${Math.floor(focusX / CHUNK)},${Math.floor(focusZ / CHUNK)}`;
+    const maintenanceNow = performance.now();
+    if (centerTag === lastChunkMaintenanceCenter && maintenanceNow - lastChunkMaintenanceAt < 80) return;
+    lastChunkMaintenanceCenter = centerTag;
+    lastChunkMaintenanceAt = maintenanceNow;
+    // World/center transitions are never throttled. On a steady camera, scanning all desired
+    // chunks, scheduling mesh work and pruning caches at display rate did no extra useful work;
+    // worker results and block revisions are picked up within at most 80 ms instead.
     // A renderer can survive a room/seed change. Never reuse meshes or voxel buffers from
     // the previous world, and dispose GPU resources before loading the new seed.
     if (activeWorldSeed !== state.worldSeed) {
@@ -2676,20 +2717,21 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
-  function updateTargetOutline(state: RenderState, self: PlayerView): void {
+  function updateTargetOutline(state: RenderState, self: PlayerView, now: number): void {
+    if (isVoxolithPrimaryRenderer()) {
+      targetOutline.visible = false;
+      return;
+    }
+    if (now - lastBlockRaycastAt < 33) return;
+    lastBlockRaycastAt = now;
     blockRaycastFrame++;
-    if (blockRaycastFrame % 2 === 1 && targetOutline.visible) return;
     if (self.craftingTableOpen) {
       targetOutline.visible = false;
       return;
     }
-    camera.updateMatrixWorld(true);
+    // updateVisibleChunkMeshes() has already refreshed camera matrices and this reusable list.
     blockRaycaster.setFromCamera(blockRayNdc, camera);
-    const candidates: THREE.Object3D[] = [];
-    for (const chunk of chunks.values()) {
-      if (chunk.mesh && chunk.mesh.visible && chunk.mesh.parent === scene && chunk.mesh.geometry.getAttribute('position')?.count) candidates.push(chunk.mesh);
-    }
-    const hits = blockRaycaster.intersectObjects(candidates, false);
+    const hits = blockRaycaster.intersectObjects(visibleChunkRaycastCandidates, false);
     const hit = hits[0];
     if (!hit?.face) {
       targetOutline.visible = false;
@@ -2732,9 +2774,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const self = state.players[localPlayerId];
     if (!self) return;
     drawFrameNumber++;
+    const now = performance.now();
     syncChunks(state, self.x, self.z);
 
-    const now = performance.now();
     // Avoid doubling GPU work on weaker devices. Eligible systems try Voxolith first; only if
     // it has not become primary after a grace period will Three.js WebGPURenderer be initialized.
     if (threeWebGpuFallbackAllowed && !threeWebGpuInitStarted && !threeWebGpuReady && !threeWebGpuFailed &&
@@ -2911,9 +2953,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
       }
     }
-    // Dynamic entity transforms are sent independently from the chunk stream so players,
-    // mobs, held items, drops, sand and hit effects don't wait for the slower terrain snapshot.
-    setVoxolithEntities({
+    // Dynamic entity transforms are independent of terrain snapshots. A 30 Hz update is
+    // enough for the 20 Hz authoritative simulation plus interpolation, and avoids allocating
+    // several mapped arrays on every 60-144 Hz display callback. Camera/mouse updates stay per-frame.
+    if (now - lastVoxolithEntitiesAt >= 33 || !hasVoxolithEntities) {
+      lastVoxolithEntitiesAt = now;
+      hasVoxolithEntities = true;
+      setVoxolithEntities({
       players: Object.entries(state.players).map(([id, player]) => ({
         id, x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
         vx: player.vx, vy: player.vy, vz: player.vz, health: player.health,
@@ -2932,7 +2978,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         x: self.mineX ?? -1, y: self.mineY ?? -1, z: self.mineZ ?? -1,
         progress: Math.max(0, Math.min(1, self.mineProgress || 0)), block: self.mineBlock || 0,
       },
-    });
+      });
+    }
     updateLocalNavigation(state, self.x, self.z, now);
     if ((lastLocalHealth >= 0 && self.health < lastLocalHealth) || (self.hurtTicks || 0) > lastLocalHurtTicks) cameraShakeUntil = now + 260;
     lastLocalHealth = self.health;
@@ -3071,24 +3118,19 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
     sun.color.setRGB(1.0, 0.92 - horizonWarmth * 0.18, 0.80 - horizonWarmth * 0.30);
     sun.intensity = (0.04 + 1.95 * daylight) * (raining ? (storm ? 0.42 : 0.68) : 1) + (lightning ? 1.7 : 0);
-    rainDrops.visible = raining;
+    rainDrops.visible = raining && !voxolithFullScenePrimary;
     rainMaterial.opacity = storm ? 0.82 : 0.62;
     rainMaterial.size = storm ? 0.30 : 0.23;
-    if (raining) {
-      // Visual collision may run at half display rate; the vertical sweep spans all skipped
-      // motion, so drops still cannot tunnel through a block during a slower frame.
-      const checkRainCollisions = ((rainCollisionFrame++ & 1) === 0);
-      const goldenAngle = 2.399963229728653;
-      const seedPhase = ((state.worldSeed >>> 0) % 10007) * 0.00017;
+    if (raining && !voxolithFullScenePrimary) {
+      // WebGPU renders its own rain; avoid computing a second, hidden 2,200-drop field.
+      // On the WebGL fallback, deterministic X/Z offsets are cached per seed, removing
+      // thousands of repeated sqrt/sin/cos calls while preserving the same rain pattern.
+      const seedPhase = prepareRainOffsets(state.worldSeed);
+      const rainCollisionSlice = rainCollisionFrame++ % 3;
       rainClock += dt;
       for (let i = 0; i < RAIN_COUNT; i++) {
-        // Deterministic droplets cover a full disk around the camera. Each falls through
-        // air until its voxel query meets the top of a terrain/water block, then splashes.
-        const turn = ((i * 0.7548776662466927 + seedPhase) % 1 + 1) % 1;
-        const radius = 1.5 + Math.sqrt(turn) * 28;
-        const angle = i * goldenAngle + seedPhase * 6.283185307179586;
-        const ox = Math.cos(angle) * radius;
-        const oz = Math.sin(angle) * radius;
+        const ox = rainOffsetX[i];
+        const oz = rainOffsetZ[i];
         const totalFall = rainClock * (storm ? 32 : 24) + i * 7.31 + seedPhase * 120;
         const cycle = Math.floor(totalFall / 22);
         const fallPhase = totalFall - cycle * 22;
@@ -3099,7 +3141,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
           rainCycleIndex[i] = cycle; rainImpact[i] = 0; rainLastY[i] = wy;
         }
         const offset = i * 3;
-        if (!rainImpact[i] && checkRainCollisions) {
+        if (!rainImpact[i] && i % 3 === rainCollisionSlice) {
           const bx = Math.floor(wx), bz = Math.floor(wz);
           const previousY = Number.isFinite(rainLastY[i]) ? rainLastY[i] : wy;
           const highCell = Math.floor(Math.max(previousY, wy));
@@ -3124,7 +3166,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
       (rainGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     } else {
-      rainClock += dt * 0.45;
+      rainClock += raining ? dt : dt * 0.45;
     }
     crackMesh.visible = (self.mineProgress || 0) > 0.015 && Number.isFinite(self.mineX) && Number.isFinite(self.mineY) && Number.isFinite(self.mineZ) && (self.mineY ?? -1) >= 0;
     if (crackMesh.visible) {
@@ -3177,15 +3219,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudRoot.position.set(0, 0, 0);
     cloudRoot.visible = !voxolithFullScenePrimary;
 
-    updateTargetOutline(state, self);
-    syncAvatars(state.players, localPlayerId, dt, now, thirdPerson);
-    syncAnimals(state.animals || [], state.animalDeathEvents || [], camera.position.x, camera.position.z, dt);
-    syncDrops(state.drops || [], now, dt);
-    syncFallingSandVisuals(state.fallingSand || []);
-    updateBlockBreakParticles(state, dt);
-    updateDeathParticles(dt);
-    updateRainSplashParticles(dt);
-    updateCriticalHitParticles(state, dt);
+    if (voxolithFullScenePrimary) {
+      // The custom WebGPU scene already draws players, wildlife, drops, sand, weather and
+      // hit/death effects in batched buffers. Updating a second hidden set of Three.js meshes
+      // duplicates animation work, transform writes and particle simulation every frame.
+      targetOutline.visible = false;
+    } else {
+      updateTargetOutline(state, self, now);
+      syncAvatars(state.players, localPlayerId, dt, now, thirdPerson);
+      syncAnimals(state.animals || [], state.animalDeathEvents || [], camera.position.x, camera.position.z, dt);
+      syncDrops(state.drops || [], now, dt);
+      syncFallingSandVisuals(state.fallingSand || []);
+      updateBlockBreakParticles(state, dt);
+      updateDeathParticles(dt);
+      updateRainSplashParticles(dt);
+      updateCriticalHitParticles(state, dt);
+    }
     // Send the live camera/frustum independently of voxel snapshots. External Voxolith hosts
     // can update view uniforms every display frame while chunk data remains revisioned and
     // sampled only periodically. Convert OpenGL's -1..1 depth projection to WebGPU's 0..1.
@@ -3243,7 +3292,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         cameraPosition: [camera.position.x, camera.position.y, camera.position.z],
         viewportWidth: Math.max(1, window.innerWidth),
         viewportHeight: Math.max(1, window.innerHeight),
-        pixelRatio: renderer.getPixelRatio(),
+        // The WebGPU host applies its own adaptive scale. Passing the already-budgeted
+        // Three.js pixel ratio here compounded both reductions and made blocks blurry.
+        pixelRatio: Math.min(1.5, Math.max(0.5, window.devicePixelRatio || 1)),
         qualityTier: activeQualityTier,
         daylight: atmosphereDay,
         sky: [skyColor.r, skyColor.g, skyColor.b],

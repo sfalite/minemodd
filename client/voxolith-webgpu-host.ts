@@ -427,16 +427,13 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   // multiple complete scene uploads while the GPU was behind, causing growing input/render lag.
   let renderInFlight = false;
   let renderFlightToken = 0;
-  // Start below native resolution while the experimental renderer warms up. Fast devices can
-  // recover scale gradually after real queue timings; older integrated GPUs stay capped.
-  let adaptiveGpuScale = 0.68;
+  // Start near native resolution and adapt downward only after sustained slow queue
+  // completions; shader compilation and buffer warm-up do not permanently blur the image.
+  let adaptiveGpuScale = 0.82;
   let adaptiveGpuScaleCap = 1.0;
   let prePromotionCompletionSamples = 0;
-  let prePromotionCompletionTotalMs = 0;
-  // A one-time startup benchmark can include shader compilation, first allocation and cache
-  // warm-up. It may lower the internal render scale, but it must never reject a renderer solely
-  // because these first frames are expensive; real device/shader failures still use fallback.
-  let startupCostAdapted = false;
+  // Startup timings include shader compilation and buffer allocation, so they are not used
+  // to crush the image resolution. Sustained queue-completion timings drive adaptive scaling.
   let slowGpuCompletionSamples = 0;
   let fastGpuCompletionSamples = 0;
   let lastGpuScaleChangeAt = 0;
@@ -734,10 +731,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           const info = adapter.info;
           if (info) adapterSummary = [info.description, info.vendor, info.architecture].filter(Boolean).join(' / ') || adapterSummary;
         } catch { /* Adapter information is optional and may be privacy-restricted. */ }
-        // Legacy GCN/Vega and many integrated adapters share system memory; conservative
-        // internal resolution and a smaller chunk ring avoid the startup queue/device-loss loop.
+        // The Vega 11 / integrated-GPU path starts with good image clarity. Sustained
+        // queue-completion timings can lower it gradually if the real workload is too heavy.
         if (/gcn[- ]?[0-5]|vega|integrated|radeon graphics/i.test(adapterSummary)) {
-          adaptiveGpuScaleCap = 0.42;
+          adaptiveGpuScaleCap = 0.86;
           adaptiveGpuScale = Math.min(adaptiveGpuScale, adaptiveGpuScaleCap);
         }
         initMessage = `WebGPU is ready (${adapterSummary}). Building the first camera-near voxel chunk.`;
@@ -796,7 +793,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function resizeCanvas(): void {
     if (!gpu || !frame) return;
-    const tierCap = frame.qualityTier === 0 ? 0.72 : frame.qualityTier === 1 ? 1.0 : 1.25;
+    const tierCap = frame.qualityTier === 0 ? 1.0 : frame.qualityTier === 1 ? 1.0 : 1.25;
     const dpr = Math.max(0.35, Math.min(frame.pixelRatio || 1, tierCap, 1.25) * Math.min(adaptiveGpuScale, adaptiveGpuScaleCap));
     const width = Math.max(1, Math.floor(frame.viewportWidth * dpr));
     const height = Math.max(1, Math.floor(frame.viewportHeight * dpr));
@@ -833,12 +830,12 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     else if (completionMs < 18) { fastGpuCompletionSamples++; slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); }
     else { slowGpuCompletionSamples = Math.max(0, slowGpuCompletionSamples - 1); fastGpuCompletionSamples = Math.max(0, fastGpuCompletionSamples - 2); }
     if (now - lastGpuScaleChangeAt < 2200) return;
-    if (slowGpuCompletionSamples >= 3 && adaptiveGpuScale > 0.35) {
-      adaptiveGpuScale = Math.max(0.35, adaptiveGpuScale - 0.10);
+    if (slowGpuCompletionSamples >= 3 && adaptiveGpuScale > 0.42) {
+      adaptiveGpuScale = Math.max(0.42, adaptiveGpuScale - 0.08);
       slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
       initMessage = 'WebGPU is adapting graphics quality to keep frame pacing stable.';
     } else if (fastGpuCompletionSamples >= 24 && adaptiveGpuScale < 1.0 && now - lastGpuScaleChangeAt > 7000) {
-      adaptiveGpuScale = Math.min(adaptiveGpuScaleCap, 1.0, adaptiveGpuScale + 0.035);
+      adaptiveGpuScale = Math.min(adaptiveGpuScaleCap, 1.0, adaptiveGpuScale + 0.04);
       slowGpuCompletionSamples = 0; fastGpuCompletionSamples = 0; lastGpuScaleChangeAt = now;
     }
   }
@@ -1872,9 +1869,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       uniformData.set([...(frame.cloudColor || [0.82, 0.87, 0.94]), (frame.tick || 0) / 20], 60);
       uniformData.set([frame.cameraPosition[0], frame.cameraPosition[1], frame.cameraPosition[2], frame.storm ? 1 : frame.raining ? 0.35 : 0], 64);
       uniformData.set([canvas.width || frame.viewportWidth, canvas.height || frame.viewportHeight, ...(frame.cloudDrift || [0.1, -0.06])], 68);
-      // At tier zero (or very low measured GPU scale), sample a single color per atlas tile
-      // instead of detailed texels. The second flag disables water's vertical panels underwater.
-      const detailedTextures = (frame.qualityTier ?? 1) > 0 && adaptiveGpuScale >= 0.68;
+      // Never replace detailed atlas sampling with the low-device flat-color palette just
+      // because internal resolution is adaptive. The flat palette is only a loading fallback
+      // until the real atlas has uploaded; texture assets and texel detail remain unchanged.
+      const detailedTextures = atlasUploaded;
       uniformData.set([detailedTextures ? 1 : 0, isCameraSubmerged() ? 1 : 0, frame.qualityTier ?? 1, 0], 72);
       device.queue.writeBuffer(uniformBuffer, 0, uniformData);
       device.pushErrorScope('validation');
@@ -1956,27 +1954,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         // deliberately conservative so weak GPUs/CPU-bound clients stay on the stable renderer.
         if (!primaryLatched && visibleTerrainAtSubmit) {
           prePromotionCompletionSamples++;
-          prePromotionCompletionTotalMs += completionMs;
-          const startupAverageMs = prePromotionCompletionTotalMs / prePromotionCompletionSamples;
-          // Startup timings include shader/pipeline compilation, first texture uploads, and
-          // initial buffer allocation. Treat a slow first batch as a quality signal, not a fatal
-          // capability test. Drop internal resolution once, then keep validating real terrain
-          // frames; device loss and actual validation errors still fall back normally.
-          if (prePromotionCompletionSamples >= 3 && startupAverageMs > 40 && !startupCostAdapted) {
-            startupCostAdapted = true;
-            // Startup cost is a quality signal, not a promotion veto. On older integrated
-            // GPUs the old 0.10 decrement was too small (GCN/Vega was already capped at 0.42),
-            // so the game kept displaying a rejection message despite having valid terrain.
-            // Move directly to a low-cost internal scale and continue the same validated boot.
-            adaptiveGpuScaleCap = Math.min(adaptiveGpuScaleCap, 0.42);
-            adaptiveGpuScale = Math.max(0.28, Math.min(adaptiveGpuScale, 0.34));
-            lastGpuScaleChangeAt = performance.now();
-            slowGpuCompletionSamples = 0;
-            fastGpuCompletionSamples = 0;
-            resizeKey = '';
-            resizeCanvas();
-            initMessage = `WebGPU startup needed low-power rendering (${Math.round(startupAverageMs)} ms/frame including warm-up); reduced internal resolution and continuing terrain validation.`;
-          }
+          // Do not make a permanent low-resolution decision from the first few frames:
+          // shader compilation, atlas upload and initial buffer allocation skew startup timing.
+          // sampleGpuCompletion() adapts after actual queue timings without flattening textures.
           lastVisibleChunkDrawCount = visibleChunkCountAtSubmit;
           lastVisibleVertexCount = visibleVertexCountAtSubmit;
           terrainEverValidated = true;
@@ -2107,10 +2087,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       if (!wasEnabled) {
         startupStartedAt = performance.now();
         renderFlightToken++; renderInFlight = false;
-        prePromotionCompletionSamples = 0; prePromotionCompletionTotalMs = 0;
-        startupCostAdapted = false;
+        prePromotionCompletionSamples = 0;
         adaptiveGpuScaleCap = 1.0;
-        adaptiveGpuScale = Math.min(adaptiveGpuScale, 0.68);
+        adaptiveGpuScale = 0.82;
         initMessage = 'WebGPU compatibility renderer enabled; starting a fresh adapter and camera-chunk build.';
         // Always make Tentar WebGPU novamente a real restart, even if the previous attempt
         // was stuck (rather than formally failed) after adapter creation or during chunk building.
@@ -2152,7 +2131,12 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         updateCanvasVisibility();
         return;
       }
-      if (ready && enabled) {
+      if (ready && enabled && !renderInFlight) {
+        // The old code rebuilt arrays for every player, mob, held item, particle and hand
+        // even while an earlier GPU submission was still running. renderFrame() would then
+        // discard that frame, wasting CPU time and repeatedly writing buffers the GPU had not
+        // finished reading. Keep the newest camera frame, but upload dynamic geometry only
+        // for submissions we can actually issue.
         if (currentEntities) uploadSceneGeometry(currentEntities, nextFrame);
         renderFrame();
       }
@@ -2181,8 +2165,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       // Never recommend a tier until the real queue-completion sampler has collected enough
       // visible terrain frames. Renderer quality changes are driven by GPU timing, not guesses.
       if (!enabled || failed || !gpu || prePromotionCompletionSamples < 5) return null;
-      if (adaptiveGpuScale <= 0.70) return 0;
-      if (adaptiveGpuScale <= 0.90) return 1;
+      // Keep the full visual tier while the render scale is healthy; do not turn a
+      // normal 0.82 adaptive scale into an automatic shadow/view-distance downgrade.
+      if (adaptiveGpuScale <= 0.62) return 0;
+      if (adaptiveGpuScale <= 0.76) return 1;
       return 2;
     },
     dispose: () => {
