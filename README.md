@@ -1,3 +1,5 @@
+Moddcraft Alpha 0.1.80 (C80) fixes the Voxolith day/night inversion. The world clock starts in daytime, while Voxolith expects phase 0 to mean midnight, so the adapter now converts the phase consistently for both world snapshots and live atmosphere frames. This keeps the sky, sun/moon directions, daylight and ground illumination aligned. No textures or assets were modified.
+
 C78 fixes the Voxolith-compatible WebGPU mob facing direction and makes the player death animation play once, disappear, then show a short white particle burst. The simulation yaw is used directly for mobs, and the death start tick is retained until respawn to prevent the animation from restarting.
 
 C77 restores full display-pixel resolution as the WebGPU default and makes automatic quality changes an emergency fallback: only sustained GPU queue stalls above 60 ms trigger small 4% reductions, while the Three.js quality-tier controller waits for less than 28 FPS for 8 seconds. Full voxel cube faces in the Voxolith-compatible shader are now explicitly opaque; only sprite-like geometry keeps alpha cutouts. The opaque fallback palette is derived from the atlas at runtime, and the original atlas plus all files in `assets/` remain unchanged.
@@ -138,3 +140,8 @@ Moddcraft Alpha 0.1.48 (C48) — textures, entity shadows and adaptive rendering
 
 Moddcraft Alpha 0.1.47 (C47) — workers and additional tooling
 - Added worker-based chunk mesh generation, UI state management and instanced clouds.
+
+
+### ALPHA.81 — Voxolith hand and mob deaths
+
+The Voxolith/WebGPU compatibility renderer now animates the first-person hand and held item with a clearer swing arc and adds one-shot mob fall/fade plus colored pixel death particles. The project keeps the existing texture assets unchanged.

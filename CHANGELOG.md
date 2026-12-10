@@ -1,3 +1,23 @@
+## V0.1 ALPHA.81 — Voxolith held-item grip and mob death effects
+
+- Improved the first-person hand swing arc and made held blocks/tools follow the palm with a more readable tilt and impact motion.
+- Added a one-shot Voxolith mob death sequence: brief tip-over/fade followed by species-tinted pixel particles with a few pale highlights.
+- Death visuals are driven by replicated kill-event IDs and expire after a short fixed lifetime to avoid repeating or accumulating effects.
+- No texture assets were modified.
+
+## V0.1 ALPHA.80 — fix Voxolith day/night phase inversion
+
+- Corrected the clock-convention mismatch between Moddcraft (phase 0 = daytime, phase .5 = midnight) and Voxolith (phase 0 = midnight, phase .5 = noon).
+- Converts the authoritative world phase before sending snapshot `timeOfDay`/`daylight` and per-frame atmosphere values, keeping the sun, moon, sky colors and terrain lighting synchronized.
+- No texture or asset files were changed.
+
+## V0.1 ALPHA.79 — Voxolith vegetation occlusion, mob faces, contact shadows and 15 FPS quality gate
+
+- Fixed missing voxel sides around non-cubic plants/props: full neighbouring blocks no longer cull their faces behind grass, flowers, bamboo, torches, mushrooms, lichen, dripstone, crystal or open lattice.
+- Re-attached animal muzzles, eyes and ears to the front of the head instead of near the body; mob yaw is derived from the replicated movement direction so its gait and face stay aligned.
+- Added soft, alpha-blended contact shadows under players and nearby animals in the WebGPU compatibility renderer, plus a subtle lighting/post-process polish. Texture assets are untouched.
+- Automatic quality reductions now require measured FPS below 15 for a sustained interval; the GPU resolution controller additionally requires sustained GPU work above about 66.7 ms. Automatic recovery/quality-up oscillation is disabled, so settings are not silently shifted back and forth during normal FPS changes.
+
 ## V0.1 ALPHA.78 — Voxolith mob facing and one-shot player death (2026-12-10)
 
 - Fixed Voxolith mob yaw: the simulation's yaw already matches each mob model's local -Z forward direction, so the renderer no longer reverses it.
