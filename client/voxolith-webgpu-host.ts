@@ -346,8 +346,10 @@ fn bright(c: vec3<f32>) -> vec3<f32> { return max(c - vec3<f32>(0.72), vec3<f32>
   let right = textureLoad(sceneColor, clamp(coord + vec2<i32>(2, 0), vec2<i32>(0, 0), maxCoord), 0).rgb;
   let up = textureLoad(sceneColor, clamp(coord + vec2<i32>(0, -2), vec2<i32>(0, 0), maxCoord), 0).rgb;
   let down = textureLoad(sceneColor, clamp(coord + vec2<i32>(0, 2), vec2<i32>(0, 0), maxCoord), 0).rgb;
-  let glow = (bright(left) + bright(right) + bright(up) + bright(down)) * 0.052;
-  let graded = clamp((c - vec3<f32>(0.5)) * 1.09 + vec3<f32>(0.5) + glow, vec3<f32>(0.0), vec3<f32>(1.0));
+  let glow = (bright(left) + bright(right) + bright(up) + bright(down)) * 0.058;
+  let luminance = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let richer = mix(vec3<f32>(luminance), c, 1.08);
+  let graded = clamp((richer - vec3<f32>(0.5)) * 1.11 + vec3<f32>(0.5) + glow, vec3<f32>(0.0), vec3<f32>(1.0));
   let uv = pixel.xy / max(vec2<f32>(f32(size.x), f32(size.y)), vec2<f32>(1.0, 1.0));
   let radius = distance(uv, vec2<f32>(0.5)) * 1.4142;
   let vignette = 1.0 - smoothstep(0.58, 1.0, radius) * 0.12;
@@ -380,7 +382,7 @@ struct ShadowVertexOut {
 @fragment fn fsMain(input: ShadowVertexOut) -> @location(0) vec4<f32> {
   let radius = length(input.radialCoord);
   let softEdge = 1.0 - smoothstep(0.22, 1.0, radius);
-  let alpha = clamp(input.strength * softEdge, 0.0, 0.34);
+  let alpha = clamp(input.strength * softEdge, 0.0, 0.40);
   if (alpha <= 0.004) { discard; }
   return vec4<f32>(0.018, 0.024, 0.031, alpha);
 }
@@ -869,9 +871,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function resizeCanvas(): void {
     if (!gpu || !frame) return;
-    const qualityScale = frame.qualityTier === 0 ? 0.70 : frame.qualityTier === 1 ? 0.90 : 1.0;
+    // The Resolution slider is the only control allowed to resize the internal canvas. Quality
+    // presets reduce culling/workload, never rewrite the user's selected resolution after startup.
     const selectedResolution = Math.max(0.5, Math.min(1.5, frame.resolutionScale ?? 1));
-    const dpr = Math.max(0.35, Math.min(1.5, (frame.pixelRatio || 1) * qualityScale * selectedResolution));
+    const dpr = Math.max(0.5, Math.min(1.5, (frame.pixelRatio || 1) * selectedResolution));
     const width = Math.max(1, Math.floor(frame.viewportWidth * dpr));
     const height = Math.max(1, Math.floor(frame.viewportHeight * dpr));
     const key = `${width}x${height}`;
@@ -935,14 +938,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     try {
       nextTexture = gpu.device.createTexture({ size: { width, height, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 }); // RENDER_ATTACHMENT | TEXTURE_BINDING | COPY_DST
       gpu.device.queue.copyExternalImageToTexture({ source: anySource }, { texture: nextTexture }, { width, height, depthOrArrayLayers: 1 });
-      // Each texel in this 8x21 palette is a smoothed representative of one source tile. It
+      // Each texel in this 8x22 palette is a smoothed representative of one source tile. It
       // removes per-pixel texture detail on very weak devices without touching source assets.
       const flatCanvas = document.createElement('canvas');
-      flatCanvas.width = 8; flatCanvas.height = 21;
+      flatCanvas.width = 8; flatCanvas.height = 22;
       const flatContext = flatCanvas.getContext('2d', { willReadFrequently: true });
       if (flatContext) {
         flatContext.imageSmoothingEnabled = true;
-        const tileWidth = width / 8, tileHeight = height / 21;
+        const tileWidth = width / 8, tileHeight = height / 22;
         // Read only the derived local canvas once to build an opaque representative color for
         // each tile. Transparent source pixels are filled from the average visible tile color.
         // The original atlas stays untouched and is still used for detailed rendering.
@@ -956,7 +959,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             atlasPixels = sampleContext.getImageData(0, 0, width, height).data;
           }
         } catch { atlasPixels = null; }
-        for (let row = 0; row < 21; row++) {
+        for (let row = 0; row < 22; row++) {
           for (let col = 0; col < 8; col++) {
             const tileX0 = Math.floor(col * tileWidth), tileY0 = Math.floor(row * tileHeight);
             const tileX1 = Math.min(width, Math.ceil((col + 1) * tileWidth));
@@ -981,8 +984,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             flatContext.drawImage(anySource, sx, sy, tileWidth * 0.76, tileHeight * 0.76, col, row, 1, 1);
           }
         }
-        nextFlatTexture = gpu.device.createTexture({ label: 'Moddcraft opaque per-tile fallback palette', size: { width: 8, height: 21, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 });
-        gpu.device.queue.copyExternalImageToTexture({ source: flatCanvas }, { texture: nextFlatTexture }, { width: 8, height: 21, depthOrArrayLayers: 1 });
+        nextFlatTexture = gpu.device.createTexture({ label: 'Moddcraft opaque per-tile fallback palette', size: { width: 8, height: 22, depthOrArrayLayers: 1 }, format: 'rgba8unorm', usage: 0x10 | 0x04 | 0x02 });
+        gpu.device.queue.copyExternalImageToTexture({ source: flatCanvas }, { texture: nextFlatTexture }, { width: 8, height: 22, depthOrArrayLayers: 1 });
       }
       const oldTexture = gpu.atlasTexture;
       const oldFlatTexture = gpu.flatAtlasTexture;
@@ -1249,7 +1252,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         playerDeathStartTick.delete(player.id);
       }
       if ((player.x - cam[0]) ** 2 + (player.z - cam[2]) ** 2 < 58 * 58) {
-        const shadowStrength = (0.18 + (currentFrame.daylight || 0) * 0.10) * (currentFrame.storm ? 0.82 : 1.0);
+        const shadowStrength = (0.25 + (currentFrame.daylight || 0) * 0.10) * (currentFrame.storm ? 0.86 : 1.0);
         if (currentFrame.shadowsEnabled !== false) appendSoftShadowQuad(shadowValues, player.x, player.y, player.z, 0.40, 0.29, shadowStrength);
       }
       const hurt = (player.hurtTicks || 0) > 0;
@@ -1284,15 +1287,25 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           }
         }
         if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
-          if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162, 163, 164, 165, 166, 167].includes(player.heldItem)) {
+          if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162, 163, 164, 165, 166, 167, 168, 169, 170].includes(player.heldItem)) {
             // Blocks sit slightly above the palm, tilted toward the camera, and follow the swing arc.
             appendViewBox(handValues, currentFrame,
               [0.355 - swingEase * 0.075, -0.455 - pull * 0.45 + handLift, 0.84 - pull * 0.8],
               [0.205, 0.205, 0.205], [1, 1, 1], player.heldItem, -0.18 - swingEase * 0.20);
+          } else if (player.heldItem === 172) {
+            appendViewBox(handValues, currentFrame, [0.355, -0.475 + handLift, 0.84 - pull * 0.6], [0.105, 0.075, 0.09], [0.68, 0.56, 0.35], null, -0.18 - swingEase * 0.20);
+            appendViewBox(handValues, currentFrame, [0.395, -0.425 + handLift, 0.84 - pull * 0.6], [0.068, 0.072, 0.066], [0.79, 0.69, 0.48], null, -0.45 - swingEase * 0.20);
+            appendViewBox(handValues, currentFrame, [0.423, -0.382 + handLift, 0.84 - pull * 0.6], [0.035, 0.055, 0.035], [0.91, 0.84, 0.68], null, -0.60 - swingEase * 0.20);
+          } else if (player.heldItem === 173) {
+            appendViewBox(handValues, currentFrame, [0.355, -0.475 + handLift, 0.84 - pull * 0.6], [0.19, 0.17, 0.16], [0.31, 0.66, 0.25], null, -0.05 - swingEase * 0.20);
+            appendViewBox(handValues, currentFrame, [0.355, -0.422 + handLift, 0.92 - pull * 0.6], [0.12, 0.025, 0.025], [0.72, 0.94, 0.48], null, -0.05 - swingEase * 0.20);
+            appendViewBox(handValues, currentFrame, [0.325, -0.455 + handLift, 0.922 - pull * 0.6], [0.018, 0.025, 0.018], [0.10, 0.17, 0.08]);
+            appendViewBox(handValues, currentFrame, [0.385, -0.455 + handLift, 0.922 - pull * 0.6], [0.018, 0.025, 0.018], [0.10, 0.17, 0.08]);
           } else {
-            // A readable stylised tool silhouette: wooden handle and a contrasting head.
+            // A readable stylised pickaxe silhouette for wooden, stone and iron tools.
             appendViewBox(handValues, currentFrame, [0.35 - swingEase * 0.10, -0.50 - pull * 0.50 + handLift, 0.89 - pull * 0.72], [0.055, 0.31, 0.055], [0.49, 0.30, 0.15], null, -0.10 - swingEase * 0.42);
-            appendViewBox(handValues, currentFrame, [0.35 - swingEase * 0.10, -0.365 - pull * 0.50 + handLift, 0.90 - pull * 0.72], [0.19, 0.085, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.59, 0.66, 0.70], null, -0.10 - swingEase * 0.42);
+            appendViewBox(handValues, currentFrame, [0.35 - swingEase * 0.10, -0.365 - pull * 0.50 + handLift, 0.90 - pull * 0.72], [0.19, 0.085, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.78, 0.82, 0.85], null, -0.10 - swingEase * 0.42);
+            appendViewBox(handValues, currentFrame, [0.42 - swingEase * 0.10, -0.395 - pull * 0.50 + handLift, 0.90 - pull * 0.72], [0.07, 0.105, 0.075], player.heldItem === 14 ? [0.70, 0.46, 0.23] : [0.78, 0.82, 0.85], null, -0.10 - swingEase * 0.42);
           }
         }
         continue;
@@ -1318,7 +1331,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
         const [heldX, heldZ] = rotateLocalOffset(x, z, 0.30, -0.43, bodyYaw);
         const held: [number, number, number] = [heldX, y + 1.06, heldZ];
-        if (player.heldItem <= 167) appendBox(values, held, [0.22, 0.22, 0.22], bodyYaw, [1, 1, 1], player.heldItem);
+        if (player.heldItem <= 170) appendBox(values, held, [0.22, 0.22, 0.22], bodyYaw, [1, 1, 1], player.heldItem);
         else appendBox(values, held, [0.10, 0.43, 0.10], bodyYaw, [0.70, 0.72, 0.76]);
       }
     }
@@ -1337,14 +1350,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const species: Record<string, [number, number, number]> = {
         pig: [0.91, 0.48, 0.55], sheep: [0.92, 0.89, 0.79], cow: [0.52, 0.34, 0.23],
         chicken: [0.96, 0.84, 0.51], rabbit: [0.74, 0.61, 0.50], fox: [0.95, 0.43, 0.14],
-        wolf: [0.58, 0.56, 0.53], deer: [0.71, 0.48, 0.26],
+        wolf: [0.58, 0.56, 0.53], deer: [0.71, 0.48, 0.26], goat: [0.65, 0.48, 0.31], frog: [0.30, 0.70, 0.25],
       };
       const tint = species[death.kind] || [0.82, 0.78, 0.70];
       const fadeT = Math.max(0, Math.min(1, (age - 10) / 7));
       if (age <= 17) {
         const t = Math.min(1, age / 10);
         const eased = t * t * (3 - 2 * t);
-        const size: [number, number, number] = death.kind === 'chicken' || death.kind === 'rabbit' ? [0.36, 0.27, 0.42] : [0.56, 0.42, 0.68];
+        const size: [number, number, number] = death.kind === 'chicken' || death.kind === 'rabbit' || death.kind === 'frog' ? [0.36, 0.27, 0.42] : [0.56, 0.42, 0.68];
         appendBox(values, [death.x, death.y + 0.20 + (1 - eased) * 0.30, death.z], size, death.yaw || 0, tint, null, 1.38 * eased);
         if (age > 10) {
           const shrink = Math.max(0.035, 1 - fadeT);
@@ -1371,6 +1384,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       pig: [0.86, 0.47, 0.53], sheep: [0.82, 0.80, 0.72], cow: [0.45, 0.30, 0.20],
       chicken: [0.92, 0.88, 0.69], rabbit: [0.66, 0.54, 0.43], fox: [0.85, 0.34, 0.10],
       wolf: [0.48, 0.46, 0.43], deer: [0.58, 0.38, 0.20],
+      goat: [0.54, 0.39, 0.25], frog: [0.24, 0.57, 0.19],
     };
     for (const animal of entities.animals || []) {
       if (activeMobDeaths.has(animal.id)) continue;
@@ -1380,9 +1394,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       if (animalDistanceSq > animalCullDistance * animalCullDistance) continue;
       const base = mobColors[animal.kind] || [0.64, 0.62, 0.54];
       const bodyColor: [number, number, number] = animal.hurtTicks > 0 ? [1.0, 0.12, 0.12] : base;
-      const small = animal.kind === 'chicken' || animal.kind === 'rabbit';
-      const bodySize: [number, number, number] = small ? [0.42, 0.34, 0.50] : [0.64, 0.52, 0.82];
-      const headSize: [number, number, number] = small ? [0.25, 0.24, 0.25] : [0.34, 0.34, 0.34];
+      const frog = animal.kind === 'frog';
+      const goat = animal.kind === 'goat';
+      const small = animal.kind === 'chicken' || animal.kind === 'rabbit' || frog;
+      const bodySize: [number, number, number] = frog ? [0.56, 0.27, 0.58] : goat ? [0.66, 0.58, 0.86] : small ? [0.42, 0.34, 0.50] : [0.64, 0.52, 0.82];
+      const headSize: [number, number, number] = frog ? [0.43, 0.25, 0.38] : goat ? [0.35, 0.40, 0.36] : small ? [0.25, 0.24, 0.25] : [0.34, 0.34, 0.34];
       // Derive the visual heading from the same authoritative movement vector as the simulation.
       // The head is attached ahead of the body; all face features below are relative to this point.
       const directionLength = Math.hypot(animal.dirX || 0, animal.dirZ || 0);
@@ -1390,9 +1406,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const speedFactor = Math.min(1, Math.max(0, Math.abs(animal.speed || 0) * 2.0));
       const stride = Math.sin(renderTick * 0.48 + animal.id * 1.73) * 0.13 * speedFactor;
       const front = rotateLocalOffset(animal.x, animal.z, 0, -bodySize[2] * 0.53, yaw);
-      const headY = animal.y + bodySize[1] * 1.35;
+      const headY = animal.y + (frog ? 0.53 : goat ? 1.14 : bodySize[1] * 1.35);
       if (animalDistanceSq < 48 * 48) {
-        const shadowStrength = (0.16 + (currentFrame.daylight || 0) * 0.08) * (currentFrame.storm ? 0.80 : 1.0);
+        const shadowStrength = (0.22 + (currentFrame.daylight || 0) * 0.10) * (currentFrame.storm ? 0.84 : 1.0);
         if (currentFrame.shadowsEnabled !== false) appendSoftShadowQuad(shadowValues, animal.x, animal.y, animal.z,
           small ? 0.24 : 0.35, small ? 0.20 : 0.27, shadowStrength);
       }
@@ -1402,7 +1418,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const muzzleColor: [number, number, number] = animal.kind === 'pig' ? [0.72, 0.31, 0.35]
         : animal.kind === 'cow' ? [0.57, 0.42, 0.34] : animal.kind === 'chicken' ? [0.95, 0.59, 0.10]
         : animal.kind === 'wolf' ? [0.31, 0.29, 0.27] : animal.kind === 'fox' ? [0.91, 0.72, 0.49]
-        : animal.kind === 'deer' ? [0.45, 0.28, 0.15] : base;
+        : animal.kind === 'deer' ? [0.45, 0.28, 0.15] : animal.kind === 'goat' ? [0.78, 0.61, 0.42] : animal.kind === 'frog' ? [0.36, 0.69, 0.25] : base;
       const muzzleOffset = animal.kind === 'chicken' ? headSize[2] * 0.72 : headSize[2] * 0.68;
       const muzzle = rotateLocalOffset(front[0], front[1], 0, -muzzleOffset, yaw);
       appendBox(values, [muzzle[0], headY - (animal.kind === 'deer' ? 0.07 : 0.04), muzzle[1]],
@@ -1411,8 +1427,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const eye = rotateLocalOffset(front[0], front[1], eyeSide * (small ? 0.075 : 0.105), -muzzleOffset * 0.55, yaw);
         appendBox(values, [eye[0], headY + 0.035, eye[1]], [0.045, 0.045, 0.035], yaw, [0.035, 0.027, 0.022]);
       }
-      if (animal.kind === 'wolf' || animal.kind === 'fox' || animal.kind === 'rabbit' || animal.kind === 'deer') {
-        const earHeight = animal.kind === 'deer' ? 0.24 : animal.kind === 'rabbit' ? 0.32 : 0.18;
+      if (animal.kind === 'wolf' || animal.kind === 'fox' || animal.kind === 'rabbit' || animal.kind === 'deer' || animal.kind === 'goat') {
+        const earHeight = animal.kind === 'deer' ? 0.24 : animal.kind === 'rabbit' ? 0.32 : animal.kind === 'goat' ? 0.13 : 0.18;
         const earY = headY + (animal.kind === 'deer' ? 0.23 : 0.20);
         for (const side of [-1, 1]) {
           const ear = rotateLocalOffset(front[0], front[1], side * (small ? 0.075 : 0.13), -muzzleOffset * 0.20, yaw);
@@ -1428,6 +1444,18 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const rightAntler = rotateLocalOffset(animal.x, animal.z, 0.14, -bodySize[2] * 0.54, yaw);
         appendBox(values, [leftAntler[0], headY + 0.22, leftAntler[1]], [0.05, 0.28, 0.05], yaw, [0.71, 0.60, 0.39]);
         appendBox(values, [rightAntler[0], headY + 0.22, rightAntler[1]], [0.05, 0.28, 0.05], yaw, [0.71, 0.60, 0.39]);
+      } else if (animal.kind === 'goat') {
+        for (const side of [-1, 1]) {
+          const horn = rotateLocalOffset(front[0], front[1], side * 0.13, -bodySize[2] * 0.18, yaw);
+          appendBox(values, [horn[0], headY + 0.18, horn[1]], [0.055, 0.23, 0.055], yaw, [0.88, 0.80, 0.61]);
+        }
+        appendBox(values, [front[0], headY - 0.18, front[1] + 0.03], [0.10, 0.14, 0.10], yaw, [0.42, 0.31, 0.23]);
+      } else if (animal.kind === 'frog') {
+        for (const side of [-1, 1]) {
+          const eye = rotateLocalOffset(front[0], front[1], side * 0.15, -bodySize[2] * 0.24, yaw);
+          appendBox(values, [eye[0], headY + 0.12, eye[1]], [0.11, 0.12, 0.10], yaw, [0.82, 0.93, 0.55]);
+          appendBox(values, [eye[0], headY + 0.13, eye[1] - 0.025], [0.045, 0.05, 0.035], yaw, [0.04, 0.07, 0.035]);
+        }
       } else if (animal.kind === 'pig') {
         appendBox(values, [muzzle[0], headY - 0.055, muzzle[1] - 0.01], [0.10, 0.07, 0.025], yaw, [0.30, 0.11, 0.14]);
       }
@@ -1451,26 +1479,40 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const tailTip = rotateLocalOffset(animal.x, animal.z, 0, bodySize[2] * 0.89, yaw);
         appendBox(values,[tailTip[0],animal.y+0.39,tailTip[1]],[0.22,0.18,0.13],yaw,[0.94,0.87,0.74]);
       }
-      const legY = animal.y + (small ? 0.12 : 0.18);
+      const legY = animal.y + (frog ? 0.08 : small ? 0.12 : goat ? 0.20 : 0.18);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
         const legStride = (sz < 0 ? stride : -stride) * (sx < 0 ? 1 : -1);
         const legPos = rotateLocalOffset(animal.x, animal.z, sx * bodySize[0] * 0.31, sz * bodySize[2] * 0.29 + legStride, yaw);
-        appendBox(values, [legPos[0], legY + Math.abs(legStride) * 0.25, legPos[1]], [0.12, small ? 0.24 : 0.34, 0.12], yaw, [0.29, 0.25, 0.21], null, legStride * 0.7);
+        const legSize: [number, number, number] = frog ? [0.17, 0.13, 0.19] : goat ? [0.13, 0.43, 0.14] : [0.12, small ? 0.24 : 0.34, 0.12];
+        const legTint: [number, number, number] = frog ? [0.22, 0.48, 0.17] : goat ? [0.35, 0.25, 0.18] : animal.kind === 'chicken' ? [0.78, 0.51, 0.12] : [0.29, 0.25, 0.21];
+        appendBox(values, [legPos[0], legY + Math.abs(legStride) * 0.25, legPos[1]], legSize, yaw, legTint, null, legStride * 0.7);
       }
     }
 
     for (const drop of entities.drops || []) {
       if ((drop.x-cam[0])**2+(drop.y-cam[1])**2+(drop.z-cam[2])**2 > 64*64) continue;
-      if (drop.item > 0 && drop.item <= 167) appendBox(values, [drop.x, drop.y + 0.10, drop.z], [0.22, 0.22, 0.22], (drop.age || 0) * 0.05, [1, 1, 1], drop.item);
-      else {
+      const itemYaw = (drop.age || 0) * 0.05;
+      if (drop.item > 0 && drop.item <= 170) appendBox(values, [drop.x, drop.y + 0.10, drop.z], [0.22, 0.22, 0.22], itemYaw, [1, 1, 1], drop.item);
+      else if (drop.item === 171) {
+        appendBox(values, [drop.x, drop.y + 0.12, drop.z], [0.045, 0.22, 0.045], itemYaw - 0.28, [0.48, 0.29, 0.15]);
+        appendBox(values, [drop.x + 0.035, drop.y + 0.22, drop.z], [0.20, 0.055, 0.065], itemYaw - 0.28, [0.78, 0.82, 0.85]);
+        appendBox(values, [drop.x + 0.095, drop.y + 0.19, drop.z], [0.06, 0.085, 0.065], itemYaw - 0.28, [0.78, 0.82, 0.85]);
+      } else if (drop.item === 172) {
+        appendBox(values, [drop.x - 0.025, drop.y + 0.10, drop.z], [0.11, 0.07, 0.08], itemYaw - 0.2, [0.68, 0.56, 0.35]);
+        appendBox(values, [drop.x + 0.025, drop.y + 0.15, drop.z], [0.07, 0.07, 0.06], itemYaw - 0.5, [0.80, 0.70, 0.48]);
+        appendBox(values, [drop.x + 0.045, drop.y + 0.20, drop.z], [0.04, 0.05, 0.035], itemYaw - 0.6, [0.91, 0.84, 0.68]);
+      } else if (drop.item === 173) {
+        appendBox(values, [drop.x, drop.y + 0.12, drop.z], [0.18, 0.16, 0.16], itemYaw, [0.31, 0.66, 0.25]);
+        appendBox(values, [drop.x, drop.y + 0.17, drop.z + 0.075], [0.12, 0.025, 0.025], itemYaw, [0.72, 0.94, 0.48]);
+      } else {
         const tint = [0.45 + hash01(drop.item) * 0.45, 0.35 + hash01(drop.item + 19) * 0.50, 0.25 + hash01(drop.item + 43) * 0.60] as [number, number, number];
-        appendBox(values, [drop.x, drop.y + 0.12, drop.z], [0.20, 0.20, 0.20], (drop.age || 0) * 0.05, tint);
+        appendBox(values, [drop.x, drop.y + 0.12, drop.z], [0.20, 0.20, 0.20], itemYaw, tint);
       }
     }
     for (const sand of entities.fallingSand || []) {
       if ((sand.x-cam[0])**2+(sand.y-cam[1])**2+(sand.z-cam[2])**2 > 64*64) continue;
       const block = sand.block || 6;
-      appendBox(values, [sand.x + 0.5, sand.y + 0.5 - Math.max(0, Math.min(1, sand.progress || 0)), sand.z + 0.5], [0.98, 0.98, 0.98], 0, [1, 1, 1], block <= 167 ? block : 6);
+      appendBox(values, [sand.x + 0.5, sand.y + 0.5 - Math.max(0, Math.min(1, sand.progress || 0)), sand.z + 0.5], [0.98, 0.98, 0.98], 0, [1, 1, 1], block <= 170 ? block : 6);
     }
 
     const tick = currentFrame.tick || 0;
@@ -1586,11 +1628,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     if (id === 1) return faceIndex === 2 ? 34 : faceIndex === 3 ? 2 : 33;
     if (id === 162) return 5;
     if (id === 4 && (faceIndex === 2 || faceIndex === 3)) return 35;
-    return Math.max(0, Math.min(167, id));
+    return Math.max(0, Math.min(170, id));
   }
 
   function atlasUvForFace(tileId: number, point: readonly number[], faceIndex: number): [number, number] {
-    const columns = 8, rows = 21, tileSize = 64, inset = 1;
+    const columns = 8, rows = 22, tileSize = 64, inset = 1;
     let localU: number, localV: number;
     if (faceIndex === 2 || faceIndex === 3) { localU = point[0]; localV = point[2]; }
     else if (faceIndex === 0 || faceIndex === 1) { localU = point[2]; localV = 1 - point[1]; }
@@ -1630,7 +1672,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   function appendSolidPlantBladeGpu(values: number[], points: readonly (readonly [number, number, number])[], tileId: number, tint: readonly [number, number, number]): void {
     // Opaque atlas-backed blade: the tile is fully opaque, so the silhouette comes from geometry,
     // not transparent pixels across a whole square sprite.
-    const columns = 8, rows = 21, tileSize = 64, inset = 1;
+    const columns = 8, rows = 22, tileSize = 64, inset = 1;
     const col = tileId % columns, row = Math.floor(tileId / columns);
     const u0 = (col * tileSize + inset) / (columns * tileSize);
     const u1 = ((col + 1) * tileSize - inset) / (columns * tileSize);

@@ -297,7 +297,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   craftPanel.addEventListener('pointerdown', (event) => event.stopPropagation());
   craftPanel.addEventListener('click', (event) => event.stopPropagation());
   const recipes = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-craft]'));
-  const recipeOutputIds: Record<number, number> = { 1: PLANKS, 2: STICKS, 3: CRAFTING_TABLE, 4: 14, 5: 15, 6: TORCH, 7: SANDSTONE, 8: STONE_BRICKS, 9: FURNACE };
+  const recipeOutputIds: Record<number, number> = { 1: PLANKS, 2: STICKS, 3: CRAFTING_TABLE, 4: 14, 5: 15, 6: TORCH, 7: SANDSTONE, 8: STONE_BRICKS, 9: FURNACE, 12: 168, 13: 169, 14: 170, 15: 171 };
   for (const button of recipes) {
     const recipeId = Number(button.dataset.craft);
     const recipeIcon = button.querySelector('.recipe-icon') as HTMLSpanElement | null;

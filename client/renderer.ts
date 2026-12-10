@@ -56,7 +56,7 @@ type PlayerView = {
   slots?: number[]; counts?: number[]; selected?: number; hunger?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type AnimalDeathView = { eventId: number; animalId: number; kind: AnimalView['kind']; x: number; y: number; z: number; yaw: number; time: number };
 type CriticalHitView = { eventId: number; x: number; y: number; z: number; time: number };
 type FallingSandView = { x: number; y: number; z: number; progress: number; block?: number };
@@ -149,6 +149,8 @@ const BLOCK_COLORS: Record<number, Color> = {
   160: [0.76,0.64,0.43], 161: [0.48,0.43,0.38], 162: [0.20,0.42,0.26],
   163: [0.94,0.90,0.78], 164: [0.64,0.43,0.88], 165: [0.18,0.68,0.58],
   166: [0.38,0.49,0.35], 167: [0.46,0.49,0.51],
+  168: [0.88, 0.85, 0.80], 169: [0.67, 0.37, 0.23], 170: [0.56, 0.82, 0.94],
+  171: [0.76, 0.80, 0.82], 172: [0.72, 0.63, 0.42], 173: [0.32, 0.61, 0.24],
 };
 
 const FACE_NORMALS: Point[] = [
@@ -178,7 +180,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 }
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 21;
+const ATLAS_ROWS = 22;
 const ATLAS_TILE_SIZE = 64;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
@@ -1021,7 +1023,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   publishCloudsToVoxolith();
 
   const blockAtlasCanvas = createBlockAtlasCanvas();
-  const flatBlockAtlasCanvas = createFlatColorCanvas(blockAtlasCanvas, 8, 21);
+  const flatBlockAtlasCanvas = createFlatColorCanvas(blockAtlasCanvas, 8, 22);
   setVoxolithTextureAtlas(blockAtlasCanvas);
   const blockAtlasTexture = new THREE.CanvasTexture(blockAtlasCanvas);
   const flatBlockAtlasTexture = new THREE.CanvasTexture(flatBlockAtlasCanvas);
@@ -1566,11 +1568,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     camera.updateProjectionMatrix();
   }
 
-  let qualitySampleSeconds = 0;
-  let qualitySampleFrames = 0;
-  let lowFpsSeconds = 0;
-  let latestMeasuredFps = 60;
-  let lastQualityChangeAt = performance.now();
+  // Quality and resolution are applied only from the user's Settings controls; there is no
+  // FPS/GPU timer or hidden tier adjustment in the render loop.
 
   function applyQualityTier(nextTier: number): void {
     const tier = Math.max(0, Math.min(maxQualityTier, Math.trunc(nextTier)));
@@ -2289,7 +2288,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return texture;
   }
 
-  const solidDropBlockIds = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17, 18, 21, 40, 41, 42, 43, 44, 45, 46, 47, 50, 51, 52, 53, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71, 75, 76, 77, 78]);
+  const solidDropBlockIds = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17, 18, 21, 40, 41, 42, 43, 44, 45, 46, 47, 50, 51, 52, 53, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71, 75, 76, 77, 78, 168, 169, 170]);
   function makeDropObject(itemId: number): THREE.Group {
     const root = new THREE.Group();
     const map = manualTexturesEnabled ? textureForDrop(itemId) : flatTextureForDrop(itemId);
@@ -2307,10 +2306,25 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     };
     if (solidDropBlockIds.has(itemId)) {
       add(new THREE.BoxGeometry(0.28, 0.28, 0.28), iconMaterial);
-    } else if (itemId === 14 || itemId === 15) {
+    } else if (itemId === 14 || itemId === 15 || itemId === 171) {
       add(new THREE.CylinderGeometry(0.018, 0.024, 0.27, 5), brownMaterial, 0, 0, 0, 0.12, 0, -0.25);
-      add(new THREE.BoxGeometry(0.22, 0.055, 0.06), darkMaterial, 0.035, 0.095, 0, 0, 0, -0.3);
-      add(new THREE.BoxGeometry(0.06, 0.10, 0.06), darkMaterial, 0.12, 0.05, 0, 0, 0, -0.3);
+      const pickHead = itemId === 171 ? new THREE.MeshLambertMaterial({ color: 0xd5dce0 }) : darkMaterial;
+      if (itemId === 171) materials.push(pickHead);
+      add(new THREE.BoxGeometry(0.24, 0.06, 0.075), pickHead, 0.035, 0.095, 0, 0, 0, -0.3);
+      add(new THREE.BoxGeometry(0.065, 0.11, 0.075), pickHead, 0.12, 0.05, 0, 0, 0, -0.3);
+    } else if (itemId === 172) {
+      const hornMaterial = new THREE.MeshLambertMaterial({ color: 0xc8b184 });
+      const hornTipMaterial = new THREE.MeshLambertMaterial({ color: 0xe4d6b7 });
+      materials.push(hornMaterial, hornTipMaterial);
+      add(new THREE.CylinderGeometry(0.04, 0.07, 0.11, 5), hornMaterial, -0.035, -0.025, 0, 0, 0, 0.24);
+      add(new THREE.CylinderGeometry(0.025, 0.045, 0.10, 5), hornMaterial, 0.015, 0.055, 0, 0, 0, -0.50);
+      add(new THREE.ConeGeometry(0.028, 0.10, 5), hornTipMaterial, 0.055, 0.13, 0, 0, 0, -0.52);
+    } else if (itemId === 173) {
+      const slimeMaterial = new THREE.MeshLambertMaterial({ color: 0x63b74f, transparent: true, opacity: 0.94 });
+      const slimeHighlightMaterial = new THREE.MeshLambertMaterial({ color: 0xc2f88e });
+      materials.push(slimeMaterial, slimeHighlightMaterial);
+      add(new THREE.BoxGeometry(0.23, 0.19, 0.20), slimeMaterial, 0, 0, 0);
+      add(new THREE.BoxGeometry(0.14, 0.035, 0.035), slimeHighlightMaterial, 0, 0.06, 0.085);
     } else if (itemId === 13) {
       add(new THREE.CylinderGeometry(0.018, 0.024, 0.25, 5), brownMaterial, 0, 0, 0, 0, 0, 0.42);
     } else if (itemId === 16) {
@@ -2492,6 +2506,27 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.08, 0.07, 0.05, 0x251f1b, -0.08, 1.60, -0.69);
       addPart(0.08, 0.07, 0.05, 0x251f1b, 0.08, 1.60, -0.69);
       legsFor(0x77502e, 0.52, 0.10, -0.32, 0.36);
+    } else if (kind === 'goat') {
+      addPart(0.66, 0.58, 0.86, 0x8c6543, 0, 0.72, 0.05);
+      addPart(0.35, 0.40, 0.36, 0x9b754f, 0, 1.05, -0.49);
+      addPart(0.24, 0.16, 0.18, 0xd1b28a, 0, 0.92, -0.72);
+      addPart(0.055, 0.24, 0.055, 0xe3d5ad, -0.13, 1.37, -0.45);
+      addPart(0.055, 0.24, 0.055, 0xe3d5ad, 0.13, 1.37, -0.45);
+      addPart(0.055, 0.065, 0.035, 0x221b18, -0.09, 1.09, -0.675);
+      addPart(0.055, 0.065, 0.035, 0x221b18, 0.09, 1.09, -0.675);
+      addPart(0.12, 0.15, 0.12, 0x6e4933, 0, 0.78, -0.31);
+      legsFor(0x5c422f, 0.42, 0.13, -0.30, 0.34);
+    } else if (kind === 'frog') {
+      addPart(0.56, 0.26, 0.57, 0x4f9d43, 0, 0.40, 0.05);
+      addPart(0.43, 0.25, 0.38, 0x63b94c, 0, 0.53, -0.24);
+      addPart(0.12, 0.12, 0.11, 0x70c952, -0.14, 0.69, -0.30);
+      addPart(0.12, 0.12, 0.11, 0x70c952, 0.14, 0.69, -0.30);
+      addPart(0.07, 0.07, 0.06, 0xefffbc, -0.14, 0.70, -0.36);
+      addPart(0.07, 0.07, 0.06, 0xefffbc, 0.14, 0.70, -0.36);
+      addPart(0.035, 0.045, 0.035, 0x202b20, -0.14, 0.70, -0.39);
+      addPart(0.035, 0.045, 0.035, 0x202b20, 0.14, 0.70, -0.39);
+      addPart(0.25, 0.035, 0.06, 0x315b2b, 0, 0.47, -0.44);
+      legsFor(0x438a3a, 0.16, 0.13, -0.18, 0.20);
     } else {
       addPart(0.46, 0.44, 0.49, 0xf0eee5, 0, 0.52, 0.02);
       addPart(0.25, 0.25, 0.25, 0xf3f0e8, 0, 0.83, -0.23);
@@ -2779,7 +2814,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function renderAdaptiveFallbackFrame(dt: number): void {
     // Eco mode skips full-screen post-processing rather than reducing source texture detail.
     // The balanced/high tiers retain the bloom, vignette and anti-aliasing chain.
-    if (!manualPostProcessingEnabled || activeQualityTier === 0 || composerFailed) {
+    if (!manualPostProcessingEnabled || composerFailed) {
       renderer.render(scene, camera);
       return;
     }
@@ -3334,7 +3369,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         shadowsEnabled: manualShadowsEnabled,
         reflectionsEnabled: manualReflectionsEnabled,
         texturesEnabled: manualTexturesEnabled,
-        measuredFps: latestMeasuredFps,
+        postProcessingEnabled: manualPostProcessingEnabled,
         qualityTier: activeQualityTier,
         daylight: atmosphereDay,
         sky: [skyColor.r, skyColor.g, skyColor.b],

@@ -16,7 +16,7 @@ type PlayerView = {
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; breakEvents?: BreakEventView[]; time: number };
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -52,47 +52,32 @@ webGpuStatusPanel.append(webGpuStatusText, webGpuRetryButton);
 document.body.appendChild(webGpuStatusPanel);
 function setWebGpuStatusText(message: string): void { webGpuStatusText.textContent = message; }
 function retryWebGpuFromGesture(): void {
-  webGpuTerrainRequested = true;
+  const rendererControl = document.getElementById('graphics-renderer') as HTMLSelectElement | null;
+  if (rendererControl) {
+    rendererControl.value = 'voxolith';
+    rendererControl.dispatchEvent(new Event('change', { bubbles: true }));
+  } else {
+    webGpuTerrainRequested = true;
+    setVoxolithEnabled(true);
+  }
   webGpuStatusPanel.style.display = 'block';
-  setWebGpuStatusText('Retrying WebGPU from a user interaction… The WebGL scene remains available until validation completes.');
-  // Toggle off/on so a failed device is fully reset before the user-gesture retry.
+  setWebGpuStatusText('Retrying Voxolith because you selected it manually.');
+  // An explicit retry is the only action that resets the selected experimental device.
   setVoxolithEnabled(false);
   setVoxolithEnabled(true);
+  webGpuTerrainRequested = true;
   webGpuStatusUpdatedAt = -10000;
 }
 webGpuRetryButton.addEventListener('click', retryWebGpuFromGesture);
 try {
   registerVoxolithHost(createVoxolithWebGpuHost(canvas));
   voxolithHostInitialized = true;
-  const webGpuPreference = new URLSearchParams(window.location.search).get('webgpu');
-  const gpuNavigator = navigator as Navigator & { gpu?: unknown; deviceMemory?: number };
-  const coarsePointerForGpu = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-  const hardwareThreadsForGpu = Math.max(1, Number(gpuNavigator.hardwareConcurrency) || 4);
-  const deviceMemoryForGpu = Number(gpuNavigator.deviceMemory) || 0;
-  const viewportPixelsForGpu = Math.max(1, window.innerWidth) * Math.max(1, window.innerHeight);
-  // Voxolith is an expensive experimental path: activate it automatically only when both
-  // system resources and browser WebGPU access look strong enough. Unknown memory is treated
-  // conservatively. A manual F8/button retry still lets the user test it explicitly.
-  const strongGpuDevice = !coarsePointerForGpu && hardwareThreadsForGpu >= 8 &&
-    (deviceMemoryForGpu >= 8 || (deviceMemoryForGpu === 0 && hardwareThreadsForGpu >= 12)) &&
-    viewportPixelsForGpu <= 5_200_000;
-  // Explicit query override is useful to diagnose a capable WebGPU browser whose device
-  // heuristics are unavailable. Automatic selection remains conservative for weak hardware.
-  const forceWebGpuFromUrl = webGpuPreference === '1';
-  const nativeWebGpuAvailable = !!gpuNavigator.gpu && window.isSecureContext;
-  renderer.setThreeWebGPUFallbackAllowed(webGpuPreference !== '0' && (strongGpuDevice || forceWebGpuFromUrl));
-  if (webGpuPreference !== '0' && (strongGpuDevice || forceWebGpuFromUrl) && nativeWebGpuAvailable) {
-    webGpuTerrainRequested = true;
-    webGpuStatusPanel.style.display = 'block';
-    setWebGpuStatusText('Checking WebGPU access… Three.js stays visible until WebGPU terrain is validated.');
-    setVoxolithEnabled(true);
-  } else {
-    // Do not auto-switch a weaker device to the experimental scene. The stable WebGL path
-    // remains primary, with quality tier and internal resolution controlled by the Settings panel.
-    webGpuTerrainRequested = false;
-    webGpuStatusPanel.style.display = 'none';
-    setVoxolithEnabled(false);
-  }
+  // Never switch renderers based on hardware heuristics or elapsed time. Settings is the
+  // sole source of truth; the renderer remains Three.js until the player explicitly chooses Voxolith.
+  renderer.setThreeWebGPUFallbackAllowed(false);
+  webGpuTerrainRequested = false;
+  webGpuStatusPanel.style.display = 'none';
+  setVoxolithEnabled(false);
 } catch (error) {
   // Optional WebGPU host must never prevent the regular WebGL game from starting.
   webGpuStatusPanel.style.display = 'block';
@@ -298,6 +283,7 @@ const settingsToggle = document.getElementById('settings-toggle') as HTMLButtonE
 const settingsPanel = document.getElementById('settings-panel') as HTMLElement;
 const settingsClose = document.getElementById('settings-close') as HTMLButtonElement;
 const qualityControl = document.getElementById('graphics-quality') as HTMLSelectElement;
+const rendererControl = document.getElementById('graphics-renderer') as HTMLSelectElement;
 const resolutionControl = document.getElementById('graphics-resolution') as HTMLInputElement;
 const resolutionValue = document.getElementById('resolution-value') as HTMLOutputElement;
 const shadowsControl = document.getElementById('graphics-shadows') as HTMLInputElement;
@@ -321,7 +307,24 @@ function restoreSavedGraphicsSettings(): void {
     if (typeof saved.shadows === 'boolean') shadowsControl.checked = saved.shadows;
     if (typeof saved.reflections === 'boolean') reflectionsControl.checked = saved.reflections;
     if (typeof saved.postProcessing === 'boolean') postFxControl.checked = saved.postProcessing;
+    if (saved.renderer === 'threejs' || saved.renderer === 'voxolith') rendererControl.value = saved.renderer;
   } catch { /* Browser storage may be unavailable; use the visible default Settings. */ }
+}
+let appliedRendererPreference: 'threejs' | 'voxolith' = 'threejs';
+function applyRendererPreference(force = false): void {
+  const selected = rendererControl.value === 'voxolith' ? 'voxolith' : 'threejs';
+  const changed = selected !== appliedRendererPreference;
+  appliedRendererPreference = selected;
+  renderer.setThreeWebGPUFallbackAllowed(false);
+  webGpuTerrainRequested = selected === 'voxolith';
+  if (selected === 'voxolith') {
+    webGpuStatusPanel.style.display = 'block';
+    setWebGpuStatusText('Voxolith WebGPU selected in Settings. Three.js remains available if WebGPU fails validation.');
+    if (changed || force) setVoxolithEnabled(true);
+  } else {
+    webGpuStatusPanel.style.display = 'none';
+    if (changed || force) setVoxolithEnabled(false);
+  }
 }
 function applyManualGraphicsSettings(save = true): void {
   const qualityTier = Number(qualityControl.value);
@@ -332,13 +335,15 @@ function applyManualGraphicsSettings(save = true): void {
   const textures = texturesControl.checked;
   resolutionValue.value = `${resolutionControl.value}%`;
   renderer.setGraphicsSettings({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures });
+  applyRendererPreference();
   if (save) {
     try {
-      localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures }));
+      localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures, renderer: rendererControl.value }));
     } catch { /* Settings still apply for this session when storage is blocked. */ }
   }
 }
 restoreSavedGraphicsSettings();
+if (new URLSearchParams(window.location.search).get('webgpu') === '1') rendererControl.value = 'voxolith';
 function closeSettings(): void { settingsPanel.classList.add('hidden'); settingsToggle.classList.remove('active'); settingsToggle.setAttribute('aria-expanded', 'false'); }
 settingsToggle.addEventListener('click', () => {
   const opening = settingsPanel.classList.contains('hidden');
@@ -348,7 +353,7 @@ settingsToggle.addEventListener('click', () => {
   if (opening) { ui.setCraftOpen(false); canvas.blur(); }
 });
 settingsClose.addEventListener('click', closeSettings);
-for (const control of [qualityControl, resolutionControl, shadowsControl, reflectionsControl, postFxControl, texturesControl]) {
+for (const control of [qualityControl, resolutionControl, shadowsControl, reflectionsControl, postFxControl, texturesControl, rendererControl]) {
   control.addEventListener('input', () => applyManualGraphicsSettings(true));
   control.addEventListener('change', () => applyManualGraphicsSettings(true));
 }
@@ -415,16 +420,11 @@ document.addEventListener('keydown', (event) => {
   }
   if (!isTyping && event.code === 'F8' && !event.repeat && voxolithHostInitialized) {
     event.preventDefault();
-    webGpuTerrainRequested = !webGpuTerrainRequested;
-    webGpuStatusPanel.style.display = webGpuTerrainRequested ? 'block' : 'none';
-    if (webGpuTerrainRequested) {
-      setVoxolithEnabled(true);
-      setWebGpuStatusText('Starting WebGPU preview…\nThree.js stays visible until WebGPU has rendered multiple valid frames with current visible chunks.');
-    } else {
-      setVoxolithEnabled(false);
-      setWebGpuStatusText('WebGPU terrain disabled; Three.js/WebGL active.');
+    const rendererControl = document.getElementById('graphics-renderer') as HTMLSelectElement | null;
+    if (rendererControl) {
+      rendererControl.value = rendererControl.value === 'voxolith' ? 'threejs' : 'voxolith';
+      rendererControl.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    webGpuStatusUpdatedAt = -10000;
     return;
   }
   if (!isTyping && (event.key === 'v' || event.key === 'V') && !event.repeat) {

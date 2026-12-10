@@ -65,9 +65,9 @@ export type VoxolithCameraFrame = {
   texturesEnabled?: boolean;
   /** Enables/disables the full-screen WebGPU post-processing pass. */
   postProcessingEnabled?: boolean;
-  /** Smoothed measured frame rate; automatic quality reduction is forbidden at 15 FPS or above. */
+  /** Optional diagnostics value; never changes the player's manually selected graphics. */
   measuredFps?: number;
-  /** 0=eco, 1=balanced, 2=high; used for coordinated adaptive workload, never displayed. */
+  /** User-selected preset: 0=eco, 1=balanced, 2=high. It is never changed automatically. */
   qualityTier?: number;
   daylight: number;
   sky: [number, number, number];
@@ -184,13 +184,8 @@ export function setVoxolithGraphicsSettings(settings: Partial<VoxolithGraphicsSe
   if (typeof settings.reflectionsEnabled === 'boolean') next.reflectionsEnabled = settings.reflectionsEnabled;
   if (typeof settings.texturesEnabled === 'boolean') next.texturesEnabled = settings.texturesEnabled;
   if (typeof settings.postProcessingEnabled === 'boolean') next.postProcessingEnabled = settings.postProcessingEnabled;
-  const changed = next.qualityTier !== graphicsSettings.qualityTier ||
-    next.resolutionScale !== graphicsSettings.resolutionScale ||
-    next.shadowsEnabled !== graphicsSettings.shadowsEnabled ||
-    next.reflectionsEnabled !== graphicsSettings.reflectionsEnabled ||
-    next.texturesEnabled !== graphicsSettings.texturesEnabled ||
-    next.postProcessingEnabled !== graphicsSettings.postProcessingEnabled;
-  if (!changed) return;
+  // Push the authoritative manual Settings state every time, including when the selected
+  // values are unchanged. This also heals a late/recreated host that may have stale defaults.
   graphicsSettings = next;
   if (latestFrame) {
     latestFrame = applyGraphicsSettingsToFrame(latestFrame);

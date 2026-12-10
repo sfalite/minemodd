@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#16202a">
-  <title>Moddcraft V0.1 ALPHA.84</title>
+  <title>Moddcraft V0.1 ALPHA.85</title>
   <link rel="stylesheet" href="client/style.css">
 </head>
 <body>
   <canvas id="c" aria-label="Moddcraft 3D voxel world"></canvas>
   <div id="overlay">
     <header id="topbar">
-      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.84</span></div>
+      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.85</span></div>
       <div id="status">Generating your world…</div>
       <button id="server-menu-toggle" type="button" aria-expanded="false" aria-controls="server-panel" title="Press M while the mouse is captured to open servers">Servers <span>M</span></button>
       <button id="craft-toggle" type="button" aria-expanded="false">Inventory <span>E</span></button>
@@ -86,6 +86,10 @@
             <button class="recipe" data-craft="7" type="button"><span class="recipe-icon sand">SS</span><span><strong>4 Sandstone</strong><small>4 Sand</small></span></button>
             <button class="recipe" data-craft="8" type="button"><span class="recipe-icon stone">CB</span><span><strong>4 Stone Bricks</strong><small>4 Cobblestone</small></span></button>
             <button class="recipe" data-craft="9" type="button"><span class="recipe-icon stone">FU</span><span><strong>Furnace</strong><small>8 Cobblestone</small></span></button>
+            <button class="recipe" data-craft="12" type="button"><span class="recipe-icon">QB</span><span><strong>4 Quartz Blocks</strong><small>1 Crystal</small></span></button>
+            <button class="recipe" data-craft="13" type="button"><span class="recipe-icon">CU</span><span><strong>Copper Block</strong><small>4 Copper Ingots</small></span></button>
+            <button class="recipe" data-craft="14" type="button"><span class="recipe-icon">BI</span><span><strong>4 Blue Ice</strong><small>4 Ice Blocks</small></span></button>
+            <button class="recipe" data-craft="15" type="button"><span class="recipe-icon">IP</span><span><strong>Iron Pickaxe</strong><small>3 Raw Iron + 2 Sticks</small></span></button>
           </div>
         </div>
       </div>
@@ -98,7 +102,8 @@
 
     <section id="settings-panel" class="panel settings-panel hidden" aria-label="Graphics settings" aria-modal="true" role="dialog">
       <div class="panel-heading"><div><small>VIDEO OPTIONS</small><h2>Settings</h2></div><button id="settings-close" type="button" aria-label="Close settings">×</button></div>
-      <p class="panel-note">Manual graphics controls for Three.js and Voxolith. Your choices are saved and applied when a match starts; FPS never changes them automatically.</p>
+      <p class="panel-note">Manual graphics controls apply to the selected renderer. Renderer selection is never changed in the background; FPS never rewrites your choices.</p>
+      <label class="setting-row" for="graphics-renderer"><span><strong>Renderer</strong><small>Switch only when you choose</small></span><select id="graphics-renderer"><option value="threejs" selected>Three.js (stable)</option><option value="voxolith">Voxolith WebGPU (experimental)</option></select></label>
       <label class="setting-row" for="graphics-quality"><span><strong>Graphics quality</strong><small>World distance, cloud detail and render workload in Voxolith too</small></span><select id="graphics-quality"><option value="0">Eco</option><option value="1" selected>Balanced</option><option value="2">High</option></select></label>
       <label class="setting-row" for="graphics-resolution"><span><strong>Resolution</strong><small>Internal rendering scale: <output id="resolution-value">100%</output></small></span><input id="graphics-resolution" type="range" min="50" max="150" step="10" value="100"></label>
       <label class="setting-row" for="graphics-textures"><span><strong>Textures</strong><small>Detailed pixel-art blocks and items</small></span><input id="graphics-textures" type="checkbox" checked></label>
