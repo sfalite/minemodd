@@ -394,6 +394,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   const dirtyQueue: string[] = [];
   const dirtySet = new Set<string>();
   let snapshot: VoxolithSnapshot | null = null;
+  let snapshotReceiveCount = 0;
+  let lastSnapshotInputCount = 0;
+  let lastSnapshotAcceptedInput = 0;
+  let lastSnapshotRejectedInput = 0;
+  let lastSnapshotReceivedAt = -1;
   let gpu: GpuContext | null = null;
   let devicePromise: Promise<void> | null = null;
   let enabled = false;
@@ -1621,7 +1626,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           : (visibleChunkPending
             ? 'Building camera-near WebGPU chunks; Three.js/WebGL remains visible until terrain is complete.'
             : chunkMap.size === 0
-              ? 'Waiting for world chunk snapshots; Three.js/WebGL remains visible.'
+              ? (lastSnapshotInputCount > 0 && lastSnapshotAcceptedInput === 0
+                ? `World snapshots arrived, but all ${lastSnapshotRejectedInput} chunk array(s) were rejected (expected ${snapshot?.chunkSize || 8} × ${snapshot?.worldHeight || 96} × ${snapshot?.chunkSize || 8} voxel IDs). Three.js/WebGL remains visible.`
+                : `Waiting for world chunk snapshots (received ${snapshotReceiveCount}; latest payload ${lastSnapshotInputCount} chunk(s)${lastSnapshotReceivedAt >= 0 ? `, ${Math.max(0, Math.round(performance.now() - lastSnapshotReceivedAt))} ms ago` : ''}). Three.js/WebGL remains visible.`)
               : 'No non-empty WebGPU terrain mesh near the camera yet; waiting for nearby chunk data while Three.js/WebGL remains visible.');
         if (visibleSources > 0 || visibleChunkPending || dirtyQueue.length > 0) scheduleBuildPump();
         updateCanvasVisibility(); return;
@@ -1781,6 +1788,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     initialize: (config) => { if (config.protocolVersion !== 2) throw new Error(`Unsupported Voxolith bridge protocol ${config.protocolVersion}`); },
     consumeSnapshot: (next) => {
       if (!enabled || failed) return;
+      snapshotReceiveCount++;
+      lastSnapshotReceivedAt = performance.now();
+      lastSnapshotInputCount = Array.isArray(next.chunks) ? next.chunks.length : 0;
+      lastSnapshotAcceptedInput = 0;
+      lastSnapshotRejectedInput = 0;
       if (snapshot && snapshot.seed !== next.seed) {
         // World replacement is authoritative: the previous world must not leak into the new one.
         for (const entry of gpuChunks.values()) entry.vertexBuffer?.destroy?.();
@@ -1790,10 +1802,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       }
       if (next.entities) currentEntities = next.entities;
       const incoming = new Map<string, ChunkRecord>();
-      for (const chunk of next.chunks) {
+      for (const chunk of Array.isArray(next.chunks) ? next.chunks : []) {
         if (chunk.blocks && chunk.blocks.length === next.chunkSize * next.worldHeight * next.chunkSize) {
           incoming.set(chunkKey(chunk.cx, chunk.cz), chunk);
-        }
+          lastSnapshotAcceptedInput++;
+        } else lastSnapshotRejectedInput++;
       }
       const focusCx = Math.floor(next.focus.x / Math.max(1, next.chunkSize));
       const focusCz = Math.floor(next.focus.z / Math.max(1, next.chunkSize));
@@ -1817,6 +1830,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       // Rendering and mesh builders rely on snapshot metadata; retain a coherent snapshot with
       // the merged, bounded chunk window rather than the transient partial incoming list.
       snapshot = { ...next, chunks: Array.from(chunkMap.values()) };
+      if (lastSnapshotInputCount > 0 && lastSnapshotAcceptedInput === 0) {
+        initMessage = `Received ${lastSnapshotInputCount} world chunk snapshot(s), but rejected all ${lastSnapshotRejectedInput}; expected ${next.chunkSize} × ${next.worldHeight} × ${next.chunkSize} voxel IDs per chunk.`;
+      } else if (chunkMap.size === 0) {
+        initMessage = `Received world snapshot ${snapshotReceiveCount}, but it contains no camera-near chunks yet. Waiting for the terrain prefetch queue; Three.js/WebGL remains visible.`;
+      }
       // Faces at chunk borders depend on the neighbours. Remesh adjacent chunks whenever
       // a chunk arrives, disappears, or receives edits, preventing transient seams.
       for (const [cx, cz] of changed) markWithNeighbours(cx, cz);

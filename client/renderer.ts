@@ -1413,6 +1413,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   document.addEventListener('visibilitychange', voxolithVisibilityListener);
   setVoxolithVisible(document.visibilityState === 'visible');
   let lastVoxolithSnapshotAt = -10000;
+  let lastVoxolithSnapshotTriggerAt = -10000;
+  let lastVoxolithBridgeCheckAt = -10000;
   const chunkSignatureCache = new WeakMap<object, Map<string, string>>();
   function chunkEditSignature(state: RenderState, key: string): string {
     const owner = state.modifiedChunks && typeof state.modifiedChunks === 'object' ? state.modifiedChunks : {};
@@ -1909,6 +1911,156 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const pendingChunkBuilds: { key: string; cx: number; cz: number; distance: number; version: number; signature: string; entry: ChunkCache }[] = [];
   let activeWorldSeed: number | null = null;
 
+  type TerrainPrefetchTask = { seed: number; cx: number; cz: number; key: string; priority: number; forVoxolithSnapshot: boolean };
+  const terrainPrefetchQueue: TerrainPrefetchTask[] = [];
+  const terrainPrefetchRetryAt = new Map<string, number>();
+  let terrainPrefetchInFlight = 0;
+  let terrainCacheReadUnavailable = false;
+  const expectedTerrainChunkBytes = CHUNK * WORLD_H * CHUNK;
+
+  async function readCachedChunkWithDeadline(seed: number, cx: number, cz: number, timeoutMs = 420): Promise<Uint8Array | null> {
+    // IndexedDB can become blocked by another tab/editor transaction. A hung cache lookup must
+    // not monopolize the only snapshot-prefetch slot forever; procedural generation is the safe fallback.
+    return new Promise<Uint8Array | null>((resolve) => {
+      let settled = false;
+      const finish = (value: Uint8Array | null) => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = globalThis.setTimeout(() => {
+        terrainCacheReadUnavailable = true;
+        finish(null);
+      }, timeoutMs);
+      void getCachedTerrainChunk(seed, cx, cz).then(finish, () => finish(null));
+    });
+  }
+
+  function isValidTerrainChunkData(blocks: Uint8Array | null | undefined): blocks is Uint8Array {
+    return blocks instanceof Uint8Array && blocks.length === expectedTerrainChunkBytes;
+  }
+
+  function hasTerrainChunkData(key: string): boolean {
+    const effective = chunkData.get(key)?.blocks;
+    if (isValidTerrainChunkData(effective)) return true;
+    if (isValidTerrainChunkData(baseChunkData.get(key))) return true;
+    return isValidTerrainChunkData(generatedChunkPrefetch.get(key));
+  }
+
+  function enqueueTerrainPrefetch(seed: number, cx: number, cz: number, priority: number, forVoxolithSnapshot: boolean): void {
+    const key = terrainChunkKey(cx, cz);
+    const token = `${seed}:${key}`;
+    const retryAt = terrainPrefetchRetryAt.get(token) || 0;
+    if (performance.now() < retryAt || hasTerrainChunkData(key) || pendingPrefetch.has(token)) return;
+    pendingPrefetch.add(token);
+    terrainPrefetchQueue.push({ seed, cx, cz, key, priority, forVoxolithSnapshot });
+  }
+
+  /**
+   * The render mesh worker can take several frames to return and its installation queue is
+   * intentionally throttled. WebGPU snapshots used to depend on that installation path, so an
+   * editor that blocks workers or repeatedly defers installs could leave the WebGPU host with an
+   * empty chunk map forever. This independent, one-at-a-time terrain prefetch queue guarantees
+   * that camera-near voxel arrays reach the snapshot producer without generating a whole world or
+   * doing the work on every display frame. Snapshot chunks have priority over the outer prefetch
+   * ring; texture resolution and the actual voxel IDs are unchanged.
+   */
+  function pumpTerrainPrefetchQueue(): void {
+    if (terrainPrefetchInFlight >= 1) return;
+    terrainPrefetchQueue.sort((a, b) => a.priority - b.priority || a.key.localeCompare(b.key));
+    while (terrainPrefetchQueue.length > 0) {
+      const task = terrainPrefetchQueue.shift()!;
+      const token = `${task.seed}:${task.key}`;
+      if (activeWorldSeed !== task.seed) {
+        pendingPrefetch.delete(token);
+        continue;
+      }
+      if (hasTerrainChunkData(task.key)) {
+        pendingPrefetch.delete(token);
+        continue;
+      }
+      terrainPrefetchInFlight++;
+      let taskSucceeded = false;
+      void (async () => {
+        try {
+          let blocks = terrainCacheReadUnavailable ? null : await readCachedChunkWithDeadline(task.seed, task.cx, task.cz);
+          if (!isValidTerrainChunkData(blocks)) {
+            blocks = await prefetchTerrainChunk(task.seed, task.cx, task.cz);
+          }
+          if (activeWorldSeed !== task.seed) return;
+          if (!isValidTerrainChunkData(blocks)) return;
+
+          // A mesh-worker result may have populated the same key while this request was in
+          // flight. Preserve that authoritative immutable base instead of overwriting it.
+          let base = baseChunkData.get(task.key);
+          if (!isValidTerrainChunkData(base)) {
+            const alreadyPrefetched = generatedChunkPrefetch.get(task.key);
+            base = isValidTerrainChunkData(alreadyPrefetched) ? alreadyPrefetched : blocks;
+            baseChunkData.set(task.key, base);
+          }
+
+          if (task.forVoxolithSnapshot) {
+            const latest = currentRenderState;
+            if (latest && latest.worldSeed === task.seed) {
+              const version = Math.round(latest.chunkVersions?.[task.key] || 0);
+              const signature = chunkEditSignature(latest, task.key);
+              const existing = chunkData.get(task.key);
+              if (!existing || existing.version !== version || existing.signature !== signature || !isValidTerrainChunkData(existing.blocks)) {
+                const effective = signature ? base.slice() : base;
+                if (signature) applyTerrainModifications(effective, task.cx, task.cz, latest.modifiedChunks);
+                chunkData.set(task.key, { blocks: effective, version, signature });
+              }
+              generatedChunkPrefetch.delete(task.key);
+            }
+            // Ask for a prompt snapshot when a fresh near-camera chunk arrives, but rate-limit
+            // these triggers so a fast worker cannot make the client stream snapshots every frame.
+            const now = performance.now();
+            if (now - lastVoxolithSnapshotTriggerAt > 240) {
+              lastVoxolithSnapshotTriggerAt = now;
+              lastVoxolithSnapshotAt = -10000;
+            }
+          } else if (!baseChunkData.has(task.key) && !chunkData.has(task.key)) {
+            generatedChunkPrefetch.set(task.key, base);
+            while (generatedChunkPrefetch.size > 100) generatedChunkPrefetch.delete(generatedChunkPrefetch.keys().next().value as string);
+          }
+          void putCachedTerrainChunk(task.seed, task.cx, task.cz, base);
+          taskSucceeded = true;
+        } catch {
+          // A failed cache read/worker request is non-fatal; the chunk mesh path still retries.
+        } finally {
+          terrainPrefetchInFlight = Math.max(0, terrainPrefetchInFlight - 1);
+          pendingPrefetch.delete(token);
+          if (activeWorldSeed === task.seed) {
+            if (taskSucceeded) terrainPrefetchRetryAt.delete(token);
+            else terrainPrefetchRetryAt.set(token, performance.now() + 1800);
+          }
+          pumpTerrainPrefetchQueue();
+        }
+      })();
+      return;
+    }
+  }
+
+  function queueVoxolithSnapshotWarmup(state: RenderState, centerX: number, centerZ: number): void {
+    if (!voxolithBridgeStatus.available) return;
+    // Always request the player chunk first, then its 8 neighbours, then a second ring. This
+    // covers the visible terrain floor even if WebGPU's chunk-map was empty at startup.
+    for (let radius = 0; radius <= 2; radius++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+          const cx = centerX + dx;
+          const cz = centerZ + dz;
+          const distance = dx * dx + dz * dz;
+          const priority = radius === 0 ? -1000 : radius === 1 ? -500 + distance : distance;
+          enqueueTerrainPrefetch(state.worldSeed, cx, cz, priority, true);
+        }
+      }
+    }
+    pumpTerrainPrefetchQueue();
+  }
+
   function updateVisibleChunkMeshes(): void {
     camera.updateMatrixWorld(true);
     chunkViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -1944,6 +2096,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       baseChunkData.clear();
       generatedChunkPrefetch.clear();
       pendingPrefetch.clear();
+      terrainPrefetchQueue.length = 0;
+      terrainPrefetchRetryAt.clear();
       desiredChunkKeys.clear();
       visibleChunkKeys.clear();
       chunkViewFrustumReady = false;
@@ -1957,6 +2111,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     const centerX = Math.floor(focusX / CHUNK);
     const centerZ = Math.floor(focusZ / CHUNK);
+    // createRenderer() runs before main.ts registers the optional host, so refresh the
+    // capability after startup. This check is throttled and never requests a GPU device.
+    const bridgeCheckNow = performance.now();
+    if (bridgeCheckNow - lastVoxolithBridgeCheckAt >= 900) {
+      voxolithBridgeStatus = getVoxolithBridgeStatus();
+      lastVoxolithBridgeCheckAt = bridgeCheckNow;
+    }
+    queueVoxolithSnapshotWarmup(state, centerX, centerZ);
     // Dynamic draw radius avoids preparing hundreds of meshes on low-power devices.
     // Nearby chunks remain prewarmed even when not currently in view.
     const renderRadius = activeQualityTier === 0 ? 5 : activeQualityTier === 1 ? 7 : RENDER_CHUNK_RADIUS;
@@ -1971,17 +2133,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const cx = centerX + dx, cz = centerZ + dz, key = terrainChunkKey(cx, cz);
       const seed = state.worldSeed;
       const prefetchKey = `${seed}:${key}`;
-      if (chunkData.has(key) || generatedChunkPrefetch.has(key) || pendingPrefetch.has(prefetchKey)) continue;
-      pendingPrefetch.add(prefetchKey);
-      void getCachedTerrainChunk(seed, cx, cz).then(async (cached) => {
-        if (cached) return cached;
-        return await prefetchTerrainChunk(seed, cx, cz);
-      }).then((data) => {
-        if (seed !== activeWorldSeed || !data || !data.length || data.length !== CHUNK * WORLD_H * CHUNK || chunkData.has(key)) return;
-        generatedChunkPrefetch.set(key, data);
-        while (generatedChunkPrefetch.size > 100) generatedChunkPrefetch.delete(generatedChunkPrefetch.keys().next().value as string);
-      }).catch(() => undefined).finally(() => pendingPrefetch.delete(prefetchKey));
+      if (chunkData.has(key) || baseChunkData.has(key) || generatedChunkPrefetch.has(key) || pendingPrefetch.has(prefetchKey)) continue;
+      // The camera-near snapshot queue is priority 0..124; outer-ring cache prefetch remains
+      // deliberately lower priority so it cannot starve the chunks needed to activate WebGPU.
+      enqueueTerrainPrefetch(seed, cx, cz, 1000 + dx * dx + dz * dz, false);
     }
+    pumpTerrainPrefetchQueue();
 
     for (let dz = -renderRadius; dz <= renderRadius; dz++) {
       for (let dx = -renderRadius; dx <= renderRadius; dx++) {
@@ -2576,7 +2733,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         !isVoxolithPrimaryRenderer() && now - threeWebGpuEligibleSince > 10500) {
       void initializeThreeWebGpuFallback();
     }
-    if (now - lastVoxolithSnapshotAt > 900) {
+    if (now - lastVoxolithSnapshotAt > (voxolithBridgeStatus.available ? 900 : 1400)) {
       lastVoxolithSnapshotAt = now;
       // Re-check the optional host periodically so a separately bundled Voxolith runtime
       // can register after the Modd.io client has started, without delaying gameplay boot.
