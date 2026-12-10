@@ -1,10 +1,23 @@
+## V0.1 ALPHA.84 — Voxolith graphics settings and held-item hand replacement
+
+- Routed saved manual Settings to the Voxolith/WebGPU compatibility renderer before the first match frame and replayed settings when the host initializes. Graphics no longer change from FPS/GPU timing; only the saved settings at startup or player edits alter them.
+- Applied quality tier, resolution scale, shadows, reflections, textures, and post-processing settings to the Voxolith frame/host. Quality tier also controls Voxolith cloud density and animal culling; resolution scale controls WebGPU render resolution.
+- In first person, selecting a non-empty hotbar slot hides the entire bare hand model and shows the selected block/item in its place in both Three.js and Voxolith. Selecting an empty slot restores the hand.
+- Original texture/asset files are unchanged.
+
+## V0.1 ALPHA.83 — optional textureless graphics mode
+
+- Added a **Textures** checkbox to Settings; the option applies immediately in Three.js and the Voxolith-compatible WebGPU renderer.
+- Textureless mode uses one representative color per atlas tile for blocks and items, preserving alpha masks so plants and item silhouettes do not turn into solid rectangles. Water switches to a plain blue material.
+- Reuses generated runtime-only canvases; original texture assets and source atlas canvases remain unchanged.
+
 ## V0.1 ALPHA.82 — Manual graphics settings and first-person grip
 
 - Removed FPS-based automatic quality and internal-resolution adjustments from the main renderer and Voxolith host.
 - Added a Settings panel with manual quality tier, resolution scale, shadows, water specular/reflections toggle, and post-processing controls.
 - Repositioned held blocks/items above the first-person palm.
 
-## V0.1 ALPHA.82 — Voxolith held-item grip and mob death effects
+## V0.1 ALPHA.81 — Voxolith held-item grip and mob death effects
 
 - Improved the first-person hand swing arc and made held blocks/tools follow the palm with a more readable tilt and impact motion.
 - Added a one-shot Voxolith mob death sequence: brief tip-over/fade followed by species-tinted pixel particles with a few pale highlights.

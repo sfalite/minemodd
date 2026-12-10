@@ -142,10 +142,13 @@ Moddcraft Alpha 0.1.47 (C47) — workers and additional tooling
 - Added worker-based chunk mesh generation, UI state management and instanced clouds.
 
 
-### ALPHA.82 — Voxolith hand and mob deaths
+### ALPHA.81 — Voxolith hand and mob deaths
 
 The Voxolith/WebGPU compatibility renderer now animates the first-person hand and held item with a clearer swing arc and adds one-shot mob fall/fade plus colored pixel death particles. The project keeps the existing texture assets unchanged.
 
 
 ## ALPHA.82 graphics settings
 Use **Settings** in the top bar to manually configure quality, internal resolution, shadows, water highlights/reflections, and post-processing. The game no longer changes graphics automatically based on FPS.
+
+## ALPHA.83 — Texture toggle
+The **Textures** checkbox in Settings switches between detailed pixel-art textures and flat per-block/item colors. Alpha masks remain in place for plants and cutout silhouettes; no source texture files are modified.
