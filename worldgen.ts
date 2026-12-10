@@ -574,6 +574,15 @@ export function terrainBiome(seed: number, x: number, z: number, height: number)
 }
 
 export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint8Array {
+  // Simulation callers still get the exact same deterministic result synchronously. The client
+  // can consume the same step generator cooperatively so a blocked Worker never freezes a frame.
+  const generation = createTerrainChunkGenerator(seed, cx, cz);
+  let step = generation.next();
+  while (!step.done) step = generation.next();
+  return step.value;
+}
+
+export function* createTerrainChunkGenerator(seed: number, cx: number, cz: number): Generator<void, Uint8Array, void> {
   const size = TERRAIN_CHUNK_SIZE;
   const blocks = new Uint8Array(size * TERRAIN_WORLD_HEIGHT * size);
   const startX = cx * size;
@@ -596,6 +605,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
     for (let lz = -1; lz <= size; lz++) {
       extendedHeights[extendedIndex(lx, lz)] = terrainHeight(seed, startX + lx, startZ + lz);
     }
+    yield;
   }
   for (let lx = 0; lx < size; lx++) {
     for (let lz = 0; lz < size; lz++) {
@@ -606,6 +616,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       biomes[column] = terrainBiome(seed, x, z, h);
       waterLevels[column] = terrainWaterLevel(seed, x, z, h);
     }
+    yield;
   }
   for (let lx = 0; lx < size; lx++) {
     for (let lz = 0; lz < size; lz++) {
@@ -623,6 +634,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       moistures[column] = climate.moisture;
       surfaceClasses[column] = classifySurface(biomes[column], h, waterLevels[column], slope, climate.moisture);
     }
+    yield;
   }
 
   // Generate voxel columns from the shared fields. All surface decisions are made from the
@@ -712,6 +724,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         }
         blocks[localIndex(lx, y, lz)] = type;
       }
+      yield;
     }
   }
 
@@ -761,9 +774,11 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         }
       }
     }
+    yield;
   }
   // Bamboo groves provide a distinct, deterministic vertical plant in humid bamboo jungle.
-  for (let x = startX - 1; x < startX + size + 1; x++) for (let z = startZ - 1; z < startZ + size + 1; z++) {
+  for (let x = startX - 1; x < startX + size + 1; x++) {
+    for (let z = startZ - 1; z < startZ + size + 1; z++) {
     const h = terrainHeight(seed, x, z), biome = terrainBiome(seed, x, z, h);
     if (biome !== 'bamboo_jungle' || Math.sqrt(x*x + z*z) < 12 || hash01(seed, x, 0, z, 274) > 0.055) continue;
     // Bamboo grows on dry, nearly level ground only. Checking water at the column surface
@@ -775,6 +790,8 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
     if (ground === AIR_BLOCK || isWaterBlockType(ground)) continue;
     const height = 2 + Math.floor(hash01(seed, x, 0, z, 275) * 5);
     for (let dy = 1; dy <= height; dy++) { const y = h + dy; if (y < TERRAIN_WORLD_HEIGHT - 1) { const index = localIndex(lx, y, lz); if (blocks[index] === AIR_BLOCK) blocks[index] = BAMBOO_BLOCK; } }
+    }
+    yield;
   }
 
   // Sparse cactus columns are generated only in desert columns. Their positions and
@@ -795,6 +812,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         if (blocks[index] === AIR_BLOCK) blocks[index] = CACTUS_BLOCK;
       }
     }
+    yield;
   }
 
   // Small flowers add landmarks to grassy regions without creating dense, expensive foliage.
@@ -819,6 +837,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
             : hash01(seed, x, 0, z, 94) < 0.55 ? YELLOW_FLOWER_BLOCK : RED_FLOWER_BLOCK;
       }
     }
+    yield;
   }
 
   // A mix of short and tall grass gives plains and forest clearings more visual texture.
@@ -840,6 +859,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       if (roll < tallChance) blocks[localIndex(lx, y, lz)] = TALL_GRASS_BLOCK;
       else if (roll < totalChance) blocks[localIndex(lx, y, lz)] = SHORT_GRASS_BLOCK;
     }
+    yield;
   }
 
   // Fill oceans and lakes after vegetation, ensuring the water surface is continuous at chunk edges.
@@ -854,6 +874,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         blocks[localIndex(lx, y, lz)] = WATER_BLOCK;
       }
     }
+    yield;
   }
 
   // Deterministic biome props: mushroom glades, tropical ferns/orchids and alpine crystal lights.
@@ -876,6 +897,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
       else if (biome === 'volcanic' && h > 8 && roll < 0.012) blocks[at] = GLOWSTONE_BLOCK;
       else if (biome === 'alpine' && h > 17 && roll < 0.015) blocks[at] = GLOWSTONE_BLOCK;
     }
+    yield;
   }
   // Voxolith-style procedural props adapted to Moddcraft's existing block palette:
   // small biome-aware boulders, shrubs, coherent grass patches, and rare low stone ruins.
@@ -967,6 +989,7 @@ export function generateTerrainChunk(seed: number, cx: number, cz: number): Uint
         }
       }
     }
+    yield;
   }
 
   // Rare, partly collapsed 5x5 ruins are a voxel equivalent of the Voxolith building

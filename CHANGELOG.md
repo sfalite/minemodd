@@ -1,3 +1,21 @@
+## V0.1 ALPHA.87 — mobile controls, manual renderer selection and shadow improvements
+
+- Removed F8 renderer toggle; Settings is the only renderer selection UI.
+- Added touch camera-look drag on the right side of the screen, leaving left-side movement and action buttons available.
+- Improved mobile layout with safe-area padding, compact controls and dynamic-height settings/inventory panels.
+- Improved Voxolith contact-shadow visibility with softer falloff and depth-bias adjustments.
+- Increased Three.js shadow-map detail at each manually selected quality tier and refined shadow bias.
+- Original textures and assets remain unchanged.
+
+## V0.1 ALPHA.86 — Browser freeze and rendering-thread performance fixes
+
+- Removed a detached always-running profiler requestAnimationFrame loop, folding FPS sampling into the normal game frame callback.
+- Avoided redundant canvas CSS display/opacity mutations during rendering to reduce style/layout/paint work.
+- Added a deterministic step-based terrain generator. Simulation calls retain synchronous deterministic generation, while the client fallback processes chunks in short, yielded slices.
+- Removed synchronous full-chunk regeneration from the Voxolith snapshot bootstrap, and made mesh fallback wait for required generated chunk data instead of triggering generation on the render thread.
+- Throttled Voxolith dynamic vertex construction and GPU-buffer uploads to 30 Hz while keeping camera input updates at normal frame cadence.
+- Preserved the user's manual Settings and original textures/assets.
+
 ## V0.1 ALPHA.85 — Locked manual graphics, Voxolith polish and more content
 
 - Made the manual graphics controls authoritative across renderer selection, host registration and every Voxolith camera frame; graphics state is explicitly re-pushed so delayed/recreated hosts cannot silently revert shadows or post-processing.

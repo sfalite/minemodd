@@ -1,3 +1,23 @@
+## ALPHA.87 — renderer controls, mobile camera and shadows
+
+- Removed F8 as a renderer-switch shortcut. The renderer can only be changed from Settings; the status text no longer instructs players to use F8.
+- Added right-half touch dragging for mobile camera look while preserving the left-side movement stick and touch action buttons. Added safe-area spacing, more compact mobile header controls, and dynamic-height panel sizing.
+- Improved Voxolith contact shadows with stronger soft falloff, a small ground offset and depth bias to reduce z-fighting against terrain.
+- Improved Three.js directional shadow detail with larger shadow maps at each manually selected quality tier and adjusted bias to reduce shadow acne. The existing Settings switches remain authoritative.
+- No texture or asset files were changed.
+
+Validation in this package is static only; a published modd.io session and mobile device/GPU were not available for visual benchmarking.
+
+## ALPHA.86 performance freeze fix
+
+- Removed the detached, always-running profiler RAF callback. FPS is sampled from the existing game frame callback, with no second animation loop by default.
+- The main renderer no longer repeatedly mutates canvas `display`/`opacity` styles when the active canvas has not changed, preventing needless style/layout/paint invalidations.
+- Terrain generation now has a deterministic step generator. The modd.io simulation still drains it synchronously to preserve its exact world results; the client fallback yields in 5 ms slices if module Workers are blocked.
+- Renderer lookups no longer synchronously generate missing terrain. Voxolith snapshots wait for a valid camera chunk, and the non-worker mesh fallback waits for the center plus neighbouring chunk data instead of generating them inside one frame.
+- Voxolith dynamic scene geometry and GPU buffer uploads are capped at 30 Hz; camera frames continue to update on every normal game frame.
+
+The supplied v83 report showed a 593 ms worst frame and 0.99 freezes/min. No browser/GPU runtime benchmark is included in this package, so the reduction must be checked in modd.io after import. Original texture and asset files were not edited.
+
 ## ALPHA.85 update
 
 - Manual Settings stay authoritative in Voxolith, including after delayed host initialization or recreation; graphics are not changed from FPS or GPU timing.
