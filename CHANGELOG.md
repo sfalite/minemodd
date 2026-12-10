@@ -1,3 +1,19 @@
+## V0.1 ALPHA.78 — Voxolith mob facing and one-shot player death (2026-12-10)
+
+- Fixed Voxolith mob yaw: the simulation's yaw already matches each mob model's local -Z forward direction, so the renderer no longer reverses it.
+- Fixed the WebGPU player death sequence restarting every 31 render ticks: the death start is retained for the entire dead state and reset only when the player respawns.
+- Added one short, deterministic white pixel-particle burst after the body disappears; no repeated death animation or repeated burst while the player remains dead.
+
+# Changelog
+
+## V0.1 ALPHA.77 — Native-quality rendering and opaque voxel faces (2026-12-10)
+
+- WebGPU now starts at full internal resolution; adapter names no longer impose an automatic 0.86 scale cap.
+- Automatic WebGPU downscaling requires completed GPU work above 60 ms for at least 10 samples and changes scale in small 4% steps, with an 8-second cooldown. Resolution recovers slowly only after 90 fast samples.
+- The render-quality tier controller now waits for a sustained drop below 28 FPS for 8 seconds before reducing graphics, and waits longer before changing tiers. Around 50 FPS is no longer sufficient to lower visual quality.
+- Full voxel cube faces are explicitly marked opaque in the Voxolith-compatible WebGPU shader. Alpha cutouts remain available to small sprite/view-model geometry, while accidental transparent texels on full cube faces are filled from an opaque per-tile representative.
+- The derived fallback palette is made opaque without changing the original texture atlas or assets.
+
 ## C76 — performance pass without texture changes
 
 - Removed redundant WebGPU scene-geometry uploads while a prior frame is still in flight; the newest camera frame is kept for the next available submission.
