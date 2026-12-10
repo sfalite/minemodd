@@ -1,3 +1,19 @@
+## C75 — low-power WebGPU promotion, terrain smoothing and immediate shadows
+
+- Removed the startup-cost rejection path from automatic promotion: expensive warm-up frames now lower the internal render scale decisively and continue validation. Promotion still requires valid terrain frames; real device loss, shader compilation and validation failures continue to use Three.js/WebGL.
+- Reduced the startup scale further on AMD GCN/Vega and clear the resize key after lowering resolution so the offscreen attachments are recreated at the new scale.
+- Changed startup promotion to three validated terrain frames after the low-power adjustment, avoiding a prolonged wait on weak devices without accepting an unvalidated frame.
+- Corrected throttled Three.js shadows to set `renderer.shadowMap.needsUpdate` (and the alternate Three.js WebGPU renderer's shadow map) rather than only setting a light-shadow flag. Newly installed nearby terrain now requests a refresh immediately.
+- Smoothed terrain with lower domain warp, reduced high-frequency detail, gentler mountain spines, softer ravines, quieter dunes and reduced volcanic lift. Bumped the terrain cache namespace to C75.
+
+## C74 — adaptive WebGPU promotion and calmer world generation
+
+- Removed the startup-cost hard rejection that prevented WebGPU promotion after five slow warm-up frames; startup cost now lowers internal render scale once and continues validation. Actual shader/validation errors and device loss still use the safe Three.js/WebGL fallback.
+- Kept the AMD GCN/Vega low-power scale cap and let the normal queue-completion sampler adapt rendering after promotion rather than treating shader/pipeline warm-up as a permanent capability failure.
+- Reduced local terrain warp amplitude and high-frequency relief, expanded the scale of broad landforms, faded fine hills with the mountain mask to produce cleaner plains, and softened narrow ravine cuts, sharp ridges, dune variation, badlands stepping, and volcanic uplift.
+- Strengthened deterministic low-pass terrain smoothing and limited the smoothing correction to four-and-a-half blocks per sample, preserving absolute-coordinate chunk seams and the central spawn plateau.
+- Bumped the immutable terrain cache namespace to C74 so old chunk heights do not override the new landform profiles.
+
 ## C73 — recover WebGPU startup on legacy integrated GPUs
 
 - Detect and regenerate a player-centred chunk when a correctly-sized cache entry is still all zeros; replace the invalid payload instead of treating its key as proof of a valid snapshot.

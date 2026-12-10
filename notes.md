@@ -1,4 +1,4 @@
-Moddcraft Alpha 0.1.56 (C56)
+Moddcraft C74: WebGPU warm-up cost now triggers a single adaptive internal-resolution reduction rather than a startup rejection. Worldgen has calmer plains, gentler small-scale relief, softer ridges/ravines, and a fresh C74 terrain cache. Moddcraft Alpha 0.1.56 (C56)
 
 - Corrected WebGPU atlas rows to match the shared 8×21 texture atlas.
 - Uses conservative camera/frustum culling for steep pitch angles, preserving sky frames after terrain has been validated.
