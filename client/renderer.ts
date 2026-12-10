@@ -13,7 +13,7 @@ import { createMobBehaviorController, type MobBehaviorController } from './mob-b
 import { getVoxolithBridgeStatus, wantsVoxolithSnapshots, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithGraphicsSettings, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
-import { applyTerrainModifications, generateTerrainChunk, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
+import { applyTerrainModifications, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
 
 // three-mesh-bvh accelerates Three.js raycasts over voxel chunk meshes. The server's
 // authoritative block targeting remains a voxel DDA, so client raycasts cannot desync edits.
@@ -697,11 +697,23 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let threeWebGpuFallbackAllowed = false;
   let threeWebGpuEligibleSince = performance.now();
   let threeWebGpuFirstFrame = false;
-  const setThreeWebGpuCanvasVisible = (visible: boolean): void => {
-    threeWebGpuCanvas.style.display = visible ? 'block' : 'none';
-    // Keep the original canvas hit-testable for click/pointer-lock handlers while avoiding
-    // rendering the expensive WebGL scene underneath a confirmed alternate renderer.
-    canvas.style.opacity = visible ? '0' : '1';
+  let threeWebGpuCanvasDisplayState: string | null = null;
+  let baseCanvasOpacityState: string | null = null;
+  const setThreeWebGpuCanvasVisible = (visible: boolean, hideBaseCanvas = visible): void => {
+    const display = visible ? 'block' : 'none';
+    const baseOpacity = hideBaseCanvas ? '0' : '1';
+    // CSS mutations trigger style/layout work even if they assign the same value. The old
+    // render loop rewrote display and opacity on every RAF, sometimes toggling opacity twice.
+    if (threeWebGpuCanvasDisplayState !== display || threeWebGpuCanvas.style.display !== display) {
+      threeWebGpuCanvas.style.display = display;
+      threeWebGpuCanvasDisplayState = display;
+    }
+    // Keep #c hit-testable for pointer-lock/input while preventing a second renderer from
+    // painting over an alternate canvas. State changes only when the selected renderer changes.
+    if (baseCanvasOpacityState !== baseOpacity || canvas.style.opacity !== baseOpacity) {
+      canvas.style.opacity = baseOpacity;
+      baseCanvasOpacityState = baseOpacity;
+    }
   };
   // Real directional shadows are updated in small time/position batches below instead of
   // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
@@ -856,7 +868,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.position.set(32, 34, -10);
   sun.target.position.set(32, 0, 32);
   sun.castShadow = activeQualityTier > 0;
-  sun.shadow.mapSize.set(activeQualityTier === 0 ? 256 : activeQualityTier === 1 ? 512 : 1024, activeQualityTier === 0 ? 256 : activeQualityTier === 1 ? 512 : 1024);
+  sun.shadow.mapSize.set(activeQualityTier === 0 ? 384 : activeQualityTier === 1 ? 768 : 1280, activeQualityTier === 0 ? 384 : activeQualityTier === 1 ? 768 : 1280);
   sun.shadow.camera.left = -20;
   sun.shadow.camera.right = 20;
   sun.shadow.camera.top = 20;
@@ -864,8 +876,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.shadow.camera.near = 0.5;
   sun.shadow.camera.far = 95;
   sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.bias = -0.00025;
-  sun.shadow.normalBias = activeQualityTier === 0 ? 0.035 : 0.018;
+  sun.shadow.bias = -0.00018;
+  sun.shadow.normalBias = activeQualityTier === 0 ? 0.045 : activeQualityTier === 1 ? 0.022 : 0.014;
   sun.shadow.radius = activeQualityTier === 0 ? 1.5 : activeQualityTier === 1 ? 2.0 : 2.8;
   scene.add(sun, sun.target);
   let lastShadowUpdateBucket = -1;
@@ -1458,6 +1470,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const chunkData = new Map<string, ChunkDataCache>();
   const baseChunkData = new Map<string, Uint8Array>();
   const generatedChunkPrefetch = new Map<string, Uint8Array>();
+  const emptyTerrainChunk = new Uint8Array(CHUNK * WORLD_H * CHUNK);
   const pendingPrefetch = new Set<string>();
   const meshJobsInProgress = new Set<string>();
   let meshJobsInFlight = 0;
@@ -1626,9 +1639,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       // The immutable base survives block edits. Previously every changed chunk regenerated
       // its entire procedural terrain before applying the new edit, causing avoidable spikes.
       let baseBlocks = baseChunkData.get(key);
-      if (!baseBlocks) {
+      if (!isValidTerrainChunkData(baseBlocks)) {
+        baseChunkData.delete(key);
         const prefetched = generatedChunkPrefetch.get(key);
-        baseBlocks = prefetched || generateTerrainChunk(state.worldSeed, chunkX, chunkZ);
+        if (!isValidTerrainChunkData(prefetched)) {
+          // A render/query path must never run procedural terrain generation synchronously.
+          // Enqueue the chunk and return a shared, non-cached air view until it is ready.
+          enqueueTerrainPrefetch(state.worldSeed, chunkX, chunkZ, -100 + Math.abs(chunkX) + Math.abs(chunkZ), false);
+          pumpTerrainPrefetchQueue();
+          return emptyTerrainChunk;
+        }
+        baseBlocks = prefetched;
         generatedChunkPrefetch.delete(key);
         baseChunkData.set(key, baseBlocks);
         // Persistent storage contains immutable base terrain, never player edits.
@@ -1657,15 +1678,43 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return getChunkData(state, cx, cz)[getLocalIndex(x, y, z)] || 0;
   }
 
-  function createChunkBlockSampler(state: RenderState, chunkX: number, chunkZ: number): (x: number, y: number, z: number) => number {
+  function getReadyChunkData(state: RenderState, chunkX: number, chunkZ: number): Uint8Array | null {
+    const key = terrainChunkKey(chunkX, chunkZ);
+    const version = Math.round(state.chunkVersions?.[key] || 0);
+    const signature = chunkEditSignature(state, key);
+    const entry = chunkData.get(key);
+    if (entry && entry.version === version && entry.signature === signature && entry.blocks.length === expectedTerrainChunkBytes) return entry.blocks;
+    let base = baseChunkData.get(key);
+    if (!isValidTerrainChunkData(base)) {
+      // An invalid/zero-filled cached base must not mask a valid async result.
+      baseChunkData.delete(key);
+      base = generatedChunkPrefetch.get(key);
+    }
+    if (!isValidTerrainChunkData(base)) {
+      enqueueTerrainPrefetch(state.worldSeed, chunkX, chunkZ, -500, false);
+      return null;
+    }
+    const blocks = signature ? base.slice() : base;
+    if (signature) applyTerrainModifications(blocks, chunkX, chunkZ, state.modifiedChunks);
+    chunkData.set(key, { blocks, version, signature });
+    generatedChunkPrefetch.delete(key);
+    if (!baseChunkData.has(key)) baseChunkData.set(key, base);
+    return blocks;
+  }
+
+  function createChunkBlockSampler(state: RenderState, chunkX: number, chunkZ: number): ((x: number, y: number, z: number) => number) | null {
     // A chunk mesh only queries the chunk itself and its six face-neighbour borders.
     // Load those five chunk arrays once, then copy a one-voxel shell into a compact volume.
     // This removes thousands of Map/string/signature lookups from each geometry build.
-    const centre = getChunkData(state, chunkX, chunkZ);
-    const west = getChunkData(state, chunkX - 1, chunkZ);
-    const east = getChunkData(state, chunkX + 1, chunkZ);
-    const north = getChunkData(state, chunkX, chunkZ - 1);
-    const south = getChunkData(state, chunkX, chunkZ + 1);
+    const centre = getReadyChunkData(state, chunkX, chunkZ);
+    const west = getReadyChunkData(state, chunkX - 1, chunkZ);
+    const east = getReadyChunkData(state, chunkX + 1, chunkZ);
+    const north = getReadyChunkData(state, chunkX, chunkZ - 1);
+    const south = getReadyChunkData(state, chunkX, chunkZ + 1);
+    if (!centre || !west || !east || !north || !south) {
+      pumpTerrainPrefetchQueue();
+      return null;
+    }
     const adjacent: Uint8Array[] = [west, centre, east, north, south];
     const width = CHUNK + 2;
     const strideY = width * width;
@@ -1932,6 +1981,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         const fallbackJob = { ...job, state: fallbackState };
         if (!isChunkInstallCurrent(fallbackJob)) return;
         const sampler = createChunkBlockSampler(fallbackState, item.cx, item.cz);
+        if (!sampler) return; // terrain chunks are being generated cooperatively; retry on a later maintenance pass
         fallbackJob.solidGeometry = makeChunkGeometry(sampler, item.cx, item.cz);
         fallbackJob.waterGeometry = makeWaterGeometry(sampler, item.cx, item.cz);
         fallbackJob.result = undefined;
@@ -1980,7 +2030,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   function isValidTerrainChunkData(blocks: Uint8Array | null | undefined): blocks is Uint8Array {
-    return blocks instanceof Uint8Array && blocks.length === expectedTerrainChunkBytes;
+    // Bedrock occupies index zero in every generated chunk. Correctly-sized, all-zero cache
+    // allocations are unfinished/corrupt data and must not suppress the asynchronous retry.
+    return blocks instanceof Uint8Array && blocks.length === expectedTerrainChunkBytes && blocks[0] !== 0;
   }
 
   function hasTerrainChunkData(key: string): boolean {
@@ -2895,7 +2947,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       // Guaranteed bootstrap: asynchronous mesh/cache workers must not be the only path that
       // can provide the player's actual chunk to WebGPU. A correctly-sized zero-filled cache
       // allocation is not a valid generated chunk, so validate the emitted payload itself.
-      const centerKey = terrainChunkKey(centerCx, centerCz);
       const expectedChunkBytes = CHUNK * WORLD_H * CHUNK;
       const centerHasVoxel = (blocks: Uint8Array): boolean => {
         // A generated Moddcraft chunk always contains bedrock; all-zero data means an unfinished/corrupt cache slot.
@@ -2908,45 +2959,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const centerSnapshotValid = !!initialCenter && initialCenter.blocks instanceof Uint8Array &&
         initialCenter.blocks.length === expectedChunkBytes && centerHasVoxel(initialCenter.blocks);
       if (!centerSnapshotValid) {
-        let centerData = getChunkData(state, centerCx, centerCz);
-        if (!(centerData instanceof Uint8Array) || centerData.length !== expectedChunkBytes || !centerHasVoxel(centerData)) {
-          const rebuiltBase = generateTerrainChunk(state.worldSeed, centerCx, centerCz);
-          baseChunkData.set(centerKey, rebuiltBase);
-          const version = Math.round(state.chunkVersions?.[centerKey] || 0);
-          const signature = chunkEditSignature(state, centerKey);
-          centerData = signature ? rebuiltBase.slice() : rebuiltBase;
-          if (signature) applyTerrainModifications(centerData, centerCx, centerCz, state.modifiedChunks);
-          chunkData.set(centerKey, { blocks: centerData, version, signature });
-        }
-        const version = Math.round(state.chunkVersions?.[centerKey] || 0);
-        const signature = chunkEditSignature(state, centerKey);
-        let centerBase = baseChunkData.get(centerKey);
-        if (!(centerBase instanceof Uint8Array) || centerBase.length !== expectedChunkBytes || !centerHasVoxel(centerBase)) {
-          // Recreate the immutable base separately so edits are still applied exactly once below.
-          centerBase = generateTerrainChunk(state.worldSeed, centerCx, centerCz);
-          baseChunkData.set(centerKey, centerBase);
-          centerData = signature ? centerBase.slice() : centerBase;
-          if (signature) applyTerrainModifications(centerData, centerCx, centerCz, state.modifiedChunks);
-          chunkData.set(centerKey, { blocks: centerData, version, signature });
-        }
-        const entry = chunkData.get(centerKey);
-        let effective = entry?.blocks instanceof Uint8Array && entry.blocks.length === expectedChunkBytes && centerHasVoxel(entry.blocks)
-          ? entry.blocks : centerData;
-        if (!(effective instanceof Uint8Array) || effective.length !== expectedChunkBytes || !centerHasVoxel(effective)) {
-          effective = centerBase.slice();
-          if (signature) applyTerrainModifications(effective, centerCx, centerCz, state.modifiedChunks);
-          chunkData.set(centerKey, { blocks: effective, version, signature });
-        }
-        const existingIndex = centerSnapshotIndex();
-        const centerPayload = {
-          cx: centerCx, cz: centerCz,
-          blocks: signature ? effective.slice() : effective,
-          revision: entry?.version ?? version,
-          editSignature: entry?.signature ?? signature,
-        };
-        if (existingIndex >= 0) snapshotChunks[existingIndex] = centerPayload;
-        else snapshotChunks.push(centerPayload);
+        // Do not rebuild the center chunk twice on the display thread. Keep the working renderer
+        // responsive while the independent, time-sliced prefetch produces a valid camera chunk.
+        enqueueTerrainPrefetch(state.worldSeed, centerCx, centerCz, -2000, true);
+        pumpTerrainPrefetchQueue();
+        lastVoxolithSnapshotAt = now - 200; // retry after a short pause rather than every RAF
       }
+      if (centerSnapshotValid) {
       // Voxolith uses a palette-indexed voxel store; Moddcraft's stable block IDs are
       // passed directly as palette slots, with 0 reserved for air/transparent space.
       const paletteRGBA = new Float32Array(256 * 4);
@@ -3013,6 +3032,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         // Recheck a bridge that changed state while the snapshot was assembled.
         voxolithBridgeStatus = getVoxolithBridgeStatus();
         lastVoxolithBridgeCheckAt = now;
+      }
       }
       }
     }
@@ -3413,8 +3433,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (voxolithOwnsFrame) {
       // Voxolith owns the foreground canvas after validated promotion. Never draw a second
       // scene on top of it or run the Three.js WebGPU fallback in parallel.
-      setThreeWebGpuCanvasVisible(false);
-      canvas.style.opacity = '0';
+      setThreeWebGpuCanvasVisible(false, true);
     } else if (threeWebGpuFallbackAllowed && threeWebGpuReady && threeWebGpuRenderer) {
       try {
         threeWebGpuRenderer.render(scene, camera);

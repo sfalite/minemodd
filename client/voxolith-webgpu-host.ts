@@ -376,13 +376,13 @@ struct ShadowVertexOut {
   var out: ShadowVertexOut;
   out.position = frame.viewProjection * vec4<f32>(position, 1.0);
   out.radialCoord = (uv - vec2<f32>(0.5, 0.5)) * 2.0;
-  out.strength = clamp(tint.r, 0.0, 0.42);
+  out.strength = clamp(tint.r, 0.0, 0.62);
   return out;
 }
 @fragment fn fsMain(input: ShadowVertexOut) -> @location(0) vec4<f32> {
   let radius = length(input.radialCoord);
-  let softEdge = 1.0 - smoothstep(0.22, 1.0, radius);
-  let alpha = clamp(input.strength * softEdge, 0.0, 0.40);
+  let softEdge = 1.0 - smoothstep(0.12, 1.0, radius);
+  let alpha = clamp(input.strength * softEdge, 0.0, 0.58);
   if (alpha <= 0.004) { discard; }
   return vec4<f32>(0.018, 0.024, 0.031, alpha);
 }
@@ -476,7 +476,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let pageVisible = document.visibilityState === 'visible';
   let failed = false;
   let ready = false;
-  let initMessage = 'WebGPU experimental renderer is off. Press F8 to try it.';
+  let initMessage = 'WebGPU experimental renderer is off. Select Voxolith in Settings to try it.';
   let pumpScheduled = false;
   let frame: VoxolithCameraFrame | null = null;
   let appliedPostProcessingEnabled: boolean | null = null;
@@ -710,7 +710,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             },
           }] },
           primitive: { topology: 'triangle-list', cullMode: 'none' },
-          depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+          depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal', depthBias: -2, depthBiasSlopeScale: -1.0 },
         }), 11000, 'soft contact-shadow pipeline compilation');
         if (!initIsCurrent()) { try { candidateDevice?.destroy?.(); } catch {} return; }
         const handPipeline = await withStartupTimeout<any>(device.createRenderPipelineAsync({
@@ -1185,10 +1185,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
   function appendSoftShadowQuad(values: number[], x: number, y: number, z: number, radiusX: number, radiusZ: number, strength: number): void {
     const corners: Array<{ p: [number, number, number]; uv: [number, number] }> = [
-      { p: [x - radiusX, y + 0.012, z - radiusZ], uv: [0, 0] },
-      { p: [x + radiusX, y + 0.012, z - radiusZ], uv: [1, 0] },
-      { p: [x + radiusX, y + 0.012, z + radiusZ], uv: [1, 1] },
-      { p: [x - radiusX, y + 0.012, z + radiusZ], uv: [0, 1] },
+      { p: [x - radiusX, y + 0.035, z - radiusZ], uv: [0, 0] },
+      { p: [x + radiusX, y + 0.035, z - radiusZ], uv: [1, 0] },
+      { p: [x + radiusX, y + 0.035, z + radiusZ], uv: [1, 1] },
+      { p: [x - radiusX, y + 0.035, z + radiusZ], uv: [0, 1] },
     ];
     for (const index of TRIANGLE_CORNERS) {
       const vertex = corners[index];
@@ -1579,6 +1579,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return new Float32Array(values);
   }
 
+  const MIN_SCENE_UPLOAD_INTERVAL_MS = 1000 / 30;
+  let lastSceneGeometryUploadAt = -10000;
   function uploadSceneGeometry(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): void {
     if (!gpu) return;
     const handValues: number[] = [];
@@ -1619,6 +1621,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     }
     if (handData.length) gpu.device.queue.writeBuffer(gpu.handBuffer, 0, handData);
     gpu.handVertexCount = handData.length / 9;
+    lastSceneGeometryUploadAt = performance.now();
   }
 
   function tileForBlock(id: number, faceIndex: number): number {
@@ -2352,7 +2355,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         primaryLatched = false;
         renderGeneration++; lastSubmittedFrame = 0; consecutiveValidFrames = 0;
         lastVisibleChunkDrawCount = 0; lastVisibleVertexCount = 0;
-        initMessage = 'WebGPU compatibility renderer is disabled; Three.js/WebGL remains active. Use F8 or ?webgpu=1 to test WebGPU manually.';
+        initMessage = 'WebGPU compatibility renderer is disabled; Three.js/WebGL remains active. Select Voxolith in Settings to test WebGPU manually.';
         updateCanvasVisibility();
         return;
       }
@@ -2407,7 +2410,10 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         // discard that frame, wasting CPU time and repeatedly writing buffers the GPU had not
         // finished reading. Keep the newest camera frame, but upload dynamic geometry only
         // for submissions we can actually issue.
-        if (currentEntities) uploadSceneGeometry(currentEntities, nextFrame);
+        const now = performance.now();
+        if (currentEntities && now - lastSceneGeometryUploadAt >= MIN_SCENE_UPLOAD_INTERVAL_MS) {
+          uploadSceneGeometry(currentEntities, nextFrame);
+        }
         renderFrame();
       }
     },

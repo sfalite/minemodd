@@ -14,7 +14,7 @@ button { font: inherit; color: inherit; }
 #c { position: fixed; z-index: 1; inset: 0; display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
 #overlay { z-index: 2; }
 #overlay { position: fixed; inset: 0; pointer-events: none; user-select: none; }
-#topbar { position: absolute; inset: 0 0 auto 0; min-height: 56px; display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: linear-gradient(180deg, rgba(7, 12, 17, .76), rgba(7, 12, 17, 0)); }
+#topbar { position: absolute; inset: env(safe-area-inset-top, 0px) 0 auto 0; min-height: 56px; display: flex; align-items: center; gap: 16px; padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); background: linear-gradient(180deg, rgba(7, 12, 17, .76), rgba(7, 12, 17, 0)); }
 .brand { display: flex; align-items: center; gap: 9px; font-size: 13px; letter-spacing: .16em; font-weight: 900; white-space: nowrap; text-shadow: 0 2px 4px #000; }
 .brand-cube { width: 17px; height: 17px; display: inline-block; background: linear-gradient(135deg, #8bd35a 0 35%, #a97943 36% 68%, #59656c 69%); border: 2px solid rgba(255,255,255,.7); transform: rotate(5deg); box-shadow: 0 2px 5px #0006; }
 #status { font-size: 12px; color: #e8f0f3; text-shadow: 0 1px 3px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
@@ -90,7 +90,12 @@ button { font: inherit; color: inherit; }
 .touch-actions button:active { border-color: #baff7b; background: #3f6134df; }
 #touch-jump { grid-column: 2; }
 @media (pointer: coarse), (max-width: 700px) {
-  #topbar { gap: 8px; padding: 8px 9px; min-height: 48px; }
+  #topbar { gap: 6px; padding: max(7px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 7px max(8px, env(safe-area-inset-left, 0px)); min-height: 48px; flex-wrap: wrap; }
+  #status { min-width: 0; order: 2; flex-basis: 100%; max-width: 100%; }
+  #server-menu-toggle, #craft-toggle, #settings-toggle { min-height: 36px; padding: 7px 8px; font-size: 10px; }
+  #hotbar { padding-bottom: max(4px, env(safe-area-inset-bottom, 0px)); }
+  .panel { width: min(420px, calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); max-height: min(82dvh, 680px); }
+  #touch-controls { bottom: max(105px, calc(88px + env(safe-area-inset-bottom, 0px))); right: max(9px, env(safe-area-inset-right, 0px)); }
   .brand { font-size: 10px; gap: 5px; letter-spacing: .1em; }
   .brand-cube { width: 13px; height: 13px; }
   #status { font-size: 9px; }

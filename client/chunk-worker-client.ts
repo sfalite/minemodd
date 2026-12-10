@@ -1,6 +1,6 @@
 /** Best-effort worker bridge; it always has a deterministic synchronous fallback. */
 import * as Comlink from 'comlink';
-import { generateTerrainChunk } from '../worldgen.js';
+import { createTerrainChunkGenerator } from '../worldgen.js';
 
 type TerrainWorkerApi = {
   generateChunk(seed: number, chunkX: number, chunkZ: number): Promise<ArrayBuffer>;
@@ -54,7 +54,7 @@ export async function prefetchTerrainChunk(seed: number, chunkX: number, chunkZ:
       // Some hosted editors accept module-worker construction but never deliver the worker
       // message (CSP/bundler sandbox). Without a deadline that leaves snapshot prefetch stuck
       // forever, so time out the RPC and fall back deterministically.
-      const buffer = await timeoutAfter(remote.generateChunk(seed, chunkX, chunkZ), TERRAIN_WORKER_TIMEOUT_MS, 'Terrain worker');
+      const buffer = await timeoutAfter<ArrayBuffer>(remote.generateChunk(seed, chunkX, chunkZ), TERRAIN_WORKER_TIMEOUT_MS, 'Terrain worker');
       if (buffer && buffer.byteLength > 0) return new Uint8Array(buffer.slice(0));
       throw new Error('Terrain worker returned an empty chunk buffer');
     } catch {
@@ -64,11 +64,22 @@ export async function prefetchTerrainChunk(seed: number, chunkX: number, chunkZ:
       workerRemote = null;
     }
   }
-  // Yield first so the fallback cannot run in the same long frame that discovered a blocked
-  // worker. Generation remains deterministic and only one snapshot-priority chunk is processed
-  // at a time by the renderer's bounded prefetch queue.
+  // A fallback generator used to compute all terrain in one main-thread task. A single chunk
+  // contains thousands of voxel/3D-noise evaluations and could freeze the tab for hundreds of ms.
+  // Consume the same deterministic generator in short slices so input, painting and other tabs
+  // receive opportunities to run. Worker generation above remains preferred when available.
   await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0));
-  return generateTerrainChunk(seed, chunkX, chunkZ);
+  const steps = createTerrainChunkGenerator(seed, chunkX, chunkZ);
+  let current = steps.next();
+  while (!current.done) {
+    const now = () => globalThis.performance?.now?.() ?? Date.now();
+    const sliceStartedAt = now();
+    do {
+      current = steps.next();
+    } while (!current.done && now() - sliceStartedAt < 5);
+    if (!current.done) await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0));
+  }
+  return current.value;
 }
 
 export function disposeTerrainWorker(): void {

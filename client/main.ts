@@ -401,6 +401,35 @@ document.addEventListener('mousemove', (event) => {
   lastMouseX = event.clientX;
   lastMouseY = event.clientY;
 });
+// Mobile camera look: left-side touches remain movement-stick contacts; dragging on
+// the right half rotates the camera without requiring pointer lock (unavailable on most phones).
+let touchLookPointer: number | null = null;
+let touchLookX = 0;
+let touchLookY = 0;
+canvas.addEventListener('pointerdown', (event) => {
+  if (event.pointerType !== 'touch' || event.clientX < window.innerWidth * 0.5) return;
+  if (document.querySelector('.panel:not(.hidden)')) return;
+  touchLookPointer = event.pointerId;
+  touchLookX = event.clientX;
+  touchLookY = event.clientY;
+  try { canvas.setPointerCapture(event.pointerId); } catch { /* capture is optional */ }
+}, { passive: true });
+canvas.addEventListener('pointermove', (event) => {
+  if (event.pointerType !== 'touch' || touchLookPointer !== event.pointerId) return;
+  if (document.querySelector('.panel:not(.hidden)')) return;
+  const dx = event.clientX - touchLookX;
+  const dy = event.clientY - touchLookY;
+  touchLookX = event.clientX;
+  touchLookY = event.clientY;
+  yaw = wrapYaw(yaw + dx * 0.0042);
+  pitch = clampPitch(pitch - dy * 0.0042);
+});
+const releaseTouchLook = (event: PointerEvent) => {
+  if (touchLookPointer === event.pointerId) touchLookPointer = null;
+};
+canvas.addEventListener('pointerup', releaseTouchLook);
+canvas.addEventListener('pointercancel', releaseTouchLook);
+canvas.addEventListener('lostpointercapture', releaseTouchLook);
 document.addEventListener('keydown', (event) => {
   const target = event.target;
   const isTyping = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
@@ -418,16 +447,7 @@ document.addEventListener('keydown', (event) => {
       jumpLatchUntil = Math.max(jumpLatchUntil, performance.now() + 140);
     }
   }
-  if (!isTyping && event.code === 'F8' && !event.repeat && voxolithHostInitialized) {
-    event.preventDefault();
-    const rendererControl = document.getElementById('graphics-renderer') as HTMLSelectElement | null;
-    if (rendererControl) {
-      rendererControl.value = rendererControl.value === 'voxolith' ? 'threejs' : 'voxolith';
-      rendererControl.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    return;
-  }
-  if (!isTyping && (event.key === 'v' || event.key === 'V') && !event.repeat) {
+    if (!isTyping && (event.key === 'v' || event.key === 'V') && !event.repeat) {
     event.preventDefault();
     thirdPersonMode = !thirdPersonMode;
     statusElement.textContent = thirdPersonMode ? 'Third person (V to switch)' : 'First person (V to switch)';
@@ -504,74 +524,12 @@ bindHold('touch-jump', (value) => {
   if (value) jumpLatchUntil = Math.max(jumpLatchUntil, performance.now() + 140);
 });
 
-// Temporary runtime profiler: the old HUD called onFrame callback frequency "FPS",
-// which is not the browser's actual requestAnimationFrame/render rate.
-const profilerPanel = document.createElement('div');
-profilerPanel.id = 'moddcraft-runtime-profiler';
-profilerPanel.style.cssText = 'position:fixed;left:8px;bottom:78px;z-index:99999;max-width:min(94vw,620px);padding:7px 9px;border:1px solid #8ed8ff99;border-radius:5px;background:#06111de8;color:#e9f7ff;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;pointer-events:none;text-shadow:0 1px 1px #000;';
-profilerPanel.textContent = 'Moddcraft ALPHA.60 — WebGPU embedding diagnostics and retry';
-// The runtime profiler is intentionally detached: the player-facing lower-left HUD was removed.
-
+// Lightweight FPS sampling is folded into the existing modd.io frame callback.
+// The old invisible profiler scheduled a second requestAnimationFrame loop and ran
+// inspect()/memory/long-task telemetry every 500 ms even though its panel was detached.
 let fps = 0;
-let rafFramesSinceSample = 0;
-let stateFramesSinceSample = 0;
-let simTicksSinceSample = 0;
-let inputCallsSinceSample = 0;
+let profilerFrames = 0;
 let lastProfilerSampleAt = performance.now();
-let stateRate = 0;
-let simRate = 0;
-let inputRate = 0;
-let lastStateAt = performance.now();
-let lastStateTick = -1;
-let lastObservedSimTick = -1;
-let lastDrawMs = 0;
-let maxDrawMsSinceSample = 0;
-let longTasksSinceSample = 0;
-let maxLongTaskMsSinceSample = 0;
-let readNetDiagnostics: () => string = () => 'NET telemetry unavailable';
-
-try {
-  const longTaskObserver = new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) {
-      longTasksSinceSample++;
-      maxLongTaskMsSinceSample = Math.max(maxLongTaskMsSinceSample, entry.duration);
-    }
-  });
-  longTaskObserver.observe({ entryTypes: ['longtask'] });
-} catch {
-  // Long-task entries are not supported in every embedded browser; other timings still work.
-}
-
-function sampleRuntimeProfiler(now: number): void {
-  rafFramesSinceSample++;
-  const elapsed = now - lastProfilerSampleAt;
-  if (elapsed >= 500) {
-    fps = rafFramesSinceSample * 1000 / elapsed;
-    stateRate = stateFramesSinceSample * 1000 / elapsed;
-    simRate = simTicksSinceSample * 1000 / elapsed;
-    inputRate = inputCallsSinceSample * 1000 / elapsed;
-    const stateAgeMs = now - lastStateAt;
-    const perfWithMemory = performance as Performance & { memory?: { usedJSHeapSize?: number } };
-    const heapBytes = perfWithMemory.memory?.usedJSHeapSize;
-    const heapText = heapBytes ? `${(heapBytes / 1048576).toFixed(0)} MB` : 'n/a';
-    profilerPanel.textContent =
-      `ALPHA.60 | RAF ${fps.toFixed(0)} fps | SIM ${simRate.toFixed(0)} ticks/s | STATE ${stateRate.toFixed(0)}/s | INPUT ${inputRate.toFixed(0)}/s\n` +
-      `FOCUS ${document.hasFocus() ? 'yes' : 'no'} / ${document.activeElement === canvas ? 'canvas' : (document.activeElement as HTMLElement | null)?.tagName || 'none'} | MOVE ${lastInputMoveX},${lastInputMoveY} | NEUTRAL ${resumeNeutralInput ? 'pending' : 'no'}\n` +
-      `DRAW ${lastDrawMs.toFixed(1)} ms (max ${maxDrawMsSinceSample.toFixed(1)} ms) | STATE AGE ${(stateAgeMs / 1000).toFixed(2)} s | TICK ${lastStateTick}\n` +
-      `${readNetDiagnostics()}\n` +
-      `LONG TASKS ${longTasksSinceSample} (max ${maxLongTaskMsSinceSample.toFixed(1)} ms) | JS HEAP ${heapText}`;
-    rafFramesSinceSample = 0;
-    stateFramesSinceSample = 0;
-    simTicksSinceSample = 0;
-    inputCallsSinceSample = 0;
-    maxDrawMsSinceSample = 0;
-    longTasksSinceSample = 0;
-    maxLongTaskMsSinceSample = 0;
-    lastProfilerSampleAt = now;
-  }
-  requestAnimationFrame(sampleRuntimeProfiler);
-}
-requestAnimationFrame(sampleRuntimeProfiler);
 
 // Send neutral input only until the worker API is initialized. Physical keys pressed
 // during loading remain buffered in keyboardDown and are read as soon as it is ready.
@@ -580,7 +538,6 @@ let controlsReady = false;
 const game = await playInWorker({
   inputLead: false,
   input: () => {
-    inputCallsSinceSample++;
     const inputNow = performance.now();
     // A tiny heartbeat makes a silent/backgrounded client distinguishable from a held key.
     // Inputs normally send only on change, so this changes the packet every 250 ms while active.
@@ -715,35 +672,6 @@ const localPlayerId = game.player;
 controlsReady = true;
 scheduleFocusRecovery();
 
-// The embedded HUD can now distinguish a render correction from an actual netcode
-// desynchronization. Sample sparsely (twice per second) so inspect() cannot burden RAF.
-readNetDiagnostics = () => {
-  try {
-    const inspectable = game as unknown as { inspect?: () => { report?: Record<string, unknown>; mode?: unknown } };
-    const report = inspectable.inspect?.call(game)?.report;
-    if (!report) return 'NET PING n/a | LEAD n/a | DESYNC n/a';
-    const ping = typeof report.pingMs === 'number' ? `${Math.round(report.pingMs)} ms` : 'n/a';
-    const lead = typeof report.leadMs === 'number' ? `${Math.round(report.leadMs)} ms` : 'n/a';
-    const rawDesync = report.desync;
-    let desync = 'n/a';
-    if (typeof rawDesync === 'number' || typeof rawDesync === 'string') {
-      desync = String(rawDesync);
-    } else if (rawDesync && typeof rawDesync === 'object') {
-      const counters = rawDesync as Record<string, unknown>;
-      const agreed = counters.agreed ?? counters.ok ?? counters.matches;
-      const disagreed = counters.disagreed ?? counters.mismatches;
-      if (agreed !== undefined || disagreed !== undefined) {
-        desync = `${String(agreed ?? '?')}/${String(disagreed ?? '?')}`;
-      } else {
-        desync = 'details';
-      }
-    }
-    return `NET PING ${ping} | LEAD ${lead} | DESYNC ${desync}`;
-  } catch {
-    return 'NET telemetry unavailable';
-  }
-};
-
 let lastAudioHealth = -1;
 let lastAudioNotice = '';
 let lastAudioItemTotal = -1;
@@ -760,9 +688,16 @@ game.onFrame(({ state }) => {
   const local = merged.players[localPlayerId];
   if (!local) return;
   const receivedAt = performance.now();
+  profilerFrames++;
+  const profilerElapsed = receivedAt - lastProfilerSampleAt;
+  if (profilerElapsed >= 500) {
+    fps = profilerFrames * 1000 / profilerElapsed;
+    profilerFrames = 0;
+    lastProfilerSampleAt = receivedAt;
+  }
   if (webGpuTerrainRequested && receivedAt - webGpuStatusUpdatedAt > 750) {
     webGpuStatusUpdatedAt = receivedAt;
-    setWebGpuStatusText(`Experimental WebGPU/Voxolith mode\n${getVoxolithHostStatus()}\nWebGL stays visible until the WebGPU frame and all visible terrain chunks are validated. Use the button to retry; F8 toggles WebGPU.`);
+    setWebGpuStatusText(`Experimental WebGPU/Voxolith mode\n${getVoxolithHostStatus()}\nWebGL stays visible until the WebGPU frame and all visible terrain chunks are validated. Use the button to retry or select Voxolith in Settings.`);
   }
   const jumpSerial = Number(local.jumpSerial) || 0;
   if (lastSeenJumpSerial < 0) lastSeenJumpSerial = jumpSerial;
@@ -807,22 +742,11 @@ game.onFrame(({ state }) => {
   lastAudioItemTotal = totalItems;
   lastAudioAir = localAir;
   lastAudioMineProgress = local.mineProgress || 0;
-  stateFramesSinceSample++;
-  lastStateAt = receivedAt;
-  lastStateTick = Number(merged.time) || 0;
-  if (lastObservedSimTick >= 0) {
-    const tickDelta = lastStateTick - lastObservedSimTick;
-    if (tickDelta > 0 && tickDelta < 1000) simTicksSinceSample += tickDelta;
-  }
-  lastObservedSimTick = lastStateTick;
   // modd.io onFrame already supplies an interpolated state every display frame.
   // Draw it here directly instead of scheduling a second RAF that can render a
   // one-frame-stale snapshot beside the SDK's own interpolation loop.
   if (document.visibilityState === 'visible') {
-    const drawStartedAt = performance.now();
     renderer.draw(merged, localPlayerId, { yaw, pitch, thirdPerson: thirdPersonMode });
-    lastDrawMs = performance.now() - drawStartedAt;
-    maxDrawMsSinceSample = Math.max(maxDrawMsSinceSample, lastDrawMs);
   }
 
   const selectedId = local.slots[local.selected] || 0;
