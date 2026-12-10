@@ -1,3 +1,12 @@
+## C73 — recover WebGPU startup on legacy integrated GPUs
+
+- Detect and regenerate a player-centred chunk when a correctly-sized cache entry is still all zeros; replace the invalid payload instead of treating its key as proof of a valid snapshot.
+- Reject zero-filled chunk snapshots at the WebGPU host and add a top-surface recovery mesh if a non-empty chunk otherwise produces no vertices.
+- Treat the neutral fallback atlas as render-ready so missing/delayed atlas dimensions cannot block the first terrain frame; retry the full texture upload without preventing rendering.
+- Send camera frames whenever the enabled host requests snapshots, including transitional capability states, and reduce pre-promotion snapshot radius to the player chunk and immediate neighbours.
+- Cap resolution and scene workload more aggressively on GCN/Vega-class adapters; reduce clouds and distant animal geometry for legacy GPUs.
+- Expand timeout diagnostics to report snapshot validity, non-empty meshes, atlas fallback status and the pre-reset render-flight state.
+
 ## C72 — break WebGPU startup wait loops
 
 - Bound adapter/device/shader/pipeline initialization so the status cannot wait forever on a never-settling browser promise.
