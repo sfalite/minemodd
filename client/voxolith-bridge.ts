@@ -57,6 +57,10 @@ export type VoxolithCameraFrame = {
   viewportWidth: number;
   viewportHeight: number;
   pixelRatio: number;
+  /** User-selected internal resolution multiplier (0.5–1.5). */
+  resolutionScale?: number;
+  shadowsEnabled?: boolean;
+  reflectionsEnabled?: boolean;
   /** Smoothed measured frame rate; automatic quality reduction is forbidden at 15 FPS or above. */
   measuredFps?: number;
   /** 0=eco, 1=balanced, 2=high; used for coordinated adaptive workload, never displayed. */

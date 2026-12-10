@@ -88,7 +88,7 @@ try {
     setVoxolithEnabled(true);
   } else {
     // Do not auto-switch a weaker device to the experimental scene. The stable WebGL path
-    // remains primary, with quality tier and internal resolution adapting silently in the background.
+    // remains primary, with quality tier and internal resolution controlled by the Settings panel.
     webGpuTerrainRequested = false;
     webGpuStatusPanel.style.display = 'none';
     setVoxolithEnabled(false);
@@ -266,6 +266,7 @@ document.addEventListener('visibilitychange', () => {
     scheduleFocusRecovery();
   }
 });
+window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !settingsPanel.classList.contains('hidden')) closeSettings(); });
 window.addEventListener('focus', () => {
   lastMouseX = null;
   lastMouseY = null;
@@ -292,6 +293,40 @@ const ui = createUI(
   () => { respawnSequence = (respawnSequence + 1) & 0xff; },
 );
 const serverMenu = createServerMenu(() => ui.setCraftOpen(false));
+
+const settingsToggle = document.getElementById('settings-toggle') as HTMLButtonElement;
+const settingsPanel = document.getElementById('settings-panel') as HTMLElement;
+const settingsClose = document.getElementById('settings-close') as HTMLButtonElement;
+const qualityControl = document.getElementById('graphics-quality') as HTMLSelectElement;
+const resolutionControl = document.getElementById('graphics-resolution') as HTMLInputElement;
+const resolutionValue = document.getElementById('resolution-value') as HTMLOutputElement;
+const shadowsControl = document.getElementById('graphics-shadows') as HTMLInputElement;
+const reflectionsControl = document.getElementById('graphics-reflections') as HTMLInputElement;
+const postFxControl = document.getElementById('graphics-postfx') as HTMLInputElement;
+function applyManualGraphicsSettings(): void {
+  resolutionValue.value = `${resolutionControl.value}%`;
+  renderer.setGraphicsSettings({
+    qualityTier: Number(qualityControl.value),
+    resolutionScale: Number(resolutionControl.value) / 100,
+    shadows: shadowsControl.checked,
+    reflections: reflectionsControl.checked,
+    postProcessing: postFxControl.checked,
+  });
+}
+function closeSettings(): void { settingsPanel.classList.add('hidden'); settingsToggle.classList.remove('active'); settingsToggle.setAttribute('aria-expanded', 'false'); }
+settingsToggle.addEventListener('click', () => {
+  const opening = settingsPanel.classList.contains('hidden');
+  settingsPanel.classList.toggle('hidden', !opening);
+  settingsToggle.classList.toggle('active', opening);
+  settingsToggle.setAttribute('aria-expanded', String(opening));
+  if (opening) { ui.setCraftOpen(false); canvas.blur(); }
+});
+settingsClose.addEventListener('click', closeSettings);
+for (const control of [qualityControl, resolutionControl, shadowsControl, reflectionsControl, postFxControl]) {
+  control.addEventListener('input', applyManualGraphicsSettings);
+  control.addEventListener('change', applyManualGraphicsSettings);
+}
+applyManualGraphicsSettings();
 
 function clampPitch(value: number): number {
   return Math.max(-1.45, Math.min(1.45, value));

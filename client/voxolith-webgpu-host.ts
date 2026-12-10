@@ -138,7 +138,7 @@ struct VertexOut {
     let ripple = 0.5 + 0.5 * sin((worldPosition.x + worldPosition.z) * 4.8 + frame.cloudColorTime.w * 2.4);
     let glintNoise = valueNoise2(worldPosition.xz * 0.72 + vec2<f32>(frame.cloudColorTime.w * 0.22, -frame.cloudColorTime.w * 0.16));
     shaded = mix(shaded, vec3<f32>(0.07, 0.34, 0.61), 0.09 + ripple * 0.075);
-    shaded += vec3<f32>(0.09, 0.12, 0.13) * smoothstep(0.78, 0.94, glintNoise) * (0.4 + daylight * 0.6);
+    shaded += vec3<f32>(0.09, 0.12, 0.13) * smoothstep(0.78, 0.94, glintNoise) * (0.4 + daylight * 0.6) * frame.renderOptions.w;
   } else if (materialFlags > 2.5 && materialFlags < 3.5) {
     let heat = 0.12 + 0.10 * (0.5 + 0.5 * sin(worldPosition.x * 4.0 + worldPosition.z * 5.0 + frame.cloudColorTime.w * 3.1));
     shaded += vec3<f32>(heat, heat * 0.20, 0.025);
@@ -474,7 +474,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   let renderFlightToken = 0;
   // Preserve native display resolution by default. Adaptive scaling is an emergency measure
   // reserved for severe, sustained GPU queue stalls, not ordinary fluctuations around 50 FPS.
-  let adaptiveGpuScale = 1.0;
+  let adaptiveGpuScale = 1.0; // fixed at 1.0; automatic graphics adjustment is disabled
   let adaptiveGpuScaleCap = 1.0;
   let prePromotionCompletionSamples = 0;
   // Automatic visual reductions are permitted only when the game's measured frame rate is
@@ -870,7 +870,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   function resizeCanvas(): void {
     if (!gpu || !frame) return;
     const tierCap = frame.qualityTier === 0 ? 1.0 : frame.qualityTier === 1 ? 1.0 : 1.25;
-    const dpr = Math.max(0.35, Math.min(frame.pixelRatio || 1, tierCap, 1.25) * Math.min(adaptiveGpuScale, adaptiveGpuScaleCap));
+    const dpr = Math.max(0.35, Math.min(frame.pixelRatio || 1, tierCap, 1.25) * Math.max(0.5, Math.min(1.5, frame.resolutionScale ?? 1)) * Math.min(adaptiveGpuScale, adaptiveGpuScaleCap));
     const width = Math.max(1, Math.floor(frame.viewportWidth * dpr));
     const height = Math.max(1, Math.floor(frame.viewportHeight * dpr));
     const key = `${width}x${height}`;
@@ -900,26 +900,8 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     ] });
   }
 
-  function sampleGpuCompletion(completionMs: number): void {
-    const now = performance.now();
-    const measuredFps = Number.isFinite(frame?.measuredFps) ? (frame?.measuredFps as number) : 60;
-    // Do not react to GPU timings alone. Preserve image quality unless the measured game FPS
-    // stays below 15 for 8 seconds and GPU work also consistently exceeds a 66.7 ms frame.
-    if (measuredFps < 15) {
-      if (lowFpsSinceAt <= 0) lowFpsSinceAt = now;
-      if (completionMs > 66.7) slowGpuCompletionSamples++;
-      else slowGpuCompletionSamples = 0;
-    } else {
-      lowFpsSinceAt = 0;
-      slowGpuCompletionSamples = 0;
-    }
-    if (now - lastGpuScaleChangeAt < 8000 || lowFpsSinceAt <= 0 || now - lowFpsSinceAt < 8000) return;
-    if (measuredFps < 15 && slowGpuCompletionSamples >= 10 && adaptiveGpuScale > 0.60) {
-      adaptiveGpuScale = Math.max(0.60, adaptiveGpuScale - 0.04);
-      slowGpuCompletionSamples = 0;
-      lastGpuScaleChangeAt = now;
-      initMessage = 'WebGPU reduced internal resolution only after 8 seconds below 15 FPS plus sustained GPU stalls.';
-    }
+  function sampleGpuCompletion(_completionMs: number): void {
+    // Deliberately disabled: the player controls quality/resolution from Settings.
   }
 
   function rebuildBindGroup(): void {
@@ -1265,7 +1247,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       }
       if ((player.x - cam[0]) ** 2 + (player.z - cam[2]) ** 2 < 58 * 58) {
         const shadowStrength = (0.18 + (currentFrame.daylight || 0) * 0.10) * (currentFrame.storm ? 0.82 : 1.0);
-        appendSoftShadowQuad(shadowValues, player.x, player.y, player.z, 0.40, 0.29, shadowStrength);
+        if (currentFrame.shadowsEnabled !== false) appendSoftShadowQuad(shadowValues, player.x, player.y, player.z, 0.40, 0.29, shadowStrength);
       }
       const hurt = (player.hurtTicks || 0) > 0;
       const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.28, 0.52, 0.76];
@@ -1299,7 +1281,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           if (player.heldItem <= 11 || [18, 21, 32, 40, 41, 42, 45, 47, 50, 51, 56, 57, 58, 59, 60, 61, 62, 68, 69, 70, 71, 75, 76, 77, 81, 83, 84, 85, 89, 90, 91, 92, 93, 94, 95, 96, 100, 101, 102, 103, 104, 105, 110, 111, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 159, 162, 163, 164, 165, 166, 167].includes(player.heldItem)) {
             // Blocks sit slightly above the palm, tilted toward the camera, and follow the swing arc.
             appendViewBox(handValues, currentFrame,
-              [0.355 - swingEase * 0.075, -0.505 - pull * 0.45 + handLift, 0.84 - pull * 0.8],
+              [0.355 - swingEase * 0.075, -0.455 - pull * 0.45 + handLift, 0.84 - pull * 0.8],
               [0.205, 0.205, 0.205], [1, 1, 1], player.heldItem, -0.18 - swingEase * 0.20);
           } else {
             // A readable stylised tool silhouette: wooden handle and a contrasting head.
@@ -1404,7 +1386,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const headY = animal.y + bodySize[1] * 1.35;
       if (animalDistanceSq < 48 * 48) {
         const shadowStrength = (0.16 + (currentFrame.daylight || 0) * 0.08) * (currentFrame.storm ? 0.80 : 1.0);
-        appendSoftShadowQuad(shadowValues, animal.x, animal.y, animal.z,
+        if (currentFrame.shadowsEnabled !== false) appendSoftShadowQuad(shadowValues, animal.x, animal.y, animal.z,
           small ? 0.24 : 0.35, small ? 0.20 : 0.27, shadowStrength);
       }
       appendBox(values, [animal.x, animal.y + bodySize[1] * 0.70, animal.z], bodySize, yaw, bodyColor);
@@ -2099,7 +2081,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       // because internal resolution is adaptive. The flat palette is only a loading fallback
       // until the real atlas has uploaded; texture assets and texel detail remain unchanged.
       const detailedTextures = atlasUploaded;
-      uniformData.set([detailedTextures ? 1 : 0, isCameraSubmerged() ? 1 : 0, frame.qualityTier ?? 1, 0], 72);
+      uniformData.set([detailedTextures ? 1 : 0, isCameraSubmerged() ? 1 : 0, frame.qualityTier ?? 1, frame.reflectionsEnabled === false ? 0 : 1], 72);
       device.queue.writeBuffer(uniformBuffer, 0, uniformData);
       device.pushErrorScope('validation');
       validationScopeOpen = true;
@@ -2192,7 +2174,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           prePromotionCompletionSamples++;
           // Do not make a permanent low-resolution decision from the first few frames:
           // shader compilation, atlas upload and initial buffer allocation skew startup timing.
-          // sampleGpuCompletion() adapts after actual queue timings without flattening textures.
+          // Graphics settings are intentionally manual; queue timings never alter resolution.
           lastVisibleChunkDrawCount = visibleChunkCountAtSubmit;
           lastVisibleVertexCount = visibleVertexCountAtSubmit;
           terrainEverValidated = true;
@@ -2204,7 +2186,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (!terrainEverValidated && !primaryLatched) consecutiveValidFrames = 0;
         lastSubmittedFrame = performance.now();
         sampleGpuCompletion(completionMs);
-        initMessage = `WebGPU primary latched: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere/materials + adaptive quality active. Renderer selection is stable until explicit disable or fatal device/shader error.`;
+        initMessage = `WebGPU primary latched: ${visibleTerrainAtSubmit ? lastVisibleChunkDrawCount + ' visible chunks' : 'sky-only camera view'}, ${lastVisibleVertexCount.toLocaleString()} last-valid terrain vertices, ${sceneVertexCountAtSubmit.toLocaleString()} entity vertices; Voxolith-style atmosphere/materials + manual graphics settings active. Renderer selection is stable until explicit disable or fatal device/shader error.`;
         updateCanvasVisibility();
       }).catch((error) => {
         if (generationAtSubmit !== renderGeneration || !enabled || !gpu || gpu.device !== device) return;

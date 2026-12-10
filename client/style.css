@@ -18,6 +18,8 @@ button { font: inherit; color: inherit; }
 .brand { display: flex; align-items: center; gap: 9px; font-size: 13px; letter-spacing: .16em; font-weight: 900; white-space: nowrap; text-shadow: 0 2px 4px #000; }
 .brand-cube { width: 17px; height: 17px; display: inline-block; background: linear-gradient(135deg, #8bd35a 0 35%, #a97943 36% 68%, #59656c 69%); border: 2px solid rgba(255,255,255,.7); transform: rotate(5deg); box-shadow: 0 2px 5px #0006; }
 #status { font-size: 12px; color: #e8f0f3; text-shadow: 0 1px 3px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+#settings-toggle { pointer-events: auto; flex: none; border: 1px solid #ffffff55; background: #101820d9; border-radius: 7px; padding: 8px 12px; cursor: pointer; font-size: 12px; font-weight: 750; box-shadow: 0 2px 8px #0005; }
+#settings-toggle:hover, #settings-toggle.active { background: #2b3b2c; border-color: #9edc70; }
 #craft-toggle { pointer-events: auto; flex: none; border: 1px solid #ffffff55; background: #101820d9; border-radius: 7px; padding: 8px 12px; cursor: pointer; font-size: 12px; font-weight: 750; box-shadow: 0 2px 8px #0005; }
 #craft-toggle span { color: var(--accent); padding-left: 5px; }
 #craft-toggle.active, #craft-toggle:hover { background: #2b3b2c; border-color: #9edc70; }
@@ -288,3 +290,13 @@ button { font: inherit; color: inherit; }
   .quick-recipes { gap: 2px; }
   .inventory-section-label { margin: 5px 0 3px; font-size: 10px; }
 }
+
+.settings-panel { width: min(440px, calc(100vw - 24px)); }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 2px; border-bottom: 1px solid #ffffff20; cursor: pointer; }
+.setting-row span { display: flex; flex-direction: column; gap: 4px; }
+.setting-row strong { font-size: 13px; }
+.setting-row small { color: var(--muted); font-size: 10px; line-height: 1.35; }
+.setting-row select { min-width: 112px; padding: 7px 9px; border: 1px solid #ffffff45; border-radius: 6px; background: #111b24; color: var(--text); }
+.setting-row input[type="range"] { width: 138px; accent-color: var(--accent); }
+.setting-row input[type="checkbox"] { width: 19px; height: 19px; accent-color: var(--accent); }
+@media (max-width: 640px) { #settings-toggle { font-size: 10px; padding: 7px 8px; } .setting-row { gap: 8px; } .setting-row input[type="range"] { width: 105px; } }

@@ -604,18 +604,9 @@ function createAvatar(id: string): Avatar {
 }
 
 export function createRenderer(canvas: HTMLCanvasElement) {
-  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-  const hardwareThreads = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-  const deviceMemory = typeof navigator !== 'undefined' ? ((navigator as Navigator & { deviceMemory?: number }).deviceMemory || 4) : 4;
-  const cssPixels = Math.max(1, window.innerWidth) * Math.max(1, window.innerHeight);
-  const connectionHints = (navigator as Navigator & { connection?: { effectiveType?: string; saveData?: boolean } }).connection;
-  const constrainedMode = connectionHints?.saveData === true || connectionHints?.effectiveType === 'slow-2g' || connectionHints?.effectiveType === '2g';
-  // Hardware data picks a conservative starting point; live frame/GPU timings may lower it
-  // immediately and raise it slowly after stable performance. Quality changes never resample
-  // source texture atlases, so texel detail remains intact.
-  const maxQualityTier = !coarsePointer && !constrainedMode && hardwareThreads >= 8 && deviceMemory >= 8 ? 2 : 1;
-  const initialQualityTier = (coarsePointer || constrainedMode || hardwareThreads <= 4 || deviceMemory <= 3)
-    ? 0 : (maxQualityTier === 2 && cssPixels <= 3_800_000 ? 2 : 1);
+  // Graphics quality is now user-controlled from Settings; never change presets from FPS or hardware hints.
+  const maxQualityTier = 2;
+  const initialQualityTier = 1;
   const pixelRatioCapForTier = (tier: number): number => tier <= 0 ? 1.0 : tier === 1 ? 1.25 : 1.5;
   const pixelBudgetForTier = (tier: number): number => tier <= 0 ? 1_400_000 : tier === 1 ? 2_700_000 : 4_800_000;
   const cameraFarForTier = (tier: number): number => tier <= 0 ? 112 : tier === 1 ? 152 : 190;
@@ -628,7 +619,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return Math.max(0.5, Math.min(deviceRatio, pixelRatioCapForTier(tier), pixelBudgetRatio));
   };
   let activeQualityTier = initialQualityTier; // 0=eco, 1=balanced, 2=high
-  const lowPowerDevice = initialQualityTier === 0;
+  let manualShadowsEnabled = true;
+  let manualResolutionScale = 1.0;
+  let manualReflectionsEnabled = true;
+  let manualPostProcessingEnabled = true;
+  const lowPowerDevice = false;
   const renderer = new THREE.WebGLRenderer({
     canvas,
     // SMAA runs in the composer. Avoid extra MSAA on low-power devices where it doubles
@@ -809,8 +804,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   handRoot.rotation.set(0.05, 0.02, -0.32);
   camera.add(handRoot);
   const heldItemRoot = new THREE.Group();
-  heldItemRoot.position.set(0.33, -0.34, -0.70);
-  heldItemRoot.rotation.set(-0.17, 0.28, 0.08);
+  heldItemRoot.position.set(0.43, -0.59, -0.99);
+  heldItemRoot.rotation.set(-0.28, 0.18, 0.10);
   heldItemRoot.visible = false;
   camera.add(heldItemRoot);
 
@@ -1054,7 +1049,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     avatar.heldRoot.visible = true;
   }
   const waterTexture = createWaterTexture();
-  const waterMaterial = new THREE.MeshLambertMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide });
+  const waterMaterial = new THREE.MeshPhongMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, specular: 0x6e9fc2, shininess: 22 });
   const crackTexture = createCrackTexture();
   setVoxolithMiningTexture(crackTexture.image as CanvasImageSource);
   const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
@@ -1505,7 +1500,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
     const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
-    const desiredPixelRatio = renderPixelRatioForTier(activeQualityTier, width, height);
+    const desiredPixelRatio = Math.max(0.5, Math.min(2, renderPixelRatioForTier(activeQualityTier, width, height) * manualResolutionScale));
     if (width === canvasWidth && height === canvasHeight && Math.abs(renderer.getPixelRatio() - desiredPixelRatio) < 0.001) return;
     canvasWidth = width;
     canvasHeight = height;
@@ -1534,7 +1529,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     activeQualityTier = tier;
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
     const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
-    const adaptivePixelRatio = renderPixelRatioForTier(tier, width, height);
+    const adaptivePixelRatio = Math.max(0.5, Math.min(2, renderPixelRatioForTier(tier, width, height) * manualResolutionScale));
     renderer.setPixelRatio(adaptivePixelRatio);
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
@@ -1554,9 +1549,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       scene.fog.near = fogNearForTier(tier);
       scene.fog.far = fogFarForTier(tier);
     }
-    renderer.shadowMap.enabled = tier > 0;
-    sun.castShadow = tier > 0;
-    if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = tier > 0;
+    renderer.shadowMap.enabled = manualShadowsEnabled;
+    sun.castShadow = manualShadowsEnabled;
+    if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = manualShadowsEnabled;
     const shadowSize = tier === 0 ? 256 : tier === 1 ? 512 : 1024;
     if (sun.shadow.mapSize.x !== shadowSize || sun.shadow.mapSize.y !== shadowSize) {
       sun.shadow.mapSize.set(shadowSize, shadowSize);
@@ -1572,35 +1567,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     publishCloudsToVoxolith();
   }
 
-  /** Adapt resolution, visible-world cost, clouds and shadows to measured frame/GPU times. */
-  function updateAdaptiveQuality(frameSeconds: number): void {
-    qualitySampleSeconds += Math.max(0.001, Math.min(0.25, frameSeconds));
-    qualitySampleFrames++;
-    if (qualitySampleSeconds < 3.0) return;
-    const fps = qualitySampleFrames / qualitySampleSeconds;
-    latestMeasuredFps = Number.isFinite(fps) ? fps : latestMeasuredFps;
-    if (fps < 15) {
-      // Leave resolution, shadows, view distance and post-processing untouched above 15 FPS.
-      // A very low sample must persist before any quality tier can be reduced.
-      lowFpsSeconds += qualitySampleSeconds;
-    } else {
-      lowFpsSeconds = Math.max(0, lowFpsSeconds - qualitySampleSeconds * 0.75);
-    }
-    const now = performance.now();
-    const gpuRecommendedTier = getVoxolithSuggestedQualityTier();
-    if (fps < 15 && lowFpsSeconds >= 8.0 && gpuRecommendedTier !== null && gpuRecommendedTier < activeQualityTier && now - lastQualityChangeAt >= 12_000) {
-      // GPU timings may choose the size of the downgrade, but never trigger it at 15 FPS or above.
-      applyQualityTier(gpuRecommendedTier);
-      lastQualityChangeAt = now;
-      lowFpsSeconds = 0;
-    } else if (fps < 15 && now - lastQualityChangeAt >= 12_000 && lowFpsSeconds >= 8.0 && activeQualityTier > 0) {
-      applyQualityTier(activeQualityTier - 1);
-      lastQualityChangeAt = now;
-      lowFpsSeconds = 0;
-    }
-    qualitySampleSeconds = 0;
-    qualitySampleFrames = 0;
-  }
+  // Automatic graphics adjustment is intentionally disabled. Settings are user-controlled.
 
   function getChunkData(state: RenderState, chunkX: number, chunkZ: number): Uint8Array {
     const key = terrainChunkKey(chunkX, chunkZ);
@@ -2747,7 +2714,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function renderAdaptiveFallbackFrame(dt: number): void {
     // Eco mode skips full-screen post-processing rather than reducing source texture detail.
     // The balanced/high tiers retain the bloom, vignette and anti-aliasing chain.
-    if (activeQualityTier === 0 || composerFailed) {
+    if (!manualPostProcessingEnabled || activeQualityTier === 0 || composerFailed) {
       renderer.render(scene, camera);
       return;
     }
@@ -2986,7 +2953,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const dt = Math.max(0.001, Math.min(0.05, rawFrameSeconds));
     lastDrawFrameMs = rawFrameSeconds * 1000;
     lastDrawTime = now;
-    updateAdaptiveQuality(rawFrameSeconds);
+    // Quality is changed only by the player through Settings; no automatic FPS adjustment.
     updateLocalDeathAvatar(self, localPlayerId, now);
 
     // onFrame already interpolates simulation ticks. A second smoothed follow added latency
@@ -3072,8 +3039,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       0.04 + Math.cos(walkPhase) * 0.025 * walkAmount,
       -0.32 + Math.sin(walkPhase) * 0.04 * walkAmount + Math.sin(now * 0.0014) * 0.006,
     );
-    heldItemRoot.position.set(0.33 + Math.sin(walkPhase) * 0.015 * walkAmount, -0.34 + swing * 0.035, -0.70);
-    heldItemRoot.rotation.set(-0.17 - swing * 0.55, 0.28 + Math.cos(walkPhase) * 0.02 * walkAmount, 0.08 - swing * 0.12);
+    // Anchor the held model directly above the palm, with its front edge visible over the fingers.
+    // Keep the item/block visibly above the palm rather than below the fingers.
+    heldItemRoot.position.set(0.43 + Math.sin(walkPhase) * 0.012 * walkAmount, -0.59 + swing * 0.035, -0.99);
+    heldItemRoot.rotation.set(-0.28 - swing * 0.48, 0.18 + Math.cos(walkPhase) * 0.02 * walkAmount, 0.10 - swing * 0.12);
     const selectedIndex = Math.max(0, Math.min(8, Math.trunc(self.selected || 0)));
     const selectedCount = self.counts?.[selectedIndex] || 0;
     const selectedItemId = selectedCount > 0 ? (self.slots?.[selectedIndex] || 0) : 0;
@@ -3293,6 +3262,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         // The WebGPU host applies its own adaptive scale. Passing the already-budgeted
         // Three.js pixel ratio here compounded both reductions and made blocks blurry.
         pixelRatio: Math.min(1.5, Math.max(0.5, window.devicePixelRatio || 1)),
+        resolutionScale: manualResolutionScale,
+        shadowsEnabled: manualShadowsEnabled,
+        reflectionsEnabled: manualReflectionsEnabled,
         measuredFps: latestMeasuredFps,
         qualityTier: activeQualityTier,
         daylight: atmosphereDay,
@@ -3431,6 +3403,37 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     renderer.dispose();
   }
 
+
+  function setGraphicsSettings(settings: { qualityTier?: number; resolutionScale?: number; shadows?: boolean; reflections?: boolean; postProcessing?: boolean }): void {
+    if (typeof settings.qualityTier === 'number') applyQualityTier(settings.qualityTier);
+    if (typeof settings.resolutionScale === 'number' && Number.isFinite(settings.resolutionScale)) {
+      manualResolutionScale = Math.max(0.5, Math.min(1.5, settings.resolutionScale));
+      canvasWidth = 0; canvasHeight = 0; resize();
+      if (threeWebGpuReady && threeWebGpuRenderer) {
+        try {
+          const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
+          const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
+          threeWebGpuRenderer.setPixelRatio(Math.max(0.5, Math.min(2, renderPixelRatioForTier(activeQualityTier, width, height) * manualResolutionScale)));
+          threeWebGpuRenderer.setSize(width, height, false);
+        } catch { /* The stable renderer remains available if the optional path rejects a setting. */ }
+      }
+    }
+    if (typeof settings.shadows === 'boolean') {
+      manualShadowsEnabled = settings.shadows;
+      renderer.shadowMap.enabled = manualShadowsEnabled;
+      sun.castShadow = manualShadowsEnabled;
+      if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = manualShadowsEnabled;
+      requestShadowRefresh(); lastShadowUpdateBucket = -1;
+    }
+    if (typeof settings.reflections === 'boolean') {
+      manualReflectionsEnabled = settings.reflections;
+      waterMaterial.specular.setHex(manualReflectionsEnabled ? 0x6e9fc2 : 0x000000);
+      waterMaterial.shininess = manualReflectionsEnabled ? 22 : 0;
+      waterMaterial.needsUpdate = true;
+    }
+    if (typeof settings.postProcessing === 'boolean') manualPostProcessingEnabled = settings.postProcessing;
+  }
+
   function setHandAction(active: boolean) {
     const now = performance.now();
     // Held mining/place input repeats the swing at a readable rate instead of freezing the arm
@@ -3439,5 +3442,5 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     handAction = active;
   }
 
-  return { draw, destroy, setHandAction, setThreeWebGPUFallbackAllowed };
+  return { draw, destroy, setHandAction, setThreeWebGPUFallbackAllowed, setGraphicsSettings };
 }
