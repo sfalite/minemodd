@@ -17,6 +17,7 @@ type GpuContext = {
   depthTexture: any | null; handDepthTexture: any | null; sceneColorTexture: any | null; atlasTexture: any; flatAtlasTexture: any; miningTexture: any;
   atlasSampler: any; cloudBuffer: any | null; cloudVertexCount: number;
   sceneBuffer: any | null; sceneBufferCapacity: number; sceneVertexCount: number;
+  localPlayerBuffer: any | null; localPlayerBufferCapacity: number; localPlayerVertexCount: number;
   handBuffer: any | null; handBufferCapacity: number; handVertexCount: number;
   shadowBuffer: any | null; shadowBufferCapacity: number; shadowVertexCount: number;
 };
@@ -774,7 +775,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const skyBindGroup = device.createBindGroup({ layout: skyPipeline.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: uniformBuffer } },
         ] });
-        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, shadowPipeline, skyPipeline, postPipeline, uniformBuffer, postOptionsBuffer, bindGroup, handBindGroup, shadowBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, flatAtlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0, shadowBuffer: null, shadowBufferCapacity: 0, shadowVertexCount: 0 };
+        gpu = { gpu: nav.gpu, adapter, device, context, format, sceneFormat, pipeline, handPipeline, shadowPipeline, skyPipeline, postPipeline, uniformBuffer, postOptionsBuffer, bindGroup, handBindGroup, shadowBindGroup, skyBindGroup, postBindGroup: null, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, atlasTexture, flatAtlasTexture, miningTexture, atlasSampler, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, localPlayerBuffer: null, localPlayerBufferCapacity: 0, localPlayerVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0, shadowBuffer: null, shadowBufferCapacity: 0, shadowVertexCount: 0 };
         // The 1×1 neutral atlas created above is valid and lets the first frame render while the real atlas uploads.
         atlasReadyForRendering = true;
         device.addEventListener?.('uncapturederror', (event: any) => {
@@ -867,8 +868,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     if (gpu?.handBuffer) gpu.handBuffer.destroy?.();
     if (gpu?.cloudBuffer) gpu.cloudBuffer.destroy?.();
     if (gpu?.sceneBuffer) gpu.sceneBuffer.destroy?.();
+    if (gpu?.localPlayerBuffer) gpu.localPlayerBuffer.destroy?.();
     if (gpu?.shadowBuffer) gpu.shadowBuffer.destroy?.();
-    gpu = gpu ? { ...gpu, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, postBindGroup: null, handBindGroup: null, shadowBindGroup: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0, shadowBuffer: null, shadowBufferCapacity: 0, shadowVertexCount: 0 } : null;
+    gpu = gpu ? { ...gpu, depthTexture: null, handDepthTexture: null, sceneColorTexture: null, postBindGroup: null, handBindGroup: null, shadowBindGroup: null, cloudBuffer: null, cloudVertexCount: 0, sceneBuffer: null, sceneBufferCapacity: 0, sceneVertexCount: 0, localPlayerBuffer: null, localPlayerBufferCapacity: 0, localPlayerVertexCount: 0, handBuffer: null, handBufferCapacity: 0, handVertexCount: 0, shadowBuffer: null, shadowBufferCapacity: 0, shadowVertexCount: 0 } : null;
     // Crucial after device loss: same-size canvases must still recreate GPU attachments.
     resizeKey = '';
   }
@@ -1228,6 +1230,9 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
     const renderTick = currentFrame.tick || 0;
     for (const player of entities.players || []) {
+      // The local avatar has a separate buffer updated alongside camera interpolation; never
+      // bake it into this 30 Hz aggregate stream, or third-person motion will still stutter.
+      if (player.isLocal) continue;
       const playerDistanceSq = (player.x - cam[0]) ** 2 + (player.y - cam[1]) ** 2 + (player.z - cam[2]) ** 2;
       if (!player.isLocal && playerDistanceSq > 120 * 120) continue;
       if (player.dead) {
@@ -1540,11 +1545,113 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     return new Float32Array(values);
   }
 
+  function buildLocalPlayerVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): Float32Array {
+    const values: number[] = [];
+    const player = (entities.players || []).find((candidate) => candidate.isLocal);
+    if (!player) return new Float32Array(values);
+    const renderTick = currentFrame.tick || 0;
+    const position = currentFrame.localPlayerPosition;
+    const x = position?.[0] ?? player.x;
+    const y = position?.[1] ?? player.y;
+    const z = position?.[2] ?? player.z;
+    const yaw = Number.isFinite(currentFrame.localPlayerYaw) ? (currentFrame.localPlayerYaw as number) : player.yaw || 0;
+
+    if (player.dead) {
+      let deathStart = playerDeathStartTick.get(player.id);
+      if (deathStart === undefined) { deathStart = renderTick; playerDeathStartTick.set(player.id, deathStart); }
+      const elapsed = Math.max(0, renderTick - deathStart);
+      if (elapsed <= 30) {
+        const fallT = Math.max(0, Math.min(1, elapsed / 12));
+        const eased = fallT * fallT * (3 - 2 * fallT);
+        const fade = elapsed < 19 ? 1 : Math.max(0.02, 1 - (elapsed - 19) / 11);
+        const red: [number, number, number] = [0.62 + 0.12 * (1 - eased), 0.10, 0.12];
+        const deadYaw = -yaw;
+        const [headX, headZ] = rotateLocalOffset(x, z, 0, -0.18 * eased, deadYaw);
+        const [leftX, leftZ] = rotateLocalOffset(x, z, -0.30, -0.08 * eased, deadYaw);
+        const [rightX, rightZ] = rotateLocalOffset(x, z, 0.30, -0.08 * eased, deadYaw);
+        const [leftLegX, leftLegZ] = rotateLocalOffset(x, z, -0.13, 0.08 * eased, deadYaw);
+        const [rightLegX, rightLegZ] = rotateLocalOffset(x, z, 0.13, 0.08 * eased, deadYaw);
+        appendBox(values, [x, y + 1.00 - 0.58 * eased, z], [0.48, 0.76, 0.30], deadYaw, red, null, -1.42 * eased);
+        appendBox(values, [headX, y + 1.55 - 0.94 * eased, headZ], [0.38, 0.38, 0.38], deadYaw, [Math.min(1, red[0] + 0.12), 0.17, 0.18], null, -1.12 * eased);
+        appendBox(values, [leftX, y + 1.00 - 0.55 * eased, leftZ], [0.17, 0.60, 0.19], deadYaw, red, null, -1.20 * eased * fade);
+        appendBox(values, [rightX, y + 1.00 - 0.55 * eased, rightZ], [0.17, 0.60, 0.19], deadYaw, red, null, 1.20 * eased * fade);
+        appendBox(values, [leftLegX, y + 0.30 - 0.15 * eased, leftLegZ], [0.19, 0.58, 0.21], deadYaw, [0.24, 0.12, 0.15], null, -0.92 * eased);
+        appendBox(values, [rightLegX, y + 0.30 - 0.15 * eased, rightLegZ], [0.19, 0.58, 0.21], deadYaw, [0.24, 0.12, 0.15], null, -0.92 * eased);
+      } else if (elapsed <= 46) {
+        const particleAge = elapsed - 30;
+        const fade = Math.max(0.12, 1 - particleAge / 16);
+        for (let i = 0; i < 14; i++) {
+          const angle = hash01((player.id.length + 1) * 97 + i * 31) * Math.PI * 2;
+          const speed = 0.16 + hash01(i * 19 + player.id.length * 7) * 0.44;
+          const rise = hash01(i * 23 + player.id.length * 13) * 0.75;
+          const radius = speed * particleAge * 0.035;
+          const size = 0.045 * fade;
+          appendBox(values, [x + Math.cos(angle) * radius, y + 0.55 + rise + particleAge * 0.018, z + Math.sin(angle) * radius], [size, size, size], 0, [fade, fade, fade]);
+        }
+      }
+      return new Float32Array(values);
+    }
+
+    playerDeathStartTick.delete(player.id);
+    if (!currentFrame.thirdPerson) return new Float32Array(values);
+    const hurt = (player.hurtTicks || 0) > 0;
+    const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.28, 0.52, 0.76];
+    const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.86, 0.67, 0.51];
+    const pants: [number, number, number] = hurt ? [0.9, 0.12, 0.12] : [0.19, 0.28, 0.42];
+    const bodyYaw = -yaw;
+    const speed = Math.min(1, Math.hypot(player.vx || 0, player.vz || 0) * 2.4);
+    const gait = Math.sin(renderTick * 0.52 + x * 0.7 + z * 0.4) * 0.12 * speed;
+    const [leftArmX, leftArmZ] = rotateLocalOffset(x, z, -0.32, gait, bodyYaw);
+    const [rightArmX, rightArmZ] = rotateLocalOffset(x, z, 0.32, -gait, bodyYaw);
+    const [leftLegX, leftLegZ] = rotateLocalOffset(x, z, -0.13, -gait, bodyYaw);
+    const [rightLegX, rightLegZ] = rotateLocalOffset(x, z, 0.13, gait, bodyYaw);
+    appendBox(values, [x, y + 1.00, z], [0.48, 0.76, 0.30], bodyYaw, shirt);
+    const [headX, headZ] = rotateLocalOffset(x, z, 0, -0.035, bodyYaw);
+    appendBox(values, [headX, y + 1.55, headZ], [0.38, 0.38, 0.38], bodyYaw, skin);
+    appendBox(values, [leftArmX, y + 1.00, leftArmZ], [0.17, 0.60, 0.19], bodyYaw, shirt, null, gait * 0.55);
+    appendBox(values, [rightArmX, y + 1.00, rightArmZ], [0.17, 0.60, 0.19], bodyYaw, shirt, null, -gait * 0.55);
+    appendBox(values, [leftLegX, y + 0.30, leftLegZ], [0.19, 0.58, 0.21], bodyYaw, pants, null, -gait * 0.35);
+    appendBox(values, [rightLegX, y + 0.30, rightLegZ], [0.19, 0.58, 0.21], bodyYaw, pants, null, gait * 0.35);
+    if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
+      const [heldX, heldZ] = rotateLocalOffset(x, z, 0.30, -0.43, bodyYaw);
+      const held: [number, number, number] = [heldX, y + 1.06, heldZ];
+      if (player.heldItem <= 170) appendBox(values, held, [0.22, 0.22, 0.22], bodyYaw, [1, 1, 1], player.heldItem);
+      else appendBox(values, held, [0.10, 0.43, 0.10], bodyYaw, [0.70, 0.72, 0.76]);
+    }
+    return new Float32Array(values);
+  }
+
+  function uploadLocalPlayerGeometry(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): void {
+    if (!gpu) return;
+    const data = buildLocalPlayerVertices(entities, currentFrame);
+    gpu.localPlayerVertexCount = data.length / 9;
+    if (!data.length) return;
+    const bytes = data.byteLength;
+    if (!gpu.localPlayerBuffer || gpu.localPlayerBufferCapacity < bytes) {
+      const old = gpu.localPlayerBuffer;
+      let capacity = Math.max(4096, gpu.localPlayerBufferCapacity || 0);
+      while (capacity < bytes) capacity *= 2;
+      gpu.localPlayerBuffer = gpu.device.createBuffer({ size: capacity, usage: 0x20 | 0x08 }); // VERTEX | COPY_DST
+      gpu.localPlayerBufferCapacity = capacity;
+      old?.destroy?.();
+    }
+    gpu.device.queue.writeBuffer(gpu.localPlayerBuffer, 0, data);
+  }
+
   function buildShadowVertices(entities: VoxolithEntitySnapshot, currentFrame: VoxolithCameraFrame): Float32Array {
     const values: number[] = [];
     if (currentFrame.shadowsEnabled === false) return new Float32Array(values);
     const cam = currentFrame.cameraPosition;
-    for (const player of entities.players || []) {
+    for (const sourcePlayer of entities.players || []) {
+      const player = sourcePlayer.isLocal && currentFrame.localPlayerPosition
+        ? {
+            ...sourcePlayer,
+            x: currentFrame.localPlayerPosition[0],
+            y: currentFrame.localPlayerPosition[1],
+            z: currentFrame.localPlayerPosition[2],
+            yaw: Number.isFinite(currentFrame.localPlayerYaw) ? currentFrame.localPlayerYaw! : sourcePlayer.yaw,
+          }
+        : sourcePlayer;
       if (player.dead) continue;
       const dx = player.x - cam[0], dz = player.z - cam[2];
       if (dx * dx + dz * dz > 58 * 58) continue;
@@ -1768,13 +1875,15 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   }
 
   function voxelAmbientShade(blockX: number, blockY: number, blockZ: number, faceIndex: number): number {
-    // Lightweight voxel ambient occlusion around exposed faces. Four neighbouring samples per
-    // face keep the mesh build cheap while adding dark contact regions under ledges and at joins.
+    // Multi-scale voxel AO darkens seams and the underside of overhangs, making individual
+    // blocks read as solid volumes even in the lightweight WebGPU path. Only chunk-mesh builds
+    // pay for these samples; the per-frame renderer remains unchanged.
     const normal = FACE_DATA[faceIndex].d;
     const base: [number, number, number] = [blockX + normal[0], blockY + normal[1], blockZ + normal[2]];
     const tangentAxes = [0, 1, 2].filter((axis) => normal[axis] === 0);
     if (tangentAxes.length !== 2) return 1;
     let blocked = 0;
+    let blockedCorners = 0;
     const blocksLight = (id: number): boolean => id > 0 && !isWaterBlockId(id) && !isNonCubeVisualBlock(id);
     for (const axis of tangentAxes) {
       for (const sign of [-1, 1]) {
@@ -1783,9 +1892,19 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         if (blocksLight(getWorldBlock(sample[0], sample[1], sample[2]))) blocked++;
       }
     }
-    if (blocked >= 3) return 0.72;
-    if (blocked === 2) return 0.83;
-    if (blocked === 1) return 0.93;
+    const [axisA, axisB] = tangentAxes;
+    for (const signA of [-1, 1]) for (const signB of [-1, 1]) {
+      const sample = [base[0], base[1], base[2]];
+      sample[axisA] += signA;
+      sample[axisB] += signB;
+      if (blocksLight(getWorldBlock(sample[0], sample[1], sample[2]))) blockedCorners++;
+    }
+    if (blocked >= 3 || blockedCorners >= 4) return 0.56;
+    if (blocked >= 2 && blockedCorners >= 2) return 0.62;
+    if (blocked >= 2 || blockedCorners >= 3) return 0.70;
+    if (blocked >= 1 && blockedCorners >= 2) return 0.77;
+    if (blocked >= 1 || blockedCorners >= 2) return 0.86;
+    if (blockedCorners === 1) return 0.93;
     return 1;
   }
 
@@ -2256,6 +2375,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         pass.setVertexBuffer(0, gpu.sceneBuffer);
         pass.draw(gpu.sceneVertexCount, 1, 0, 0);
       }
+      // Keep the local third-person avatar out of the 30 Hz aggregate vertex stream. Its own
+      // tiny buffer is rebuilt with the same interpolated coordinates/yaw as the camera every RAF.
+      if (gpu.localPlayerBuffer && gpu.localPlayerVertexCount > 0) {
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bindGroup);
+        pass.setVertexBuffer(0, gpu.localPlayerBuffer);
+        pass.draw(gpu.localPlayerVertexCount, 1, 0, 0);
+      }
       // Clouds share the exact WebGPU depth buffer with blocks, so solid voxels occlude them.
       if (gpu.cloudBuffer && gpu.cloudVertexCount > 0) {
         pass.setVertexBuffer(0, gpu.cloudBuffer);
@@ -2493,6 +2620,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
           }
           // Viewmodel vertices are camera-relative in world space, so update them at the same
           // cadence as the camera matrix; only the much larger world/entity stream stays at 30 Hz.
+          uploadLocalPlayerGeometry(currentEntities, nextFrame);
           uploadShadowGeometry(currentEntities, nextFrame);
           uploadHandGeometry(currentEntities, nextFrame);
         }

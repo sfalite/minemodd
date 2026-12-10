@@ -89,6 +89,9 @@ export type VoxolithCameraFrame = {
   raining?: boolean;
   storm?: boolean;
   thirdPerson?: boolean;
+  /** Camera-frame-interpolated local player pose; prevents third-person avatar jitter. */
+  localPlayerPosition?: [number, number, number];
+  localPlayerYaw?: number;
   cameraForward?: [number, number, number];
   cameraRight?: [number, number, number];
   cameraUp?: [number, number, number];

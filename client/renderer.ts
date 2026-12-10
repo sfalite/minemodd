@@ -1,5 +1,6 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
+import { createBabylonViewport, type BabylonFrame, type BabylonGeometryData, type BabylonTerrainChunk, type BabylonWorldState } from './babylon-renderer.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
 import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, NormalPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
@@ -63,7 +64,8 @@ type FallingSandView = { x: number; y: number; z: number; progress: number; bloc
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; animalDeathEvents?: AnimalDeathView[]; criticalHitEvents?: CriticalHitView[]; fallingSand?: FallingSandView[]; chunkVersions: Record<string, number>; breakEvents?: BreakEventView[]; time: number };
 type LookAngles = { yaw: number; pitch: number; thirdPerson?: boolean };
-type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> | null; version: number; signature: string };
+type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhongMaterial> | null; version: number; signature: string };
+type RendererMode = 'threejs' | 'voxolith' | 'babylonjs';
 type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
 type Point = [number, number, number];
 type Color = [number, number, number];
@@ -678,6 +680,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   });
   // Cap internal render resolution adaptively; CSS resolution stays full-size.
   renderer.setPixelRatio(renderPixelRatioForTier(initialQualityTier, Math.max(1, window.innerWidth), Math.max(1, window.innerHeight)));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.04;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -690,6 +695,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   threeWebGpuCanvas.setAttribute('aria-hidden', 'true');
   threeWebGpuCanvas.style.cssText = 'position:fixed;inset:0;display:none;width:100vw;height:100vh;pointer-events:none;z-index:2;outline:none;';
   (canvas.parentElement || document.body).insertBefore(threeWebGpuCanvas, canvas);
+  const babylonViewport = createBabylonViewport(canvas);
+  // Babylon reuses Three.js's generated chunk attributes. Cache converted color attributes so
+  // an active Babylon renderer doesn't rebuild RGBA color buffers every display frame.
+  const babylonGeometryDataCache = new WeakMap<THREE.BufferGeometry, BabylonGeometryData>();
+  let rendererMode: RendererMode = 'threejs';
   let threeWebGpuRenderer: any = null;
   let threeWebGpuReady = false;
   let threeWebGpuInitStarted = false;
@@ -715,6 +725,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       baseCanvasOpacityState = baseOpacity;
     }
   };
+  function setRendererMode(mode: RendererMode): void {
+    rendererMode = mode;
+    // A dedicated WebGL2 context is initialized only when Babylon is explicitly selected.
+    // Switching modes never changes the player's selection automatically.
+    babylonViewport.setEnabled(mode === 'babylonjs');
+    setThreeWebGpuCanvasVisible(false, false);
+  }
+
+  function getBabylonStatus(): string { return babylonViewport.getStatus(); }
   // Real directional shadows are updated in small time/position batches below instead of
   // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
   renderer.shadowMap.enabled = activeQualityTier > 0;
@@ -801,6 +820,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       candidate.setSize(width, height, false);
       // WebGPURenderer initialization is asynchronous. Await it before using the shared scene.
       await candidate.init();
+      candidate.toneMapping = THREE.ACESFilmicToneMapping;
+      candidate.toneMappingExposure = 1.04;
       if (typeof candidate.compileAsync === 'function') await candidate.compileAsync(scene, camera);
       if (!threeWebGpuFallbackAllowed || isVoxolithPrimaryRenderer()) {
         candidate.dispose?.();
@@ -877,7 +898,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.shadow.camera.far = 95;
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.00018;
-  sun.shadow.normalBias = activeQualityTier === 0 ? 0.045 : activeQualityTier === 1 ? 0.022 : 0.014;
+  sun.shadow.normalBias = activeQualityTier === 0 ? 0.026 : activeQualityTier === 1 ? 0.014 : 0.009;
   sun.shadow.radius = activeQualityTier === 0 ? 1.5 : activeQualityTier === 1 ? 2.0 : 2.8;
   scene.add(sun, sun.target);
   let lastShadowUpdateBucket = -1;
@@ -1037,6 +1058,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const blockAtlasCanvas = createBlockAtlasCanvas();
   const flatBlockAtlasCanvas = createFlatColorCanvas(blockAtlasCanvas, 8, 22);
   setVoxolithTextureAtlas(blockAtlasCanvas);
+  babylonViewport.setTextureAtlas(blockAtlasCanvas);
   const blockAtlasTexture = new THREE.CanvasTexture(blockAtlasCanvas);
   const flatBlockAtlasTexture = new THREE.CanvasTexture(flatBlockAtlasCanvas);
   blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
@@ -1055,7 +1077,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   flatBlockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();
   const flatDropTextures = new Map<number, THREE.CanvasTexture>();
-  const blockMaterial = new THREE.MeshLambertMaterial({ map: blockAtlasTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide });
+  const blockMaterial = new THREE.MeshStandardMaterial({ map: blockAtlasTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.015 });
   // Held objects reuse the same actual 3D models as world drops (cubes, tools,
   // plants and faceted item meshes), rather than flattening non-block items into icon planes.
   // These are created lazily when a hotbar slot changes, then disposed on replacement.
@@ -1613,12 +1635,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     renderer.shadowMap.enabled = manualShadowsEnabled;
     sun.castShadow = manualShadowsEnabled;
     if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = manualShadowsEnabled;
-    const shadowSize = tier === 0 ? 256 : tier === 1 ? 512 : 1024;
+    const shadowSize = tier === 0 ? 384 : tier === 1 ? 768 : 1280;
     if (sun.shadow.mapSize.x !== shadowSize || sun.shadow.mapSize.y !== shadowSize) {
       sun.shadow.mapSize.set(shadowSize, shadowSize);
       sun.shadow.camera.updateProjectionMatrix();
     }
-    sun.shadow.normalBias = tier === 0 ? 0.035 : 0.018;
+    sun.shadow.normalBias = tier === 0 ? 0.026 : tier === 1 ? 0.014 : 0.009;
     sun.shadow.radius = tier === 0 ? 1.5 : tier === 1 ? 2.0 : 2.8;
     requestShadowRefresh();
     lastShadowUpdateBucket = -1;
@@ -3349,7 +3371,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       voxolithFrustumPlanes[offset + 2] = plane.normal.z;
       voxolithFrustumPlanes[offset + 3] = plane.constant;
     }
-    if (voxolithBridgeStatus.available || snapshotConsumerReady) {
+    if (voxolithBridgeStatus.available || snapshotConsumerReady || rendererMode === 'babylonjs') {
       // Convert Moddcraft's phase (0 noon, .25 sunset, .5 midnight, .75 sunrise) to
       // Voxolith's expected timeOfDay convention before calculating the sun/moon arc.
       // This keeps sky, celestial direction and surface lighting in the same phase.
@@ -3410,6 +3432,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         raining,
         storm,
         thirdPerson,
+        localPlayerPosition: [visualX, visualY, visualZ],
+        localPlayerYaw: yaw,
         cameraForward: [voxolithCameraForward.x, voxolithCameraForward.y, voxolithCameraForward.z],
         cameraRight: [voxolithCameraRight.x, voxolithCameraRight.y, voxolithCameraRight.z],
         cameraUp: [voxolithCameraUp.x, voxolithCameraUp.y, voxolithCameraUp.z],
@@ -3418,6 +3442,76 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         handHurt: localHurt,
       };
       setVoxolithCameraFrame(voxolithFrame);
+      if (rendererMode === 'babylonjs') {
+        babylonViewport.setFrame(voxolithFrame as unknown as BabylonFrame);
+        const babylonChunks: BabylonTerrainChunk[] = [];
+        const centerCx = Math.floor(visualX / CHUNK), centerCz = Math.floor(visualZ / CHUNK);
+        const babylonChunkRadius = activeQualityTier === 0 ? 3 : activeQualityTier === 1 ? 5 : 7;
+        const geometryData = (geometry: THREE.BufferGeometry | null | undefined): BabylonGeometryData | null => {
+          if (!geometry) return null;
+          const cached = babylonGeometryDataCache.get(geometry);
+          if (cached) return cached;
+          const position = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+          const normal = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+          const uv = geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
+          const color = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+          if (!position || !normal || !uv || position.count < 3) return null;
+          let colors: Float32Array | undefined;
+          if (color) {
+            // Babylon's VertexData.color stream uses RGBA (4 floats/vertex), while the
+            // game's Three.js chunk meshes store RGB (3 floats/vertex). Expand it explicitly
+            // so texture tinting and shadow receiving don't get a misaligned color stream.
+            const source = color.array as ArrayLike<number>;
+            const itemSize = color.itemSize || 3;
+            colors = new Float32Array(color.count * 4);
+            for (let i = 0; i < color.count; i++) {
+              colors[i * 4] = source[i * itemSize] ?? 1;
+              colors[i * 4 + 1] = source[i * itemSize + 1] ?? 1;
+              colors[i * 4 + 2] = source[i * itemSize + 2] ?? 1;
+              colors[i * 4 + 3] = itemSize > 3 ? (source[i * itemSize + 3] ?? 1) : 1;
+            }
+          }
+          const data: BabylonGeometryData = {
+            positions: position.array as Float32Array,
+            normals: normal.array as Float32Array,
+            uvs: uv.array as Float32Array,
+            colors,
+          };
+          babylonGeometryDataCache.set(geometry, data);
+          return data;
+        };
+        for (const [key, entry] of chunks) {
+          const comma = key.indexOf(',');
+          if (comma < 0) continue;
+          const cx = Number(key.slice(0, comma));
+          const cz = Number(key.slice(comma + 1));
+          if (!Number.isFinite(cx) || !Number.isFinite(cz) || Math.abs(cx - centerCx) > babylonChunkRadius || Math.abs(cz - centerCz) > babylonChunkRadius) continue;
+          const dx = (cx + 0.5) * CHUNK - visualX;
+          const dz = (cz + 0.5) * CHUNK - visualZ;
+          const solidGeometry = entry.mesh?.geometry || null;
+          const waterGeometry = entry.waterMesh?.geometry || null;
+          const signature = `${entry.version}:${entry.signature}:${solidGeometry?.uuid || '-'}:${waterGeometry?.uuid || '-'}`;
+          babylonChunks.push({
+            key, signature, distanceSq: dx * dx + dz * dz,
+            solid: geometryData(solidGeometry), water: geometryData(waterGeometry),
+          });
+        }
+        babylonViewport.syncTerrain(babylonChunks);
+        const babylonWorld: BabylonWorldState = {
+          players: Object.fromEntries(Object.entries(state.players).map(([id, player]) => [id, {
+            x: player.x, y: player.y, z: player.z, yaw: player.yaw, health: player.health,
+            dead: !!player.dead, vx: player.vx, vz: player.vz, move: player.move,
+            grounded: player.grounded, slots: player.slots, counts: player.counts, selected: player.selected,
+          }])),
+          animals: (state.animals || []).map((animal) => ({
+            id: animal.id, kind: animal.kind, x: animal.x, y: animal.y, z: animal.z, yaw: animal.yaw,
+            dirX: animal.dirX, dirZ: animal.dirZ, speed: animal.speed, hurtTicks: animal.hurtTicks,
+          })),
+          drops: (state.drops || []).map((drop) => ({ id: drop.id, item: drop.item, x: drop.x, y: drop.y, z: drop.z, age: drop.age, count: drop.count })),
+          time: state.time,
+        };
+        babylonViewport.syncWorld(babylonWorld, localPlayerId, thirdPerson, [visualX, visualY, visualZ], yaw);
+      }
       // setVoxolithCameraFrame() renders synchronously. Re-check AFTER it: if the fresh GPU
       // submission failed, restore WebGL's opaque sky and block writes in this very frame.
       const nowPrimary = isVoxolithPrimaryRenderer();
@@ -3429,6 +3523,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         cloudRoot.visible = !voxolithFullScenePrimary;
       }
     }
+    if (rendererMode === 'babylonjs') {
+      const babylonReady = babylonViewport.isReady();
+      setThreeWebGpuCanvasVisible(false, babylonReady);
+      if (!babylonReady) renderAdaptiveFallbackFrame(dt);
+      return;
+    }
+
     const voxolithOwnsFrame = voxolithFullScenePrimary || isVoxolithPrimaryRenderer();
     if (voxolithOwnsFrame) {
       // Voxolith owns the foreground canvas after validated promotion. Never draw a second
@@ -3522,6 +3623,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     disposeLocalNavigation();
     composer.dispose();
     try { threeWebGpuRenderer?.dispose?.(); } catch { /* best-effort cleanup */ }
+    babylonViewport.dispose();
     threeWebGpuRenderer = null;
     threeWebGpuReady = false;
     setThreeWebGpuCanvasVisible(false);
@@ -3583,6 +3685,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
     // Keep the WebGPU/Voxolith compatibility renderer on the exact same manual settings.
     // The bridge stores these values before a match starts and replays them if the host initializes later.
+    babylonViewport.setGraphicsSettings({
+      qualityTier: activeQualityTier,
+      resolutionScale: manualResolutionScale,
+      shadows: manualShadowsEnabled,
+      reflections: manualReflectionsEnabled,
+      textures: manualTexturesEnabled,
+      postProcessing: manualPostProcessingEnabled,
+    });
     setVoxolithGraphicsSettings({
       qualityTier: activeQualityTier,
       resolutionScale: manualResolutionScale,
@@ -3601,5 +3711,5 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     handAction = active;
   }
 
-  return { draw, destroy, setHandAction, setThreeWebGPUFallbackAllowed, setGraphicsSettings };
+  return { draw, destroy, setHandAction, setThreeWebGPUFallbackAllowed, setGraphicsSettings, setRendererMode, getBabylonStatus };
 }

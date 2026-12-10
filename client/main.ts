@@ -307,23 +307,34 @@ function restoreSavedGraphicsSettings(): void {
     if (typeof saved.shadows === 'boolean') shadowsControl.checked = saved.shadows;
     if (typeof saved.reflections === 'boolean') reflectionsControl.checked = saved.reflections;
     if (typeof saved.postProcessing === 'boolean') postFxControl.checked = saved.postProcessing;
-    if (saved.renderer === 'threejs' || saved.renderer === 'voxolith') rendererControl.value = saved.renderer;
+    if (saved.renderer === 'threejs' || saved.renderer === 'voxolith' || saved.renderer === 'babylonjs') rendererControl.value = saved.renderer;
   } catch { /* Browser storage may be unavailable; use the visible default Settings. */ }
 }
-let appliedRendererPreference: 'threejs' | 'voxolith' = 'threejs';
+type RendererPreference = 'threejs' | 'voxolith' | 'babylonjs';
+let appliedRendererPreference: RendererPreference = 'threejs';
 function applyRendererPreference(force = false): void {
-  const selected = rendererControl.value === 'voxolith' ? 'voxolith' : 'threejs';
+  const selected: RendererPreference = rendererControl.value === 'voxolith'
+    ? 'voxolith' : rendererControl.value === 'babylonjs' ? 'babylonjs' : 'threejs';
   const changed = selected !== appliedRendererPreference;
-  appliedRendererPreference = selected;
-  renderer.setThreeWebGPUFallbackAllowed(false);
+  if (changed || force) {
+    appliedRendererPreference = selected;
+    renderer.setRendererMode(selected);
+    renderer.setThreeWebGPUFallbackAllowed(false);
+    if (selected !== 'voxolith') setVoxolithEnabled(false);
+    else setVoxolithEnabled(true);
+  }
   webGpuTerrainRequested = selected === 'voxolith';
   if (selected === 'voxolith') {
     webGpuStatusPanel.style.display = 'block';
+    webGpuRetryButton.style.display = 'block';
     setWebGpuStatusText('Voxolith WebGPU selected in Settings. Three.js remains available if WebGPU fails validation.');
-    if (changed || force) setVoxolithEnabled(true);
+  } else if (selected === 'babylonjs') {
+    webGpuStatusPanel.style.display = 'block';
+    webGpuRetryButton.style.display = 'none';
+    setWebGpuStatusText(`Babylon.js experimental renderer\n${renderer.getBabylonStatus()}\nIf initialization fails, Three.js remains visible as a fallback.`);
   } else {
     webGpuStatusPanel.style.display = 'none';
-    if (changed || force) setVoxolithEnabled(false);
+    webGpuRetryButton.style.display = 'block';
   }
 }
 function applyManualGraphicsSettings(save = true): void {
@@ -695,9 +706,13 @@ game.onFrame(({ state }) => {
     profilerFrames = 0;
     lastProfilerSampleAt = receivedAt;
   }
-  if (webGpuTerrainRequested && receivedAt - webGpuStatusUpdatedAt > 750) {
+  if ((webGpuTerrainRequested || rendererControl.value === 'babylonjs') && receivedAt - webGpuStatusUpdatedAt > 750) {
     webGpuStatusUpdatedAt = receivedAt;
-    setWebGpuStatusText(`Experimental WebGPU/Voxolith mode\n${getVoxolithHostStatus()}\nWebGL stays visible until the WebGPU frame and all visible terrain chunks are validated. Use the button to retry or select Voxolith in Settings.`);
+    if (rendererControl.value === 'babylonjs') {
+      setWebGpuStatusText(`Babylon.js experimental renderer\n${renderer.getBabylonStatus()}\nIf initialization fails, Three.js remains visible as a fallback.`);
+    } else {
+      setWebGpuStatusText(`Experimental WebGPU/Voxolith mode\n${getVoxolithHostStatus()}\nWebGL stays visible until the WebGPU frame and all visible terrain chunks are validated. Use the button to retry or select Voxolith in Settings.`);
+    }
   }
   const jumpSerial = Number(local.jumpSerial) || 0;
   if (lastSeenJumpSerial < 0) lastSeenJumpSerial = jumpSerial;
