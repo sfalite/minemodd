@@ -1393,19 +1393,35 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const globalIrradianceProbe = new THREE.LightProbe();
   globalIrradianceProbe.name = 'Moddcraft Dynamic Diffuse Irradiance Probe';
   scene.add(globalIrradianceProbe);
+  // LightProbe spherical-harmonic coefficients are Vector3 values (x/y/z), not Color
+  // values (r/g/b). Never pass a THREE.Color directly to Vector3.copy/lerp/add/sub:
+  // that reads undefined components and produces NaNs that can black out every PBR block.
+  // Reuse these vectors each frame to avoid creating per-frame garbage.
+  const shZenith = new THREE.Vector3();
+  const shHorizon = new THREE.Vector3();
+  const shGroundBounce = new THREE.Vector3();
   const updateGlobalIrradianceProbe = (zenith: THREE.Color, horizon: THREE.Color, daylight: number, raining: boolean): void => {
     const coefficients = globalIrradianceProbe.sh.coefficients;
     const groundBounce = new THREE.Color(0x514634).lerp(new THREE.Color(0x526f43), Math.max(0, Math.min(1, daylight * 0.56)));
     if (raining) groundBounce.lerp(new THREE.Color(0x394858), 0.24);
-    coefficients[0].copy(zenith).lerp(horizon, 0.46).add(groundBounce).multiplyScalar(0.18);
-    coefficients[1].copy(zenith).sub(groundBounce).multiplyScalar(0.12);
-    coefficients[2].copy(horizon).sub(groundBounce).multiplyScalar(0.095);
-    coefficients[3].copy(zenith).sub(horizon).multiplyScalar(0.085);
+    shZenith.set(zenith.r, zenith.g, zenith.b);
+    shHorizon.set(horizon.r, horizon.g, horizon.b);
+    shGroundBounce.set(groundBounce.r, groundBounce.g, groundBounce.b);
+    coefficients[0].copy(shZenith).lerp(shHorizon, 0.46).add(shGroundBounce).multiplyScalar(0.18);
+    coefficients[1].copy(shZenith).sub(shGroundBounce).multiplyScalar(0.12);
+    coefficients[2].copy(shHorizon).sub(shGroundBounce).multiplyScalar(0.095);
+    coefficients[3].copy(shZenith).sub(shHorizon).multiplyScalar(0.085);
     coefficients[4].set(0, 0, 0);
     coefficients[5].set(0, 0, 0);
-    coefficients[6].copy(groundBounce).sub(horizon).multiplyScalar(0.035);
+    coefficients[6].copy(shGroundBounce).sub(shHorizon).multiplyScalar(0.035);
     coefficients[7].set(0, 0, 0);
     coefficients[8].set(0, 0, 0);
+    // Defensive invariant: one bad color must never permanently poison the world's SH lighting.
+    for (const coefficient of coefficients) {
+      if (!Number.isFinite(coefficient.x) || !Number.isFinite(coefficient.y) || !Number.isFinite(coefficient.z)) {
+        coefficient.set(0, 0, 0);
+      }
+    }
     globalIrradianceProbe.intensity = manualGlobalIlluminationEnabled
       ? [0.13, 0.20, 0.28, 0.36, 0.42][activeQualityTier] * (raining ? 0.84 : 1.0)
       : 0;
