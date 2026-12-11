@@ -292,10 +292,9 @@ const postFxControl = document.getElementById('graphics-postfx') as HTMLInputEle
 const texturesControl = document.getElementById('graphics-textures') as HTMLInputElement;
 const globalIlluminationControl = document.getElementById('graphics-gi') as HTMLInputElement;
 const volumetricCloudsControl = document.getElementById('graphics-volumetric-clouds') as HTMLInputElement;
-// Start this graphics-stack revision with the stable Three.js/WebGL renderer. Previous builds
-// could persist experimental Voxolith/WebGPU selections that are unrelated to the new Three.js
-// shader pipeline and could leave a black canvas after an upgrade. User choices are saved anew.
-const GRAPHICS_STORAGE_KEY = 'moddcraft.graphics-settings.v3';
+// ALPHA.106 keeps renderer recovery preferences after a black-world regression. Do not reuse v1-v3
+// storage: those builds could restore Voxolith/Ultra options and hide the known-good WebGL scene.
+const GRAPHICS_STORAGE_KEY = 'moddcraft.graphics-settings.v4';
 function restoreSavedGraphicsSettings(): void {
   try {
     const raw = localStorage.getItem(GRAPHICS_STORAGE_KEY);
@@ -314,11 +313,12 @@ function restoreSavedGraphicsSettings(): void {
     if (typeof saved.postProcessing === 'boolean') postFxControl.checked = saved.postProcessing;
     if (typeof saved.globalIllumination === 'boolean') globalIlluminationControl.checked = saved.globalIllumination;
     if (typeof saved.volumetricClouds === 'boolean') volumetricCloudsControl.checked = saved.volumetricClouds;
-    if (saved.renderer === 'threejs' || saved.renderer === 'threejs-webgpu' || saved.renderer === 'voxolith') rendererControl.value = saved.renderer;
+    // Renderer mode is intentionally not restored. Every new page load starts on WebGL;
+    // experimental renderers must be selected manually for this session.
   } catch { /* Browser storage may be unavailable; use the visible default Settings. */ }
 }
 type RendererPreference = 'threejs' | 'threejs-webgpu' | 'voxolith';
-let appliedRendererPreference: RendererPreference = 'threejs';
+let appliedRendererPreference: RendererPreference | null = null;
 function applyRendererPreference(force = false): void {
   const selected: RendererPreference = rendererControl.value === 'voxolith' ? 'voxolith' : rendererControl.value === 'threejs-webgpu' ? 'threejs-webgpu' : 'threejs';
   const changed = selected !== appliedRendererPreference;
@@ -351,11 +351,14 @@ function applyManualGraphicsSettings(save = true): void {
   applyRendererPreference();
   if (save) {
     try {
-      localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures, globalIllumination, volumetricClouds, renderer: rendererControl.value }));
+      localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures, globalIllumination, volumetricClouds }));
     } catch { /* Settings still apply for this session when storage is blocked. */ }
   }
 }
 restoreSavedGraphicsSettings();
+// Force the stable path even if a stale v3 key or previous UI state exists. Graphics quality
+// settings may be restored from v4, but renderer selection is never persisted.
+rendererControl.value = 'threejs';
 // Do not auto-select experimental WebGPU from a URL flag. Three.js/WebGL remains the safe
 // initial renderer; alternative renderers must be selected explicitly in Settings.
 function closeSettings(): void { settingsPanel.classList.add('hidden'); settingsToggle.classList.remove('active'); settingsToggle.setAttribute('aria-expanded', 'false'); }

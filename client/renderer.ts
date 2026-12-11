@@ -871,7 +871,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let manualTexturesEnabled = true;
   let manualResolutionScale = 1.0;
   let manualReflectionsEnabled = true;
-  let manualPostProcessingEnabled = true;
+  let manualPostProcessingEnabled = false; // Recovery default: render the base scene directly until post-FX are manually enabled.
   let manualGlobalIlluminationEnabled = false;
   let manualVolumetricCloudsEnabled = true;
   const lowPowerDevice = false;
@@ -1731,8 +1731,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const blockMaterial = new THREE.MeshStandardMaterial({ map: blockAtlasTexture, normalMap: blockNormalTexture, roughnessMap: blockRoughnessTexture, metalnessMap: blockMetalnessTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide, roughness: 1.0, metalness: 0.02 });
   blockMaterial.normalScale.set(0.12, 0.12);
   blockMaterial.envMapIntensity = 0.9;
-  // Keep foliage alive with a very small vertex-only breeze. Atlas IDs target leaf, flower,
-  // and grass tiles only, so stone, wood, terrain and player meshes remain rigid.
+  // Keep the rich PBR block shader and add a tiny vertex-only breeze to foliage atlas tiles.
+  // The shader modifies only leaf/flower/grass tiles, leaving stone, wood and terrain rigid.
+  // This remains part of the existing shared material pipeline; PBR normal/roughness maps,
+  // atlas color and per-vertex lighting are preserved.
   const foliageWindUniform = new THREE.Uniform(0);
   blockMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uModdcraftFoliageWind = foliageWindUniform;
@@ -3716,6 +3718,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       catch (error) { advancedComposerFailed = true; console.warn('Moddcraft: Ultra SSR pipeline failed; using the stable Three.js post-processing chain.', error); }
     }
     if (!manualPostProcessingEnabled || composerFailed || activeQualityTier === 0) {
+      if (rendererMode === 'threejs') {
+        scene.background = skyColor;
+        renderer.setClearColor(skyColor, 1);
+        blockMaterial.colorWrite = true;
+        if (canvas.style.opacity !== '1') canvas.style.opacity = '1';
+      }
       renderer.render(scene, camera);
       return;
     }
@@ -3724,12 +3732,27 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     } catch (error) {
       composerFailed = true;
       console.warn('Moddcraft: adaptive post-processing failed; drawing the Three.js scene directly.', error);
+      if (rendererMode === 'threejs') {
+        scene.background = skyColor;
+        renderer.setClearColor(skyColor, 1);
+        blockMaterial.colorWrite = true;
+        if (canvas.style.opacity !== '1') canvas.style.opacity = '1';
+      }
       renderer.render(scene, camera);
     }
   }
 
   function draw(state: RenderState, localPlayerId: string, localLook?: LookAngles) {
     resize();
+    // Recovery guard: in stable Three.js/WebGL mode, stale overlay state must never cover or
+    // turn transparent the main canvas. Experimental renderers only take over after manual selection.
+    if (rendererMode === 'threejs') {
+      setThreeWebGpuCanvasVisible(false, false);
+      if (canvas.style.display === 'none') canvas.style.display = 'block';
+      if (canvas.style.opacity !== '1') canvas.style.opacity = '1';
+      const staleVoxolithCanvas = document.getElementById('moddcraft-webgpu-terrain') as HTMLCanvasElement | null;
+      if (staleVoxolithCanvas && staleVoxolithCanvas.style.display !== 'none') staleVoxolithCanvas.style.display = 'none';
+    }
     if (!state?.players || !Number.isFinite(state.worldSeed)) return;
     const self = state.players[localPlayerId];
     if (!self) return;
