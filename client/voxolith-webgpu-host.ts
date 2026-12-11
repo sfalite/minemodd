@@ -951,7 +951,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const flatContext = flatCanvas.getContext('2d', { willReadFrequently: true });
       if (flatContext) {
         flatContext.imageSmoothingEnabled = true;
-        const tileWidth = width / 8, tileHeight = height / 22;
+        const tileWidth = width / 8, tileHeight = height / 23;
         // Read only the derived local canvas once to build an opaque representative color for
         // each tile. Transparent source pixels are filled from the average visible tile color.
         // The original atlas stays untouched and is still used for detailed rendering.
@@ -1794,7 +1794,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   }
 
   function atlasUvForFace(tileId: number, point: readonly number[], faceIndex: number): [number, number] {
-    const columns = 8, rows = 22, tileSize = 64, inset = 1;
+    const columns = 8, rows = 23, tileSize = 64, inset = 1;
     let localU: number, localV: number;
     if (faceIndex === 2 || faceIndex === 3) { localU = point[0]; localV = point[2]; }
     else if (faceIndex === 0 || faceIndex === 1) { localU = point[2]; localV = 1 - point[1]; }
@@ -1834,7 +1834,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   function appendSolidPlantBladeGpu(values: number[], points: readonly (readonly [number, number, number])[], tileId: number, tint: readonly [number, number, number]): void {
     // Opaque atlas-backed blade: the tile is fully opaque, so the silhouette comes from geometry,
     // not transparent pixels across a whole square sprite.
-    const columns = 8, rows = 22, tileSize = 64, inset = 1;
+    const columns = 8, rows = 23, tileSize = 64, inset = 1;
     const col = tileId % columns, row = Math.floor(tileId / columns);
     const u0 = (col * tileSize + inset) / (columns * tileSize);
     const u1 = ((col + 1) * tileSize - inset) / (columns * tileSize);

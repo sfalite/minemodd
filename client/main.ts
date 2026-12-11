@@ -17,7 +17,7 @@ type PlayerView = {
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; breakEvents?: BreakEventView[]; time: number };
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -27,6 +27,10 @@ const mainMenu = document.getElementById('main-menu') as HTMLElement;
 const attackCooldownElement = document.getElementById('attack-cooldown') as HTMLDivElement;
 const attackCooldownFill = document.getElementById('attack-cooldown-fill') as HTMLDivElement;
 const attackCooldownSword = document.querySelector<SVGSVGElement>('#attack-cooldown-sword')!;
+const underwaterOverlay = document.createElement('div');
+underwaterOverlay.id = 'underwater-vision-overlay';
+underwaterOverlay.style.cssText = 'position:fixed;inset:0;z-index:80000;pointer-events:none;background:linear-gradient(180deg,rgba(2,35,91,.72),rgba(0,48,118,.54) 45%,rgba(0,20,65,.78));opacity:0;transition:opacity 120ms linear;mix-blend-mode:multiply;';
+document.body.appendChild(underwaterOverlay);
 const ATTACK_COOLDOWN_DISPLAY_TICKS = 12;
 // Use the exact procedural dirt tile that also feeds the world atlas, rather than a separate lookalike texture.
 try {
@@ -742,6 +746,7 @@ game.onFrame(({ state }) => {
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];
   if (!local) return;
+  underwaterOverlay.style.opacity = local.air !== undefined && local.air < 300 ? String(Math.min(0.78, 0.30 + (300 - local.air) / 300 * 0.48)) : '0';
   const attackCooldown = Math.max(0, Math.min(ATTACK_COOLDOWN_DISPLAY_TICKS, Math.trunc(Number(local.attackCooldown) || 0)));
   const cooldownProgress = 1 - attackCooldown / ATTACK_COOLDOWN_DISPLAY_TICKS;
   attackCooldownElement.classList.toggle('active', attackCooldown > 0 && !local.dead && local.health > 0);

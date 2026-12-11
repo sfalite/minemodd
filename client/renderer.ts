@@ -55,7 +55,7 @@ type PlayerView = {
   slots?: number[]; counts?: number[]; selected?: number; hunger?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type AnimalDeathView = { eventId: number; animalId: number; kind: AnimalView['kind']; x: number; y: number; z: number; yaw: number; time: number };
 type CriticalHitView = { eventId: number; x: number; y: number; z: number; time: number };
 type FallingSandView = { x: number; y: number; z: number; progress: number; block?: number };
@@ -73,6 +73,7 @@ type Avatar = {
   leftArm: THREE.Mesh; rightArm: THREE.Mesh; leftLeg: THREE.Mesh; rightLeg: THREE.Mesh; walkPhase: number; baseColors: number[];
   lastTarget: THREE.Vector3; visualOffset: THREE.Vector3; hasTarget: boolean; lastNotice: string;
   heldRoot: THREE.Group; heldObject: THREE.Group | null; heldItemId: number;
+  nameSprite: THREE.Sprite; nameTexture: THREE.CanvasTexture; nameText: string; head: THREE.Mesh; punchTimer: number; lastAttackCooldown: number;
   deathStartedAt: number; deathWasDead: boolean; deathSequenceActive: boolean; deathEffectSpawned: boolean;
   deathOrigin: THREE.Vector3; deathDirection: number; deathYaw: number;
 };
@@ -151,6 +152,7 @@ const BLOCK_COLORS: Record<number, Color> = {
   166: [0.38,0.49,0.35], 167: [0.46,0.49,0.51],
   168: [0.88, 0.85, 0.80], 169: [0.67, 0.37, 0.23], 170: [0.56, 0.82, 0.94],
   171: [0.76, 0.80, 0.82], 172: [0.72, 0.63, 0.42], 173: [0.32, 0.61, 0.24],
+  177: [0.31, 0.36, 0.22], 178: [0.34, 0.38, 0.43], 182: [0.30, 0.44, 0.22], 179: [0.47, 0.28, 0.15], 180: [0.79, 0.72, 0.58], 181: [0.24, 0.32, 0.70],
 };
 
 const FACE_NORMALS: Point[] = [
@@ -180,7 +182,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 }
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 22;
+const ATLAS_ROWS = 23;
 const ATLAS_TILE_SIZE = 64;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
@@ -834,7 +836,7 @@ function createAvatar(id: string): Avatar {
     return mesh;
   };
   addPart(new THREE.BoxGeometry(0.48, 0.78, 0.30), shirt, 0, 1.03, 0);
-  addPart(new THREE.BoxGeometry(0.40, 0.40, 0.40), skin, 0, 1.64, 0);
+  const head = addPart(new THREE.BoxGeometry(0.40, 0.40, 0.40), skin, 0, 1.64, 0);
   const leftArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, -0.325, 1.04, 0);
   const rightArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, 0.325, 1.04, 0);
   const leftLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, -0.135, 0.31, 0);
@@ -843,8 +845,19 @@ function createAvatar(id: string): Avatar {
   heldRoot.position.set(0.39, 0.83, -0.17);
   heldRoot.rotation.set(0.15, 0.18, -0.2);
   root.add(heldRoot);
+  const nameCanvas = document.createElement('canvas'); nameCanvas.width = 512; nameCanvas.height = 96;
+  const nameContext = nameCanvas.getContext('2d')!;
+  nameContext.clearRect(0, 0, 512, 96); nameContext.fillStyle = 'rgba(10,15,20,0.72)';
+  nameContext.beginPath(); nameContext.roundRect(10, 10, 492, 76, 18); nameContext.fill();
+  nameContext.font = 'bold 42px system-ui, sans-serif'; nameContext.textAlign = 'center'; nameContext.textBaseline = 'middle';
+  nameContext.fillStyle = '#ffffff'; nameContext.strokeStyle = 'rgba(0,0,0,.85)'; nameContext.lineWidth = 4;
+  nameContext.strokeText(id.slice(0, 20), 256, 49, 460); nameContext.fillText(id.slice(0, 20), 256, 49, 460);
+  const nameTexture = new THREE.CanvasTexture(nameCanvas); nameTexture.colorSpace = THREE.SRGBColorSpace;
+  const nameMaterial = new THREE.SpriteMaterial({ map: nameTexture, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: true });
+  const nameSprite = new THREE.Sprite(nameMaterial); nameSprite.position.set(0, 2.35, 0); nameSprite.scale.set(1.55, 0.30, 1); root.add(nameSprite);
+  materials.push(nameMaterial);
   return {
-    root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, walkPhase: 0,
+    root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, head, nameSprite, nameTexture, nameText: id, punchTimer: 0, lastAttackCooldown: 0, walkPhase: 0,
     baseColors: [shirt.color.getHex(), skin.color.getHex(), pants.color.getHex()],
     lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false, lastNotice: '',
     heldRoot, heldObject: null, heldItemId: 0,
@@ -1472,10 +1485,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     shZenith.set(zenith.r, zenith.g, zenith.b);
     shHorizon.set(horizon.r, horizon.g, horizon.b);
     shGroundBounce.set(groundBounce.r, groundBounce.g, groundBounce.b);
-    coefficients[0].copy(shZenith).lerp(shHorizon, 0.46).add(shGroundBounce).multiplyScalar(0.18);
-    coefficients[1].copy(shZenith).sub(shGroundBounce).multiplyScalar(0.12);
-    coefficients[2].copy(shHorizon).sub(shGroundBounce).multiplyScalar(0.095);
-    coefficients[3].copy(shZenith).sub(shHorizon).multiplyScalar(0.085);
+    coefficients[0].copy(shZenith).lerp(shHorizon, 0.46).add(shGroundBounce).multiplyScalar(0.28);
+    coefficients[1].copy(shZenith).sub(shGroundBounce).multiplyScalar(0.16);
+    coefficients[2].copy(shHorizon).sub(shGroundBounce).multiplyScalar(0.14);
+    coefficients[3].copy(shZenith).sub(shHorizon).multiplyScalar(0.12);
     coefficients[4].set(0, 0, 0);
     coefficients[5].set(0, 0, 0);
     coefficients[6].copy(shGroundBounce).sub(shHorizon).multiplyScalar(0.035);
@@ -1488,8 +1501,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
     }
     globalIrradianceProbe.intensity = manualGlobalIlluminationEnabled
-      ? [0.13, 0.20, 0.28, 0.36, 0.42][activeQualityTier] * (raining ? 0.84 : 1.0)
+      ? [0.32, 0.44, 0.58, 0.72, 0.82][activeQualityTier] * (raining ? 0.90 : 1.0)
       : 0;
+    // The indirect diffuse fill is intentionally visible when the checkbox is toggled.
+    hemisphere.intensity = manualGlobalIlluminationEnabled ? 1.48 : 1.08;
   };
   const sun = new THREE.DirectionalLight(0xfff0d2, 1.6);
   sun.position.set(0, 34, -26);
@@ -3515,6 +3530,26 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.12, 0.19, 0.36, 0xd6c18f, 0.23, 0.48, 0.08);
       addPart(0.08, 0.20, 0.07, 0xd17d28, -0.10, 0.14, -0.07);
       addPart(0.08, 0.20, 0.07, 0xd17d28, 0.10, 0.14, 0.18);
+    } else if (kind === 'bear') {
+      addPart(0.92, 0.95, 1.10, 0x62452f, 0, 0.92, 0.03);
+      addPart(0.56, 0.56, 0.55, 0x76553a, 0, 1.45, -0.50);
+      addPart(0.34, 0.25, 0.30, 0x34251c, 0, 1.30, -0.82);
+      addPart(0.15, 0.15, 0.13, 0x241a14, -0.17, 1.53, -0.73);
+      addPart(0.15, 0.15, 0.13, 0x241a14, 0.17, 1.53, -0.73);
+      addPart(0.17, 0.18, 0.14, 0x62452f, -0.22, 1.82, -0.49);
+      addPart(0.17, 0.18, 0.14, 0x62452f, 0.22, 1.82, -0.49);
+      legsFor(0x493322, 0.48, 0.22, -0.37, 0.37);
+    } else if (kind === 'owl') {
+      addPart(0.48, 0.53, 0.45, 0x8a6747, 0, 0.48, 0.03);
+      addPart(0.42, 0.39, 0.39, 0xa1815d, 0, 0.80, -0.12);
+      addPart(0.16, 0.16, 0.08, 0xf1e4b9, -0.12, 0.83, -0.34);
+      addPart(0.16, 0.16, 0.08, 0xf1e4b9, 0.12, 0.83, -0.34);
+      addPart(0.07, 0.07, 0.05, 0x202020, -0.12, 0.83, -0.40);
+      addPart(0.07, 0.07, 0.05, 0x202020, 0.12, 0.83, -0.40);
+      addPart(0.11, 0.12, 0.12, 0xc99a38, 0, 0.69, -0.36);
+      addPart(0.12, 0.26, 0.36, 0x76553a, -0.26, 0.48, 0.06);
+      addPart(0.12, 0.26, 0.36, 0x76553a, 0.26, 0.48, 0.06);
+      legsFor(0x60462f, 0.20, 0.09, -0.13, 0.16);
     } else if (kind === 'turtle') {
       addPart(0.62, 0.18, 0.72, 0x6c9a56, 0, 0.27, 0.04);
       addPart(0.61, 0.28, 0.65, 0x496b38, 0, 0.43, 0.05);
@@ -3713,6 +3748,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       if (id in players && (id !== localPlayerId || showLocal) && !(id === localPlayerId && players[id]?.dead)) continue;
       scene.remove(avatar.root);
       for (const material of avatar.materials) material.dispose();
+      avatar.nameTexture.dispose();
       for (const geometry of avatar.geometries) geometry.dispose();
       avatars.delete(id);
     }
@@ -3738,6 +3774,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       avatar.root.visible = true;
       avatar.root.scale.set(1, p.crouching ? 0.82 : 1, 1);
       avatar.root.position.copy(target);
+      if (p.name && p.name !== avatar.nameText) {
+        const nameCanvas = avatar.nameTexture.image as HTMLCanvasElement; const ctx = nameCanvas.getContext('2d');
+        if (ctx) { ctx.clearRect(0, 0, nameCanvas.width, nameCanvas.height); ctx.fillStyle = 'rgba(10,15,20,0.72)'; ctx.beginPath(); ctx.roundRect(10, 10, 492, 76, 18); ctx.fill(); ctx.font = 'bold 42px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineWidth = 4; ctx.strokeText(p.name.slice(0, 20), 256, 49, 460); ctx.fillText(p.name.slice(0, 20), 256, 49, 460); avatar.nameTexture.needsUpdate = true; avatar.nameText = p.name; }
+      }
+      const cooldownNow = p.attackCooldown || 0;
+      if (cooldownNow > avatar.lastAttackCooldown + 2) avatar.punchTimer = 0.24;
+      avatar.lastAttackCooldown = cooldownNow; avatar.punchTimer = Math.max(0, avatar.punchTimer - dt);
+      avatar.head.rotation.x = Math.max(-0.72, Math.min(0.72, -(p.pitch || 0) * 0.62));
       avatar.root.rotation.x = 0;
       avatar.root.rotation.z = 0;
       avatar.lastTarget.copy(target);
@@ -3757,8 +3801,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const stride = Math.sin(avatar.walkPhase) * 0.58 * walking;
       avatar.leftLeg.rotation.x = stride + airborne * 0.15;
       avatar.rightLeg.rotation.x = -stride - airborne * 0.15;
+      const punch = avatar.punchTimer > 0 ? Math.sin((1 - avatar.punchTimer / 0.24) * Math.PI) : 0;
       avatar.leftArm.rotation.x = -stride * 0.7 - airborne * 0.32;
-      avatar.rightArm.rotation.x = stride * 0.7 - airborne * 0.32;
+      avatar.rightArm.rotation.x = stride * 0.7 - airborne * 0.32 - punch * 1.35;
+      if (p.air !== undefined && p.air < 300) { avatar.leftArm.rotation.x -= 0.18; avatar.rightArm.rotation.x -= 0.18; avatar.leftLeg.rotation.x *= 0.45; avatar.rightLeg.rotation.x *= 0.45; }
     }
   }
 
@@ -4116,8 +4162,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       camera.lookAt(corpse.x, corpse.y + 0.72, corpse.z);
     } else if (thirdPerson && !self.dead) {
       const back = 4.4;
-      camera.position.set(visualX - Math.sin(yaw) * back, visualY + 2.0, visualZ + Math.cos(yaw) * back);
-      camera.lookAt(visualX, visualY + 1.15, visualZ);
+      const thirdPitch = Math.max(-1.15, Math.min(1.15, localLook?.pitch || 0));
+      // Third-person orbit keeps a fixed trailing distance while mouse pitch raises/lowers
+      // the camera and the avatar head tracks the same vertical look angle.
+      camera.position.set(visualX - Math.sin(yaw) * back, visualY + 1.7 + Math.sin(thirdPitch) * back * 0.56, visualZ + Math.cos(yaw) * back);
+      camera.lookAt(visualX, visualY + 1.18 + Math.sin(thirdPitch) * 0.42, visualZ);
     }
     updateVisibleChunkMeshes();
 
@@ -4129,10 +4178,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       -0.52 + Math.abs(Math.sin(walkPhase)) * 0.026 * walkAmount + Math.sin(now * 0.0014) * 0.004 + swing * 0.035,
       -0.86,
     );
+    const swimmingHand = self.air !== undefined && self.air < 300;
     handRoot.rotation.set(
-      0.08 - swing * 0.88 + (self.grounded === false ? -0.10 : 0),
+      0.08 - swing * 0.88 + (self.grounded === false ? -0.10 : 0) + (swimmingHand ? Math.sin(now * 0.006) * 0.22 : 0),
       0.04 + Math.cos(walkPhase) * 0.025 * walkAmount,
-      -0.32 + Math.sin(walkPhase) * 0.04 * walkAmount + Math.sin(now * 0.0014) * 0.006,
+      -0.32 + Math.sin(walkPhase) * 0.04 * walkAmount + Math.sin(now * 0.0014) * 0.006 + (swimmingHand ? Math.cos(now * 0.006) * 0.14 : 0),
     );
     // Anchor the held model directly above the palm, with its front edge visible over the fingers.
     // Keep the item/block visibly above the palm rather than below the fingers.
