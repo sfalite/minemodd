@@ -1,13 +1,14 @@
-# Moddcraft V0.1 ALPHA.97
+# Moddcraft V0.1 ALPHA.98
 
 Multiplayer voxel-survival sandbox for the modd.io SDK. The ZIP contains the complete source project and original assets; it does not contain `node_modules` or a prebuilt bundle.
 
 ## Renderers in this recovery build
 
-- **Three.js** is the default WebGL renderer with PBR materials, shadows and post-processing.
+- **Three.js WebGL** is the default renderer with runtime-generated normal/roughness/metalness atlas maps, a half-float procedural HDRI environment for image-based lighting, ACES tone mapping, higher-quality shadows, SSAO, bloom, vignette and SMAA.
+- **Three.js WebGPU** is available as a separate manual option. It shares the PBR scene, uses Three.js r186 `RenderPipeline`/TSL for bloom + FXAA, applies ACES/output color management, and falls back to WebGL if WebGPU or TSL post-processing fails.
 - **Voxolith WebGPU compatibility renderer** provides the experimental WebGPU terrain/atmosphere path through the local snapshot bridge; it is not the upstream Voxolith raymarching engine.
 
-The Babylon.js renderer is intentionally excluded from this recovery build. The official modd.io CLI 0.13.4 bundles the client into one JavaScript output without enabling esbuild code-splitting, so the previous literal dynamic import did not guarantee a separate lazy chunk. Removing that dependency graph is the cleanest way to test whether it was contributing to the missing hosted review or an oversized client bundle. This is an isolation step, not proof that Babylon alone caused the platform issue.
+The Babylon.js renderer remains excluded from this recovery build to preserve the confirmed working Security Check path. The official modd.io CLI 0.13.4 bundles the client into one JavaScript output without enabling esbuild code-splitting, so the previous literal dynamic import did not guarantee a separate lazy chunk. Removing that dependency graph is the cleanest way to test whether it was contributing to the missing hosted review or an oversized client bundle. This is an isolation step, not proof that Babylon alone caused the platform issue.
 
 ## SDK layout
 
@@ -19,4 +20,4 @@ The Babylon.js renderer is intentionally excluded from this recovery build. The 
 
 ## Validation status
 
-This build removes the Babylon dependency from the active bundle graph and cleans up the manifest/metadata. Local static checks and ZIP integrity are run before delivery. The platform-hosted Security Check still requires the modd.io publication/review service; it cannot be confirmed without that remote workflow.
+Static TypeScript syntax, manifest/package JSON, dependency paths and ZIP integrity are checked before delivery. A browser with a supported GPU is still needed to confirm the visual output, memory use and WebGPU driver behavior. The hosted modd.io Security Check is not triggered by editing local source; the user previously confirmed that the ALPHA.97 recovery package restored it, and this graphics update keeps that package's SDK entry-path structure.
