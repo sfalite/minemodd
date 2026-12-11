@@ -19,7 +19,6 @@
     "three": "0.186.0",
     "three-mesh-bvh": "0.9.18",
     "xstate": "5.33.5",
-    "yuka": "0.7.8",
-    "playcanvas": "2.24.4"
+    "yuka": "0.7.8"
   }
 }
