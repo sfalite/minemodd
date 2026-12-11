@@ -290,6 +290,8 @@ const shadowsControl = document.getElementById('graphics-shadows') as HTMLInputE
 const reflectionsControl = document.getElementById('graphics-reflections') as HTMLInputElement;
 const postFxControl = document.getElementById('graphics-postfx') as HTMLInputElement;
 const texturesControl = document.getElementById('graphics-textures') as HTMLInputElement;
+const globalIlluminationControl = document.getElementById('graphics-gi') as HTMLInputElement;
+const volumetricCloudsControl = document.getElementById('graphics-volumetric-clouds') as HTMLInputElement;
 const GRAPHICS_STORAGE_KEY = 'moddcraft.graphics-settings.v1';
 function restoreSavedGraphicsSettings(): void {
   try {
@@ -297,7 +299,7 @@ function restoreSavedGraphicsSettings(): void {
     if (!raw) return;
     const saved = JSON.parse(raw) as Record<string, unknown>;
     if (typeof saved.qualityTier === 'number' && Number.isFinite(saved.qualityTier)) {
-      qualityControl.value = String(Math.max(0, Math.min(2, Math.trunc(saved.qualityTier))));
+      qualityControl.value = String(Math.max(0, Math.min(4, Math.trunc(saved.qualityTier))));
     }
     if (typeof saved.resolutionScale === 'number' && Number.isFinite(saved.resolutionScale)) {
       const percent = Math.round(Math.max(0.5, Math.min(1.5, saved.resolutionScale)) * 100 / 10) * 10;
@@ -307,6 +309,8 @@ function restoreSavedGraphicsSettings(): void {
     if (typeof saved.shadows === 'boolean') shadowsControl.checked = saved.shadows;
     if (typeof saved.reflections === 'boolean') reflectionsControl.checked = saved.reflections;
     if (typeof saved.postProcessing === 'boolean') postFxControl.checked = saved.postProcessing;
+    if (typeof saved.globalIllumination === 'boolean') globalIlluminationControl.checked = saved.globalIllumination;
+    if (typeof saved.volumetricClouds === 'boolean') volumetricCloudsControl.checked = saved.volumetricClouds;
     if (saved.renderer === 'threejs' || saved.renderer === 'threejs-webgpu' || saved.renderer === 'voxolith') rendererControl.value = saved.renderer;
   } catch { /* Browser storage may be unavailable; use the visible default Settings. */ }
 }
@@ -338,12 +342,14 @@ function applyManualGraphicsSettings(save = true): void {
   const reflections = reflectionsControl.checked;
   const postProcessing = postFxControl.checked;
   const textures = texturesControl.checked;
+  const globalIllumination = globalIlluminationControl.checked;
+  const volumetricClouds = volumetricCloudsControl.checked;
   resolutionValue.value = `${resolutionControl.value}%`;
-  renderer.setGraphicsSettings({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures });
+  renderer.setGraphicsSettings({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures, globalIllumination, volumetricClouds });
   applyRendererPreference();
   if (save) {
     try {
-      localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures, renderer: rendererControl.value }));
+      localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify({ qualityTier, resolutionScale, shadows, reflections, postProcessing, textures, globalIllumination, volumetricClouds, renderer: rendererControl.value }));
     } catch { /* Settings still apply for this session when storage is blocked. */ }
   }
 }
@@ -358,7 +364,7 @@ settingsToggle.addEventListener('click', () => {
   if (opening) { ui.setCraftOpen(false); canvas.blur(); }
 });
 settingsClose.addEventListener('click', closeSettings);
-for (const control of [qualityControl, resolutionControl, shadowsControl, reflectionsControl, postFxControl, texturesControl, rendererControl]) {
+for (const control of [qualityControl, resolutionControl, shadowsControl, reflectionsControl, postFxControl, texturesControl, globalIlluminationControl, volumetricCloudsControl, rendererControl]) {
   control.addEventListener('input', () => applyManualGraphicsSettings(true));
   control.addEventListener('change', () => applyManualGraphicsSettings(true));
 }

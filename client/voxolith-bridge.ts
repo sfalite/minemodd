@@ -67,7 +67,7 @@ export type VoxolithCameraFrame = {
   postProcessingEnabled?: boolean;
   /** Optional diagnostics value; never changes the player's manually selected graphics. */
   measuredFps?: number;
-  /** User-selected preset: 0=eco, 1=balanced, 2=high. It is never changed automatically. */
+  /** User-selected preset: 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Extreme. Never changed automatically. */
   qualityTier?: number;
   daylight: number;
   sky: [number, number, number];
@@ -178,7 +178,7 @@ function applyGraphicsSettingsToFrame(frame: VoxolithCameraFrame): VoxolithCamer
 export function setVoxolithGraphicsSettings(settings: Partial<VoxolithGraphicsSettings>): void {
   const next: VoxolithGraphicsSettings = { ...graphicsSettings };
   if (typeof settings.qualityTier === 'number' && Number.isFinite(settings.qualityTier)) {
-    next.qualityTier = Math.max(0, Math.min(2, Math.trunc(settings.qualityTier)));
+    next.qualityTier = Math.max(0, Math.min(4, Math.trunc(settings.qualityTier)));
   }
   if (typeof settings.resolutionScale === 'number' && Number.isFinite(settings.resolutionScale)) {
     next.resolutionScale = Math.max(0.5, Math.min(1.5, settings.resolutionScale));

@@ -854,24 +854,26 @@ function createAvatar(id: string): Avatar {
 
 export function createRenderer(canvas: HTMLCanvasElement) {
   // Graphics quality is now user-controlled from Settings; never change presets from FPS or hardware hints.
-  const maxQualityTier = 2;
-  const initialQualityTier = 1;
-  const pixelRatioCapForTier = (tier: number): number => tier <= 0 ? 1.0 : tier === 1 ? 1.25 : 1.5;
-  const pixelBudgetForTier = (tier: number): number => tier <= 0 ? 1_400_000 : tier === 1 ? 2_700_000 : 4_800_000;
-  const cameraFarForTier = (tier: number): number => tier <= 0 ? 112 : tier === 1 ? 152 : 190;
-  const fogDensityForTier = (tier: number): number => tier <= 0 ? 0.014 : tier === 1 ? 0.0095 : 0.0068;
+  const maxQualityTier = 4;
+  const initialQualityTier = 1; // Medium by default, keeping integrated graphics usable.
+  const pixelRatioCapForTier = (tier: number): number => [0.90, 1.0, 1.15, 1.35, 1.5][Math.max(0, Math.min(4, tier))];
+  const pixelBudgetForTier = (tier: number): number => [1_250_000, 2_100_000, 3_000_000, 4_200_000, 5_500_000][Math.max(0, Math.min(4, tier))];
+  const cameraFarForTier = (tier: number): number => [108, 140, 176, 210, 242][Math.max(0, Math.min(4, tier))];
+  const fogDensityForTier = (tier: number): number => [0.014, 0.0105, 0.008, 0.006, 0.0048][Math.max(0, Math.min(4, tier))];
   const renderPixelRatioForTier = (tier: number, width: number, height: number): number => {
     const safeWidth = Math.max(1, width), safeHeight = Math.max(1, height);
     const deviceRatio = Math.max(0.5, Math.min(2, window.devicePixelRatio || 1));
     const pixelBudgetRatio = Math.sqrt(pixelBudgetForTier(tier) / (safeWidth * safeHeight));
     return Math.max(0.5, Math.min(deviceRatio, pixelRatioCapForTier(tier), pixelBudgetRatio));
   };
-  let activeQualityTier = initialQualityTier; // 0=eco, 1=balanced, 2=high
+  let activeQualityTier = initialQualityTier; // 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Extreme
   let manualShadowsEnabled = true;
   let manualTexturesEnabled = true;
   let manualResolutionScale = 1.0;
   let manualReflectionsEnabled = true;
   let manualPostProcessingEnabled = true;
+  let manualGlobalIlluminationEnabled = true;
+  let manualVolumetricCloudsEnabled = true;
   const lowPowerDevice = false;
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -933,6 +935,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     rendererMode = mode;
     setThreeWebGpuCanvasVisible(false, false);
     setThreeWebGPUFallbackAllowed(mode === 'threejs-webgpu');
+    syncAdvancedGraphicsPipeline();
+    if (mode !== 'threejs') releaseWaterReflectionProbe();
+    syncWaterReflectionMaterial();
   }
 
   // Real directional shadows are updated in small time/position batches below instead of
@@ -1090,7 +1095,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   ]) });
   let sharpnessStrengthUniform: THREE.Uniform<number> | null = null;
   const makeSharpnessEffect = (): Effect => {
-    const strengthUniform = new THREE.Uniform<number>(activeQualityTier === 2 ? 0.095 : 0.068);
+    const strengthUniform = new THREE.Uniform<number>(activeQualityTier >= 3 ? 0.12 : activeQualityTier === 2 ? 0.095 : activeQualityTier === 1 ? 0.068 : 0.045);
     sharpnessStrengthUniform = strengthUniform;
     return new Effect('ModdcraftVoxelSharpness', `
       uniform float strength;
@@ -1136,6 +1141,114 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   } catch (error) {
     console.warn('Moddcraft: SSAO initialization failed; using fallback postprocessing.', error);
     composer = buildComposer(false);
+  }
+
+  // Ultra/Extreme can use Three.js's dedicated screen-space-reflection path. It is loaded
+  // only when requested, so Low/Medium do not pay the startup or memory cost.
+  let advancedComposer: any = null;
+  let advancedSsrPass: any = null;
+  let advancedComposerLoading = false;
+  let advancedComposerFailed = false;
+  function shouldUseAdvancedSsrPipeline(): boolean {
+    return rendererMode === 'threejs' && activeQualityTier >= 3 && manualReflectionsEnabled && manualPostProcessingEnabled;
+  }
+  async function ensureAdvancedSsrPipeline(): Promise<void> {
+    if (advancedComposer || advancedComposerLoading || advancedComposerFailed || rendererDestroyed) return;
+    advancedComposerLoading = true;
+    try {
+      const [composerMod, renderPassMod, ssrPassMod, ssaoPassMod, bloomPassMod, smaaPassMod, shaderPassMod, outputPassMod] = await Promise.all([
+        import('three/addons/postprocessing/EffectComposer.js'),
+        import('three/addons/postprocessing/RenderPass.js'),
+        import('three/addons/postprocessing/SSRPass.js'),
+        import('three/addons/postprocessing/SSAOPass.js'),
+        import('three/addons/postprocessing/UnrealBloomPass.js'),
+        import('three/addons/postprocessing/SMAAPass.js'),
+        import('three/addons/postprocessing/ShaderPass.js'),
+        import('three/addons/postprocessing/OutputPass.js'),
+      ]);
+      if (rendererDestroyed || !shouldUseAdvancedSsrPipeline()) return;
+      const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
+      const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
+      const nextComposer = new composerMod.EffectComposer(renderer);
+      nextComposer.setSize(width, height);
+      nextComposer.addPass(new renderPassMod.RenderPass(scene, camera));
+      const ao = new ssaoPassMod.SSAOPass(scene, camera, width, height);
+      ao.kernelRadius = activeQualityTier >= 4 ? 9 : 6;
+      ao.minDistance = 0.001;
+      ao.maxDistance = 0.12;
+      nextComposer.addPass(ao);
+      const ssr = new ssrPassMod.SSRPass({ renderer, scene, camera, width, height });
+      ssr.resolutionScale = activeQualityTier >= 4 ? 0.72 : 0.46;
+      ssr.maxDistance = activeQualityTier >= 4 ? 92 : 56;
+      ssr.thickness = activeQualityTier >= 4 ? 0.055 : 0.04;
+      ssr.opacity = activeQualityTier >= 4 ? 0.82 : 0.67;
+      ssr.blur = true;
+      ssr.fresnel = true;
+      ssr.distanceAttenuation = true;
+      ssr.bouncing = activeQualityTier >= 4;
+      nextComposer.addPass(ssr);
+      nextComposer.addPass(new bloomPassMod.UnrealBloomPass(new THREE.Vector2(width, height), activeQualityTier >= 4 ? 0.22 : 0.14, 0.42, 0.88));
+      nextComposer.addPass(new smaaPassMod.SMAAPass(width, height));
+      // Preserve the warm-highlight/cool-shadow shader-pack look in the advanced SSR route too.
+      const cinematicGrade = new shaderPassMod.ShaderPass({
+        uniforms: {
+          tDiffuse: { value: null },
+          uGradeStrength: { value: activeQualityTier >= 4 ? 0.84 : 0.70 },
+        },
+        vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          uniform sampler2D tDiffuse;
+          uniform float uGradeStrength;
+          varying vec2 vUv;
+          void main() {
+            vec4 src = texture2D(tDiffuse, vUv);
+            float luminance = dot(src.rgb, vec3(0.2126, 0.7152, 0.0722));
+            vec3 shadowTint = vec3(0.955, 0.985, 1.035);
+            vec3 sunlightTint = vec3(1.045, 1.012, 0.955);
+            vec3 tint = mix(shadowTint, sunlightTint, smoothstep(0.22, 0.84, luminance));
+            vec3 graded = (src.rgb * tint - 0.5) * 1.035 + 0.5;
+            graded = max(graded, vec3(0.0));
+            gl_FragColor = vec4(mix(src.rgb, graded, uGradeStrength), src.a);
+          }
+        `,
+      });
+      nextComposer.addPass(cinematicGrade);
+      nextComposer.addPass(new outputPassMod.OutputPass());
+      advancedComposer = nextComposer;
+      advancedSsrPass = ssr;
+      advancedComposerFailed = false;
+    } catch (error) {
+      advancedComposerFailed = true;
+      console.warn('Moddcraft: screen-space reflections could not initialize on this renderer; environment reflections remain enabled.', error);
+    } finally {
+      advancedComposerLoading = false;
+    }
+  }
+  function releaseAdvancedGraphicsPipeline(): void {
+    // Reclaim high-resolution render targets when the player switches away from Ultra/Extreme.
+    // If dynamic imports are still pending, ensureAdvancedSsrPipeline checks the active settings
+    // before allocating any render targets.
+    if (advancedComposerLoading) return;
+    try {
+      const passes = advancedComposer?.passes ?? [];
+      for (const pass of passes) { try { pass?.dispose?.(); } catch { /* a failed pass must not block cleanup */ } }
+      advancedComposer?.dispose?.();
+    } catch { /* best-effort cleanup of optional SSR targets */ }
+    advancedComposer = null;
+    advancedSsrPass = null;
+    advancedComposerFailed = false;
+  }
+  function syncAdvancedGraphicsPipeline(): void {
+    if (shouldUseAdvancedSsrPipeline()) {
+      if (advancedSsrPass) {
+        advancedSsrPass.resolutionScale = activeQualityTier >= 4 ? 0.72 : 0.46;
+        advancedSsrPass.maxDistance = activeQualityTier >= 4 ? 92 : 56;
+        advancedSsrPass.opacity = activeQualityTier >= 4 ? 0.82 : 0.67;
+        advancedSsrPass.bouncing = activeQualityTier >= 4;
+      } else void ensureAdvancedSsrPipeline();
+    } else {
+      releaseAdvancedGraphicsPipeline();
+    }
   }
 
   async function initializeThreeWebGpuFallback(): Promise<void> {
@@ -1270,17 +1383,42 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const hemisphere = new THREE.HemisphereLight(0xc8e5ff, 0x53412d, 1.25);
   scene.add(hemisphere);
+  // Dynamic spherical-harmonic irradiance gives PBR materials a broad diffuse environment
+  // response. The scene HDR environment supplies specular IBL; this probe approximates sky/ground
+  // bounce lighting without pretending to be a path tracer or requiring a server-side bake.
+  const globalIrradianceProbe = new THREE.LightProbe();
+  globalIrradianceProbe.name = 'Moddcraft Dynamic Diffuse Irradiance Probe';
+  scene.add(globalIrradianceProbe);
+  const updateGlobalIrradianceProbe = (zenith: THREE.Color, horizon: THREE.Color, daylight: number, raining: boolean): void => {
+    const coefficients = globalIrradianceProbe.sh.coefficients;
+    const groundBounce = new THREE.Color(0x514634).lerp(new THREE.Color(0x526f43), Math.max(0, Math.min(1, daylight * 0.56)));
+    if (raining) groundBounce.lerp(new THREE.Color(0x394858), 0.24);
+    coefficients[0].copy(zenith).lerp(horizon, 0.46).add(groundBounce).multiplyScalar(0.18);
+    coefficients[1].copy(zenith).sub(groundBounce).multiplyScalar(0.12);
+    coefficients[2].copy(horizon).sub(groundBounce).multiplyScalar(0.095);
+    coefficients[3].copy(zenith).sub(horizon).multiplyScalar(0.085);
+    coefficients[4].set(0, 0, 0);
+    coefficients[5].set(0, 0, 0);
+    coefficients[6].copy(groundBounce).sub(horizon).multiplyScalar(0.035);
+    coefficients[7].set(0, 0, 0);
+    coefficients[8].set(0, 0, 0);
+    globalIrradianceProbe.intensity = manualGlobalIlluminationEnabled
+      ? [0.13, 0.20, 0.28, 0.36, 0.42][activeQualityTier] * (raining ? 0.84 : 1.0)
+      : 0;
+  };
   const sun = new THREE.DirectionalLight(0xfff0d2, 1.6);
   sun.position.set(0, 34, -26);
   sun.target.position.set(0, 0, 0);
   sun.castShadow = activeQualityTier > 0;
   sun.shadow.mapSize.set(activeQualityTier === 0 ? 512 : activeQualityTier === 1 ? 1024 : 2048, activeQualityTier === 0 ? 512 : activeQualityTier === 1 ? 1024 : 2048);
-  sun.shadow.camera.left = -20;
-  sun.shadow.camera.right = 20;
-  sun.shadow.camera.top = 20;
-  sun.shadow.camera.bottom = -20;
+  const shadowCoverageByTier = [12, 18, 24, 32, 42];
+  const initialShadowRadius = shadowCoverageByTier[activeQualityTier];
+  sun.shadow.camera.left = -initialShadowRadius;
+  sun.shadow.camera.right = initialShadowRadius;
+  sun.shadow.camera.top = initialShadowRadius;
+  sun.shadow.camera.bottom = -initialShadowRadius;
   sun.shadow.camera.near = 0.5;
-  sun.shadow.camera.far = 95;
+  sun.shadow.camera.far = Math.max(95, initialShadowRadius * 2.7);
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.00018;
   sun.shadow.normalBias = activeQualityTier === 0 ? 0.021 : activeQualityTier === 1 ? 0.011 : 0.0065;
@@ -1368,7 +1506,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
   function updateCloudInstances(): void {
     if (!cloudInstances) return;
-    const cloudFraction = activeQualityTier === 0 ? 0.46 : activeQualityTier === 1 ? 0.74 : 1.0;
+    const cloudFraction = [0.38, 0.60, 0.84, 1.0, 1.0][activeQualityTier];
     const fullCount = Math.min(cloudPuffTransforms.length, MAX_CLOUD_PUFFS);
     cloudInstances.count = Math.min(Math.floor(fullCount * cloudFraction), MAX_CLOUD_PUFFS);
     for (let i = 0; i < cloudInstances.count; i++) {
@@ -1384,7 +1522,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     cloudInstances.instanceMatrix.needsUpdate = true;
   }
   function publishCloudsToVoxolith(): void {
-    const cloudFraction = activeQualityTier === 0 ? 0.46 : activeQualityTier === 1 ? 0.74 : 1.0;
+    const cloudFraction = [0.38, 0.60, 0.84, 1.0, 1.0][activeQualityTier];
     const fullCount = cloudPuffTransforms.length;
     const sendCount = Math.min(MAX_CLOUD_PUFFS, Math.floor(fullCount * cloudFraction));
     const cloudGpuTransforms = new Float32Array(sendCount * 6);
@@ -1440,6 +1578,127 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   updateCloudInstances();
   publishCloudsToVoxolith();
 
+  // Ray-marched volumetric cloud layer. The ray intersects a finite cloud slab and integrates
+  // procedural density, absorption and sun scattering; Low/Medium/High keep the batched puffs.
+  const volumeCloudUniforms = {
+    uCameraPosition: new THREE.Uniform(new THREE.Vector3()),
+    uSunDirection: new THREE.Uniform(new THREE.Vector3(0.2, 0.7, 0.3)),
+    uSunColor: new THREE.Uniform(new THREE.Color(0xffe0ad)),
+    uCloudTint: new THREE.Uniform(new THREE.Color(0xf3f6fb)),
+    uTime: new THREE.Uniform(0),
+    uWind: new THREE.Uniform(new THREE.Vector2()),
+    uCloudBase: new THREE.Uniform(98),
+    uCloudThickness: new THREE.Uniform(28),
+    uCoverage: new THREE.Uniform(0.56),
+    uSteps: new THREE.Uniform(12),
+    uDensity: new THREE.Uniform(0.92),
+    uMaxDistance: new THREE.Uniform(176),
+    uAmbient: new THREE.Uniform(0.23),
+    uSunIntensity: new THREE.Uniform(0.6),
+  };
+  const volumeCloudMaterial = new THREE.ShaderMaterial({
+    uniforms: volumeCloudUniforms,
+    vertexShader: `
+      varying vec3 vVolumeRay;
+      void main() {
+        vVolumeRay = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uCameraPosition;
+      uniform vec3 uSunDirection;
+      uniform vec3 uSunColor;
+      uniform vec3 uCloudTint;
+      uniform float uTime;
+      uniform vec2 uWind;
+      uniform float uCloudBase;
+      uniform float uCloudThickness;
+      uniform float uCoverage;
+      uniform float uSteps;
+      uniform float uDensity;
+      uniform float uMaxDistance;
+      uniform float uAmbient;
+      uniform float uSunIntensity;
+      varying vec3 vVolumeRay;
+      float hashCloud(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float noiseCloud(vec2 p) {
+        vec2 cell = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hashCloud(cell);
+        float b = hashCloud(cell + vec2(1.0, 0.0));
+        float c = hashCloud(cell + vec2(0.0, 1.0));
+        float d = hashCloud(cell + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+      float cloudFbm(vec2 p) {
+        float n = noiseCloud(p) * 0.56;
+        n += noiseCloud(p * 2.02 + vec2(19.3, 7.7)) * 0.29;
+        n += noiseCloud(p * 4.08 + vec2(4.1, 31.2)) * 0.15;
+        return n;
+      }
+      void main() {
+        vec3 ray = normalize(vVolumeRay);
+        if (abs(ray.y) < 0.018) discard;
+        float a = (uCloudBase - uCameraPosition.y) / ray.y;
+        float b = (uCloudBase + uCloudThickness - uCameraPosition.y) / ray.y;
+        float enterDistance = max(0.0, min(a, b));
+        float exitDistance = min(uMaxDistance, max(a, b));
+        if (exitDistance <= enterDistance) discard;
+        float stepLength = (exitDistance - enterDistance) / max(uSteps, 1.0);
+        vec3 accumulated = vec3(0.0);
+        float transmittance = 1.0;
+        vec3 sunDir = normalize(uSunDirection);
+        for (int i = 0; i < 24; i++) {
+          if (float(i) >= uSteps || transmittance < 0.025) break;
+          float distanceAlongRay = enterDistance + (float(i) + 0.5) * stepLength;
+          vec3 point = uCameraPosition + ray * distanceAlongRay;
+          float height01 = (point.y - uCloudBase) / max(uCloudThickness, 0.001);
+          float verticalShape = smoothstep(0.015, 0.22, height01) * (1.0 - smoothstep(0.69, 0.99, height01));
+          vec2 cloudUv = point.xz * 0.0088 + uWind;
+          float largeShape = cloudFbm(cloudUv);
+          float detail = noiseCloud(point.xz * 0.035 + uWind * 2.2);
+          float threshold = 0.62 - uCoverage * 0.28;
+          float density = smoothstep(threshold, threshold + 0.18, largeShape + (detail - 0.5) * 0.20) * verticalShape * uDensity;
+          if (density > 0.006) {
+            // Forward scattering and a short offset density sample approximate light absorption
+            // inside the volume at a fraction of the cost of secondary full ray marches.
+            float shadowNoise = noiseCloud(point.xz * 0.010 + uWind + sunDir.xz * 0.17);
+            float selfShadow = mix(0.52, 1.0, smoothstep(0.18, 0.78, shadowNoise));
+            float phase = 0.42 + 0.58 * pow(max(dot(-ray, sunDir), 0.0), 2.2);
+            vec3 litCloud = uCloudTint * (uAmbient + uSunIntensity * selfShadow * (0.56 + phase * 0.38));
+            litCloud += uSunColor * (uSunIntensity * phase * 0.13 * selfShadow);
+            float sampleAlpha = 1.0 - exp(-density * stepLength * 0.038);
+            accumulated += transmittance * sampleAlpha * litCloud;
+            transmittance *= (1.0 - sampleAlpha);
+          }
+        }
+        float alpha = 1.0 - transmittance;
+        if (alpha < 0.025) discard;
+        gl_FragColor = vec4(accumulated / max(alpha, 0.001), alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    toneMapped: true,
+  });
+  const volumetricCloudDome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 28), volumeCloudMaterial);
+  volumetricCloudDome.name = 'Moddcraft Ray-Marched Volumetric Clouds';
+  volumetricCloudDome.frustumCulled = false;
+  volumetricCloudDome.renderOrder = -999;
+  volumetricCloudDome.visible = false;
+  scene.add(volumetricCloudDome);
+
   const blockAtlasCanvas = createBlockAtlasCanvas();
   const flatBlockAtlasCanvas = createFlatColorCanvas(blockAtlasCanvas, 8, 22);
   setVoxolithTextureAtlas(blockAtlasCanvas);
@@ -1468,6 +1727,44 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const blockMaterial = new THREE.MeshStandardMaterial({ map: blockAtlasTexture, normalMap: blockNormalTexture, roughnessMap: blockRoughnessTexture, metalnessMap: blockMetalnessTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide, roughness: 1.0, metalness: 1.0 });
   blockMaterial.normalScale.set(0.12, 0.12);
   blockMaterial.envMapIntensity = 0.9;
+  // Keep foliage alive with a very small vertex-only breeze. Atlas IDs target leaf, flower,
+  // and grass tiles only, so stone, wood, terrain and player meshes remain rigid.
+  const foliageWindUniform = new THREE.Uniform(0);
+  blockMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uModdcraftFoliageWind = foliageWindUniform;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      '#include <common>\nuniform float uModdcraftFoliageWind;'
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+        float foliageAtlasCol = floor(uv.x * 8.0);
+        float foliageAtlasRow = floor((1.0 - uv.y) * 22.0);
+        float foliageAtlasTile = foliageAtlasRow * 8.0 + foliageAtlasCol;
+        float foliageMask = 0.0;
+        if (abs(foliageAtlasTile - 5.0) < 0.5 || abs(foliageAtlasTile - 19.0) < 0.5 ||
+            abs(foliageAtlasTile - 20.0) < 0.5 || abs(foliageAtlasTile - 29.0) < 0.5 ||
+            abs(foliageAtlasTile - 30.0) < 0.5 || abs(foliageAtlasTile - 60.0) < 0.5 ||
+            abs(foliageAtlasTile - 69.0) < 0.5 || abs(foliageAtlasTile - 71.0) < 0.5 ||
+            abs(foliageAtlasTile - 81.0) < 0.5 || abs(foliageAtlasTile - 85.0) < 0.5 ||
+            abs(foliageAtlasTile - 91.0) < 0.5 || abs(foliageAtlasTile - 93.0) < 0.5 ||
+            abs(foliageAtlasTile - 95.0) < 0.5 || abs(foliageAtlasTile - 150.0) < 0.5 ||
+            abs(foliageAtlasTile - 151.0) < 0.5 || abs(foliageAtlasTile - 162.0) < 0.5 ||
+            abs(foliageAtlasTile - 163.0) < 0.5 || abs(foliageAtlasTile - 164.0) < 0.5 ||
+            abs(foliageAtlasTile - 165.0) < 0.5) foliageMask = 1.0;
+        float foliageWave = uModdcraftFoliageWind + position.x * 0.19 + position.z * 0.17;
+        transformed.x += sin(foliageWave) * 0.028 * foliageMask;
+        transformed.z += cos(foliageWave * 0.87) * 0.021 * foliageMask;`
+    );
+  };
+  blockMaterial.customProgramCacheKey = () => 'moddcraft-pbr-foliage-wind-v1';
+  let currentSurfaceWetness = false;
+  function updateWeatherSurfaceResponse(wet: boolean): void {
+    if (currentSurfaceWetness === wet) return;
+    currentSurfaceWetness = wet;
+    blockMaterial.roughness = manualTexturesEnabled ? (wet ? 0.76 : 1.0) : 0.9;
+  }
   // Held objects reuse the same actual 3D models as world drops (cubes, tools,
   // plants and faceted item meshes), rather than flattening non-block items into icon planes.
   // These are created lazily when a hotbar slot changes, then disposed on replacement.
@@ -1531,6 +1828,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     clearcoat: 0.82, clearcoatRoughness: 0.045, ior: 1.333, reflectivity: 0.85, envMapIntensity: 1.08,
   });
   waterMaterial.normalScale.set(0.38, 0.38);
+  let waterReflectionTarget: THREE.WebGLCubeRenderTarget | null = null;
+  let waterReflectionCamera: THREE.CubeCamera | null = null;
+  const lastWaterReflectionPosition = new THREE.Vector3(Number.POSITIVE_INFINITY, 0, 0);
+  let lastWaterReflectionUpdate = 0;
+  let lastReflectionTargetSize = 0;
   const crackTexture = createCrackTexture();
   setVoxolithMiningTexture(crackTexture.image as CanvasImageSource);
   const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
@@ -1885,6 +2187,93 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   const chunks = new Map<string, ChunkCache>();
+  function syncWaterReflectionMaterial(): void {
+    const dynamicProbeAllowed = manualReflectionsEnabled && activeQualityTier >= 3 && rendererMode === 'threejs';
+    const nextEnvMap = dynamicProbeAllowed && waterReflectionTarget ? waterReflectionTarget.texture : null;
+    let changed = false;
+    if (waterMaterial.envMap !== nextEnvMap) { waterMaterial.envMap = nextEnvMap; changed = true; }
+    const nextMetalness = manualReflectionsEnabled ? 0.085 : 0.0;
+    if (Math.abs(waterMaterial.metalness - nextMetalness) > 0.0001) { waterMaterial.metalness = nextMetalness; changed = true; }
+    const nextEnvIntensity = manualReflectionsEnabled ? (activeQualityTier >= 4 ? 0.95 : activeQualityTier >= 3 ? 0.78 : 1.08) : 0.18;
+    if (Math.abs(waterMaterial.envMapIntensity - nextEnvIntensity) > 0.001) { waterMaterial.envMapIntensity = nextEnvIntensity; changed = true; }
+    if (changed) waterMaterial.needsUpdate = true;
+  }
+  function releaseWaterReflectionProbe(): void {
+    if (waterReflectionCamera) scene.remove(waterReflectionCamera);
+    waterReflectionCamera = null;
+    waterReflectionTarget?.dispose();
+    waterReflectionTarget = null;
+    lastReflectionTargetSize = 0;
+    lastWaterReflectionUpdate = 0;
+    if (waterMaterial.envMap) { waterMaterial.envMap = null; waterMaterial.needsUpdate = true; }
+  }
+  function ensureWaterReflectionProbe(): void {
+    if (!manualReflectionsEnabled || activeQualityTier < 3 || rendererMode !== 'threejs') return;
+    const size = activeQualityTier >= 4 ? 256 : 128;
+    if (waterReflectionTarget && waterReflectionCamera && lastReflectionTargetSize === size) return;
+    if (waterReflectionCamera) scene.remove(waterReflectionCamera);
+    waterReflectionTarget?.dispose();
+    waterReflectionTarget = new THREE.WebGLCubeRenderTarget(size, {
+      generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      magFilter: THREE.LinearFilter,
+      type: THREE.HalfFloatType,
+    });
+    waterReflectionTarget.texture.name = 'Moddcraft Dynamic Water Reflection Probe';
+    waterReflectionCamera = new THREE.CubeCamera(0.1, camera.far, waterReflectionTarget);
+    waterReflectionCamera.name = 'Moddcraft Dynamic Water Reflection Capture';
+    scene.add(waterReflectionCamera);
+    lastReflectionTargetSize = size;
+    lastWaterReflectionUpdate = 0;
+    lastWaterReflectionPosition.set(Number.POSITIVE_INFINITY, 0, 0);
+    syncWaterReflectionMaterial();
+  }
+  function updateWaterReflectionProbe(now: number, voxolithPrimary: boolean): void {
+    if (!manualReflectionsEnabled || activeQualityTier < 3 || rendererMode !== 'threejs' || voxolithPrimary) return;
+    ensureWaterReflectionProbe();
+    if (!waterReflectionCamera || !waterReflectionTarget) return;
+    const minInterval = activeQualityTier >= 4 ? 1900 : 3800;
+    const moveThreshold = activeQualityTier >= 4 ? 5.5 : 10.0;
+    if (now - lastWaterReflectionUpdate < minInterval && camera.position.distanceTo(lastWaterReflectionPosition) < moveThreshold) return;
+    const hiddenWater: Array<{ mesh: THREE.Mesh; visible: boolean }> = [];
+    for (const chunk of chunks.values()) {
+      if (!chunk.waterMesh) continue;
+      hiddenWater.push({ mesh: chunk.waterMesh, visible: chunk.waterMesh.visible });
+      chunk.waterMesh.visible = false;
+    }
+    const cloudsWasVisible = cloudRoot.visible;
+    const volumeCloudsWasVisible = volumetricCloudDome.visible;
+    const handWasVisible = handRoot.visible;
+    const heldItemWasVisible = heldItemRoot.visible;
+    const targetOutlineWasVisible = targetOutline.visible;
+    // Keep a lightweight puffy cloud silhouette in the cubemap; don't ray-march six extra views.
+    // Camera-attached items and the target outline are UI-like geometry, not part of the world.
+    volumetricCloudDome.visible = false;
+    cloudRoot.visible = true;
+    handRoot.visible = false;
+    heldItemRoot.visible = false;
+    targetOutline.visible = false;
+    try {
+      waterReflectionCamera.position.copy(camera.position);
+      for (const faceCamera of waterReflectionCamera.children) { if (faceCamera instanceof THREE.PerspectiveCamera) { faceCamera.far = camera.far; faceCamera.updateProjectionMatrix(); } }
+      waterReflectionCamera.update(renderer, scene);
+      lastWaterReflectionPosition.copy(camera.position);
+      lastWaterReflectionUpdate = now;
+      syncWaterReflectionMaterial();
+    } catch (error) {
+      console.warn('Moddcraft: dynamic water reflection capture skipped; environment reflections remain active.', error);
+      waterMaterial.envMap = null;
+      waterMaterial.needsUpdate = true;
+      lastWaterReflectionUpdate = now;
+    } finally {
+      for (const entry of hiddenWater) entry.mesh.visible = entry.visible;
+      cloudRoot.visible = cloudsWasVisible;
+      volumetricCloudDome.visible = volumeCloudsWasVisible;
+      handRoot.visible = handWasVisible;
+      heldItemRoot.visible = heldItemWasVisible;
+      targetOutline.visible = targetOutlineWasVisible;
+    }
+  }
   const chunkData = new Map<string, ChunkDataCache>();
   const baseChunkData = new Map<string, Uint8Array>();
   const generatedChunkPrefetch = new Map<string, Uint8Array>();
@@ -1989,6 +2378,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     renderer.setPixelRatio(desiredPixelRatio);
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
+    if (advancedComposer) advancedComposer.setSize(width, height);
     if (threeWebGpuReady && threeWebGpuRenderer) {
       try {
         threeWebGpuRenderer.setPixelRatio(desiredPixelRatio);
@@ -2006,13 +2396,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const tier = Math.max(0, Math.min(maxQualityTier, Math.trunc(nextTier)));
     if (tier === activeQualityTier) return;
     activeQualityTier = tier;
-    if (sharpnessStrengthUniform) sharpnessStrengthUniform.value = tier === 0 ? 0.045 : tier === 1 ? 0.068 : 0.095;
+    if (sharpnessStrengthUniform) sharpnessStrengthUniform.value = tier === 0 ? 0.045 : tier === 1 ? 0.068 : tier === 2 ? 0.095 : tier === 3 ? 0.12 : 0.13;
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
     const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
     const adaptivePixelRatio = Math.max(0.5, Math.min(2, renderPixelRatioForTier(tier, width, height) * manualResolutionScale));
     renderer.setPixelRatio(adaptivePixelRatio);
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
+    if (advancedComposer) advancedComposer.setSize(width, height);
     if (threeWebGpuReady && threeWebGpuRenderer) {
       try {
         threeWebGpuRenderer.setPixelRatio(adaptivePixelRatio);
@@ -2025,23 +2416,34 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // instances, shorter far/fog planes, lighter post-processing and lower-frequency shadows.
     camera.far = cameraFarForTier(tier);
     camera.updateProjectionMatrix();
+    if (waterReflectionCamera) for (const faceCamera of waterReflectionCamera.children) { if (faceCamera instanceof THREE.PerspectiveCamera) { faceCamera.far = camera.far; faceCamera.updateProjectionMatrix(); } }
+    volumetricCloudDome.scale.setScalar(Math.max(80, camera.far * 0.94));
+    volumeCloudUniforms.uMaxDistance.value = camera.far * 0.82;
+    volumeCloudUniforms.uSteps.value = tier >= 4 ? 18 : tier >= 3 ? 12 : 0;
     if (scene.fog instanceof THREE.FogExp2) scene.fog.density = fogDensityForTier(tier);
     renderer.shadowMap.enabled = manualShadowsEnabled;
     sun.castShadow = manualShadowsEnabled;
     if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = manualShadowsEnabled;
-    const shadowSize = tier === 0 ? 512 : tier === 1 ? 1024 : 2048;
-    if (sun.shadow.mapSize.x !== shadowSize || sun.shadow.mapSize.y !== shadowSize) {
-      sun.shadow.mapSize.set(shadowSize, shadowSize);
-      sun.shadow.camera.updateProjectionMatrix();
-    }
-    sun.shadow.normalBias = tier === 0 ? 0.021 : tier === 1 ? 0.011 : 0.0065;
-    sun.shadow.radius = tier === 0 ? 1.1 : tier === 1 ? 1.85 : 2.35;
+    const shadowSize = [512, 1024, 2048, 2048, 4096][tier];
+    const shadowRadius = shadowCoverageByTier[tier];
+    sun.shadow.camera.left = -shadowRadius;
+    sun.shadow.camera.right = shadowRadius;
+    sun.shadow.camera.top = shadowRadius;
+    sun.shadow.camera.bottom = -shadowRadius;
+    sun.shadow.camera.far = Math.max(95, shadowRadius * 2.7);
+    if (sun.shadow.mapSize.x !== shadowSize || sun.shadow.mapSize.y !== shadowSize) sun.shadow.mapSize.set(shadowSize, shadowSize);
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.normalBias = [0.024, 0.014, 0.009, 0.0065, 0.0045][tier];
+    sun.shadow.radius = [0.9, 1.25, 1.8, 2.4, 3.0][tier];
     requestShadowRefresh();
     lastShadowUpdateBucket = -1;
     lastShadowAnchorX = Number.NaN;
     lastShadowAnchorZ = Number.NaN;
     updateCloudInstances();
     publishCloudsToVoxolith();
+    syncAdvancedGraphicsPipeline();
+    if (tier < 3) releaseWaterReflectionProbe();
+    syncWaterReflectionMaterial();
   }
 
   // Automatic graphics adjustment is intentionally disabled. Settings are user-controlled.
@@ -2312,7 +2714,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const nextWaterMesh = waterGeometry.getAttribute('position')?.count > 0
       ? new THREE.Mesh(waterGeometry, waterMaterial) : null;
     if (!nextWaterMesh) waterGeometry.dispose();
-    if (nextWaterMesh) { nextWaterMesh.frustumCulled = true; nextWaterMesh.castShadow = false; nextWaterMesh.receiveShadow = false; nextWaterMesh.renderOrder = 1; }
+    if (nextWaterMesh) { nextWaterMesh.frustumCulled = true; nextWaterMesh.castShadow = false; nextWaterMesh.receiveShadow = manualShadowsEnabled && activeQualityTier >= 2; nextWaterMesh.renderOrder = 1; }
 
     const oldMesh = item.entry.mesh;
     const oldWaterMesh = item.entry.waterMesh;
@@ -3303,8 +3705,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   function renderAdaptiveFallbackFrame(dt: number): void {
-    // Eco mode skips full-screen post-processing rather than reducing source texture detail.
-    // The balanced/high tiers retain the bloom, vignette and anti-aliasing chain.
+    // Low skips full-screen post-processing. Medium/High use the regular composer; Ultra/Extreme
+    // use the SSR composer on the WebGL renderer when reflections and post-processing are enabled.
+    if (shouldUseAdvancedSsrPipeline() && advancedComposer && !advancedComposerFailed) {
+      try { advancedComposer.render(dt); return; }
+      catch (error) { advancedComposerFailed = true; console.warn('Moddcraft: Ultra SSR pipeline failed; using the stable Three.js post-processing chain.', error); }
+    }
     if (!manualPostProcessingEnabled || composerFailed || activeQualityTier === 0) {
       renderer.render(scene, camera);
       return;
@@ -3623,6 +4029,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const weatherPhase = state.time % 4800;
     const raining = weatherRoll > 0.91 && weatherPhase >= 850 && weatherPhase <= 3850;
     const storm = raining && weatherRoll > 0.982;
+    foliageWindUniform.value = state.time * 0.0018 * (storm ? 1.55 : raining ? 1.18 : 1.0);
+    updateWeatherSurfaceResponse(raining);
     setAmbientSound('rain', raining);
     setAmbientSound('storm', storm);
     const lightning = storm && ((state.time + ((state.worldSeed >>> 0) % 1123)) % 1120) < 2;
@@ -3647,6 +4055,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       horizonTarget.lerp(new THREE.Color(0x6b8298), storm ? 0.42 : 0.24);
       zenithTarget.lerp(new THREE.Color(0x4f6076), storm ? 0.46 : 0.28);
     }
+    updateGlobalIrradianceProbe(zenithTarget, horizonTarget, daylight, raining);
     atmosphereMaterial.uniforms.uZenithColor.value.copy(zenithTarget);
     atmosphereMaterial.uniforms.uHorizonColor.value.copy(horizonTarget);
     atmosphereMaterial.uniforms.uNightStrength.value = Math.max(0, 1 - daylight);
@@ -3746,11 +4155,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const projectedSunY = projectedSun.y * 0.5 + 0.5;
     shaderLookUniforms.sunScreenPosition.value.set(projectedSunX, projectedSunY);
     const sunOnScreen = projectedSun.z > -1 && projectedSun.z < 1 && projectedSunX > -0.08 && projectedSunX < 1.08 && projectedSunY > -0.08 && projectedSunY < 1.08;
-    const shaderSunAmount = activeQualityTier === 2 ? 0.105 : 0.035;
+    const shaderSunAmount = activeQualityTier >= 3 ? 0.13 : activeQualityTier === 2 ? 0.105 : activeQualityTier === 1 ? 0.035 : 0.012;
     shaderLookUniforms.sunRayStrength.value = sunOnScreen && sunHeight > 0.03
       ? shaderSunAmount * Math.min(1, Math.max(0, sunHeight) * 2.2) * (raining ? (storm ? 0.16 : 0.34) : 1)
       : 0;
-    shaderLookUniforms.colorGradeStrength.value = activeQualityTier === 2 ? 0.88 : 0.66;
+    shaderLookUniforms.colorGradeStrength.value = [0.42, 0.66, 0.88, 0.96, 1.0][activeQualityTier];
     const moonAngle = orbitAngle + Math.PI;
     moonRoot.position.set(
       camera.position.x + Math.cos(moonAngle) * 76,
@@ -3762,8 +4171,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
     // Refresh the shadow map on a small cadence or after moving the shadow anchor several blocks.
     // Geometry still renders at display rate; only the costly shadow pass is throttled.
-    const shadowUpdateInterval = activeQualityTier === 0 ? 48 : activeQualityTier === 1 ? 24 : 12;
-    const shadowAnchorThreshold = activeQualityTier === 0 ? 10 : activeQualityTier === 1 ? 5 : 3;
+    const shadowUpdateInterval = [48, 30, 18, 12, 8][activeQualityTier];
+    const shadowAnchorThreshold = [10, 7, 5, 3, 2][activeQualityTier];
     const shadowBucket = Math.floor(state.time / shadowUpdateInterval);
     if (shadowBucket !== lastShadowUpdateBucket ||
         !Number.isFinite(lastShadowAnchorX) ||
@@ -3908,6 +4317,24 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         cloudRoot.visible = !voxolithFullScenePrimary;
       }
     }
+    const volumetricCloudsActive = manualVolumetricCloudsEnabled && activeQualityTier >= 3 && rendererMode === 'threejs' && !voxolithFullScenePrimary;
+    volumetricCloudDome.position.copy(camera.position);
+    volumetricCloudDome.scale.setScalar(Math.max(80, camera.far * 0.94));
+    volumeCloudUniforms.uCameraPosition.value.copy(camera.position);
+    volumeCloudUniforms.uTime.value = state.time * 0.002;
+    volumeCloudUniforms.uWind.value.set(state.time * (storm ? 0.00020 : 0.00011), state.time * (storm ? -0.00013 : -0.00006));
+    volumeCloudUniforms.uCoverage.value = storm ? 0.98 : raining ? 0.79 : 0.58;
+    volumeCloudUniforms.uSteps.value = activeQualityTier >= 4 ? 18 : activeQualityTier >= 3 ? 12 : 0;
+    volumeCloudUniforms.uDensity.value = activeQualityTier >= 4 ? 1.08 : 0.92;
+    volumeCloudUniforms.uMaxDistance.value = camera.far * 0.82;
+    volumeCloudUniforms.uAmbient.value = 0.10 + daylight * 0.24;
+    volumeCloudUniforms.uSunDirection.value.copy(sun.position).sub(camera.position).normalize();
+    volumeCloudUniforms.uSunColor.value.copy(sun.color);
+    volumeCloudUniforms.uSunIntensity.value = Math.max(0, Math.min(0.9, sun.intensity * 0.34));
+    volumeCloudUniforms.uCloudTint.value.setHex(storm ? 0x697586 : raining ? 0x8c9aaa : daylight < 0.2 ? 0x9eaac3 : 0xf4f7fc);
+    volumetricCloudDome.visible = volumetricCloudsActive;
+    cloudRoot.visible = !voxolithFullScenePrimary && !volumetricCloudsActive;
+    updateWaterReflectionProbe(now, voxolithFullScenePrimary);
     const voxolithOwnsFrame = voxolithFullScenePrimary || isVoxolithPrimaryRenderer();
     if (voxolithOwnsFrame) {
       // Voxolith owns the foreground canvas after validated promotion. Never draw a second
@@ -3978,6 +4405,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     scene.remove(cloudRoot);
     cloudGeometry.dispose();
     cloudMaterial.dispose();
+    scene.remove(volumetricCloudDome);
+    volumetricCloudDome.geometry.dispose();
+    volumeCloudMaterial.dispose();
+    if (waterReflectionCamera) scene.remove(waterReflectionCamera);
+    waterReflectionCamera = null;
+    waterReflectionTarget?.dispose();
+    waterReflectionTarget = null;
     disposeChunkMeshWorker();
     document.removeEventListener('visibilitychange', voxolithVisibilityListener);
     disposeVoxolithBridge();
@@ -4002,12 +4436,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     blockRoughnessTexture.dispose();
     blockMetalnessTexture.dispose();
     environmentHdri.dispose();
+    scene.remove(globalIrradianceProbe);
     for (const texture of dropTextures.values()) texture.dispose();
     for (const texture of flatDropTextures.values()) texture.dispose();
     dropTextures.clear();
     flatDropTextures.clear();
     disposeLocalNavigation();
     composer.dispose();
+    try { advancedComposer?.dispose?.(); } catch { /* optional Ultra/Extreme pipeline cleanup */ }
+    advancedComposer = null;
+    advancedSsrPass = null;
     try { threeWebGpuPipeline?.dispose?.(); } catch { /* best-effort cleanup */ }
     threeWebGpuPipeline = null;
     try { threeWebGpuRenderer?.dispose?.(); } catch { /* best-effort cleanup */ }
@@ -4019,7 +4457,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
 
-  function setGraphicsSettings(settings: { qualityTier?: number; resolutionScale?: number; shadows?: boolean; reflections?: boolean; postProcessing?: boolean; textures?: boolean }): void {
+  function setGraphicsSettings(settings: { qualityTier?: number; resolutionScale?: number; shadows?: boolean; reflections?: boolean; postProcessing?: boolean; textures?: boolean; globalIllumination?: boolean; volumetricClouds?: boolean }): void {
     if (typeof settings.qualityTier === 'number') applyQualityTier(settings.qualityTier);
 
     if (typeof settings.resolutionScale === 'number' && Number.isFinite(settings.resolutionScale)) {
@@ -4043,25 +4481,36 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       sun.castShadow = manualShadowsEnabled;
       if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = manualShadowsEnabled;
       requestShadowRefresh(); lastShadowUpdateBucket = -1;
+      for (const chunk of chunks.values()) if (chunk.waterMesh) chunk.waterMesh.receiveShadow = manualShadowsEnabled && activeQualityTier >= 2;
     }
     if (typeof settings.reflections === 'boolean' && settings.reflections !== manualReflectionsEnabled) {
       manualReflectionsEnabled = settings.reflections;
       waterMaterial.clearcoat = manualReflectionsEnabled ? 0.82 : 0.04;
       waterMaterial.clearcoatRoughness = manualReflectionsEnabled ? 0.045 : 0.3;
       waterMaterial.roughness = manualReflectionsEnabled ? 0.16 : 0.66;
-      waterMaterial.reflectivity = manualReflectionsEnabled ? 0.85 : 0.16;
-      waterMaterial.envMapIntensity = manualReflectionsEnabled ? 1.08 : 0.18;
+      waterMaterial.reflectivity = manualReflectionsEnabled ? 0.9 : 0.16;
+      waterMaterial.metalness = manualReflectionsEnabled ? 0.085 : 0.0;
       waterMaterial.normalScale.setScalar(manualReflectionsEnabled ? 0.38 : 0.12);
       waterMaterial.needsUpdate = true;
+      if (!manualReflectionsEnabled) releaseWaterReflectionProbe();
+      syncWaterReflectionMaterial();
+      syncAdvancedGraphicsPipeline();
     }
     if (typeof settings.postProcessing === 'boolean' && settings.postProcessing !== manualPostProcessingEnabled) manualPostProcessingEnabled = settings.postProcessing;
+    if (typeof settings.globalIllumination === 'boolean') {
+      manualGlobalIlluminationEnabled = settings.globalIllumination;
+      if (!manualGlobalIlluminationEnabled) globalIrradianceProbe.intensity = 0;
+    }
+    if (typeof settings.volumetricClouds === 'boolean') manualVolumetricCloudsEnabled = settings.volumetricClouds;
+    syncAdvancedGraphicsPipeline();
+    syncWaterReflectionMaterial();
     if (typeof settings.textures === 'boolean' && settings.textures !== manualTexturesEnabled) {
       manualTexturesEnabled = settings.textures;
       blockMaterial.map = manualTexturesEnabled ? blockAtlasTexture : flatBlockAtlasTexture;
       blockMaterial.normalMap = manualTexturesEnabled ? blockNormalTexture : null;
       blockMaterial.roughnessMap = manualTexturesEnabled ? blockRoughnessTexture : null;
       blockMaterial.metalnessMap = manualTexturesEnabled ? blockMetalnessTexture : null;
-      blockMaterial.roughness = manualTexturesEnabled ? 1.0 : 0.9;
+      blockMaterial.roughness = manualTexturesEnabled ? (currentSurfaceWetness ? 0.76 : 1.0) : 0.9;
       blockMaterial.metalness = manualTexturesEnabled ? 1.0 : 0.015;
       blockMaterial.normalScale.setScalar(manualTexturesEnabled ? 0.12 : 0.0);
       blockMaterial.needsUpdate = true;

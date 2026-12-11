@@ -1045,7 +1045,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     // transforms contain world-space x,y,z,sx,sy,sz tuples. UV x=-1 selects a flat cloud
     // material in the fragment shader; it still shares the terrain's depth buffer.
     const qualityTier = frame?.qualityTier ?? 1;
-    const maxPuffs = qualityTier <= 0 ? 80 : qualityTier === 1 ? 150 : 220;
+    const maxPuffs = [80, 150, 220, 260, 300][Math.max(0, Math.min(4, qualityTier))];
     let puffCount = 0;
     for (let i = 0; i + 5 < transforms.length && puffCount < maxPuffs; i += 6) {
       const x = transforms[i], y = transforms[i + 1], z = transforms[i + 2];
@@ -1361,7 +1361,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       if (activeMobDeaths.has(animal.id)) continue;
       const animalDistanceSq = (animal.x - cam[0]) ** 2 + (animal.y - cam[1]) ** 2 + (animal.z - cam[2]) ** 2;
       const qualityTier = currentFrame.qualityTier ?? 1;
-      const animalCullDistance = qualityTier <= 0 ? 34 : qualityTier === 1 ? 54 : 76;
+      const animalCullDistance = [34, 54, 76, 92, 108][Math.max(0, Math.min(4, qualityTier))];
       if (animalDistanceSq > animalCullDistance * animalCullDistance) continue;
       const base = mobColors[animal.kind] || [0.64, 0.62, 0.54];
       const bodyColor: [number, number, number] = animal.hurtTicks > 0 ? [1.0, 0.12, 0.12] : base;
