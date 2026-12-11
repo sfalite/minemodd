@@ -1,11 +1,11 @@
-## ALPHA.98 — Three.js PBR, procedural HDRI, WebGPU-native post-processing
+## ALPHA.99 — PlayCanvas renderer, richer world ecology and fauna
 
-- Added runtime-generated normal, roughness and metalness atlases to the existing block atlas; original texture assets remain unchanged.
-- Added a procedural half-float equirectangular HDR environment map for image-based lighting, rotated and dimmed according to the simulation day/weather.
-- Improved ACES tone mapping consistency, sRGB/linear color-space handling, high-tier shadow-map resolutions, SSAO, bloom and anti-aliasing.
-- Converted player/hand/animal materials to MeshStandardMaterial and water to MeshPhysicalMaterial for more realistic light response.
-- Added an explicit Three.js WebGPU renderer option. It uses Three.js r186's RenderPipeline + TSL bloom/FXAA; WebGPU initialization errors fall back to stable WebGL, and TSL post-processing errors fall back to direct WebGPURenderer rendering.
-- Kept the ALPHA.97 manifest entry paths and root CLI version unchanged, and retained Babylon.js exclusion to avoid disturbing the working Security Check path.
-- Original images, textures, sounds and music are not edited.
+- Added PlayCanvas Engine 2.24.4 as a fourth manually selected renderer beside Three.js WebGL, Three.js WebGPU and the Voxolith compatibility renderer. It mirrors the existing Three.js scene and reuses the current voxel geometry/texture atlas, with PBR materials, WebGPU-first device creation, WebGL2 fallback, directional PCF shadows, procedural environment lighting, HDR exposure/tone mapping and PlayCanvas CameraFrame bloom/SSAO where supported.
+- Kept renderer selection manual. PlayCanvas is initialized only when chosen in Settings; failure logs a warning and returns to the existing Three.js path.
+- Refined terrain macro-relief and ridge preservation so hills and mountains have clearer large-scale structure without changing world-generation settings or seed-driven determinism.
+- Changed trees, flowers, short/tall grass, rocks and shrubs from near-uniform distributions to seed-deterministic density fields that form cleaner groves, clearings and natural patches. Added reed-like vegetation along compatible shorelines and increased small geomorphology detail in suitable biomes.
+- Added ducks and turtles with deterministic biome-based spawning, custom voxel-style models, movement/collision parameters and drops. Added Turtle Shell, Duck Feather and Reed Seeds item definitions.
+- Preserved original artwork, textures, sound and music files. The additions use the current asset/material pipeline and do not replace the original texture atlas.
+- Kept the ALPHA.97 recovery manifest/entry-path structure and the root CLI pinned to modd.io 0.13.4.
 
-Validation notes: static TypeScript syntax, import-path/configuration checks and archive integrity were checked. A real WebGL/WebGPU GPU session and the modd.io hosted Security Check cannot be launched from this workspace, so visual output/performance remains to be confirmed after import.
+Validation notes: TypeScript transpilation/syntax, JSON manifests, root and game-package dependency/lockfile consistency, local import targets, ZIP integrity and byte-for-byte media comparisons were checked. A real PlayCanvas WebGPU/WebGL2 run, gameplay balance, performance on the user's GPU/mobile devices, and the hosted modd.io Security Check were not executable from this workspace and still require confirmation after import.

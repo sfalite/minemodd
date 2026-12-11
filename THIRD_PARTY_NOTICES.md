@@ -51,3 +51,15 @@ SOFTWARE.
 ## C62 cloud rendering note
 
 The elevated 3D clouds are generated procedurally inside Moddcraft and rendered via a single Three.js `InstancedMesh`; the WebGPU compatibility host receives the same world-space cloud transforms. No new third-party dependency was added for this cloud-density update.
+
+## PlayCanvas Engine
+
+- Package: `playcanvas@2.24.4`
+- Project: https://github.com/playcanvas/engine
+- Package: https://www.npmjs.com/package/playcanvas
+- License: MIT
+- The engine is imported from the npm registry and used as a rendering dependency. Moddcraft-specific renderer code mirrors scene geometry/material state and does not include a modified copy of the engine source.
+
+PlayCanvas Engine is distributed under the MIT License. Copyright (c) 2011–2026 PlayCanvas Ltd. All rights reserved. The package's full license text is published in the `LICENSE` file at https://github.com/playcanvas/engine/blob/main/LICENSE.
+
+Its type-only/runtime dependency entries are `@types/webxr@0.5.24` (MIT) and `@webgpu/types@0.1.74` (BSD-3-Clause), as recorded in `npm/package-lock.json`. Their full license notices are available from the respective npm packages: https://www.npmjs.com/package/@types/webxr and https://www.npmjs.com/package/@webgpu/types.

@@ -125,6 +125,9 @@ export const BLUE_ICE_BLOCK = 170;
 export const IRON_PICKAXE_ITEM = 171;
 export const GOAT_HORN_ITEM = 172;
 export const FROG_SLIME_ITEM = 173;
+export const TURTLE_SHELL_ITEM = 174;
+export const DUCK_FEATHER_ITEM = 175;
+export const REED_SEEDS_ITEM = 176;
 export const SEA_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 export const LAKE_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 
@@ -308,7 +311,8 @@ function rawTerrainHeightBase(seed: number, x: number, z: number): number {
   const mountainMask = smooth((mountainField + 0.10) / 0.55);
   const ridgeShape = mountainRidgeField(seed, terrainX, terrainZ);
   const plainRelief = 0.34 + mountainMask * 0.66;
-  const broad = valueNoise2D(seed, terrainX, terrainZ, 112, 11) * 4.5 + noise2D(seed, terrainX, terrainZ, 128, 111) * 0.9;
+  const macroLandform = valueNoise2D(seed, terrainX, terrainZ, 208, 17) * 2.15;
+  const broad = macroLandform + valueNoise2D(seed, terrainX, terrainZ, 112, 11) * 4.5 + noise2D(seed, terrainX, terrainZ, 128, 111) * 0.9;
   const hills = (valueNoise2D(seed, terrainX, terrainZ, 43, 12) * 2.25 + noise2D(seed, terrainX, terrainZ, 47, 112) * 0.65) * plainRelief;
   // Keep fine variation mainly in rugged terrain; the gentler plains read as wider level patches.
   const detail = (valueNoise2D(seed, terrainX, terrainZ, 18, 13) * 0.24 + noise2D(seed, terrainX, terrainZ, 19, 113) * 0.08) * (0.42 + mountainMask * 0.58);
@@ -474,7 +478,9 @@ function rawTerrainHeight(seed: number, x: number, z: number): number {
   const neighborhoodAverage = weightedHeight / totalWeight;
   // Preserve the broad shape while allowing up to eight blocks of smoothing at abrupt joins.
   // Real wet columns stay at least one voxel below their water plane, preventing raised seabeds.
-  const blendedHeight = center + (neighborhoodAverage - center) * 0.97;
+  const ridgePreservation = smooth((mountainFieldAt(seed, x, z) - 0.36) / 0.42);
+  const smoothingBlend = 0.92 - ridgePreservation * 0.16;
+  const blendedHeight = center + (neighborhoodAverage - center) * smoothingBlend;
   const limitedHeight = center + Math.max(-4.5, Math.min(4.5, blendedHeight - center));
   let smoothedHeight = Math.round(limitedHeight);
   if (wetCoreLevel > center) smoothedHeight = Math.min(smoothedHeight, wetCoreLevel - 1);
@@ -715,9 +721,13 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
       if (spawnDistance < 9) continue;
       if (terrainWaterLevel(seed, x, z, h) > h + 1) continue;
       const roll = hash01(seed, x, 0, z, 73);
+      // Broad density noise forms connected groves, meadow clearings and more natural forest edges.
+      const treePatch = smooth((valueNoise2D(seed, x, z, 27, 961) + 0.18) / 0.78);
       // Dry deserts/badlands have cacti; biome-specific groves receive denser or distinct tree silhouettes.
       if (biome === 'desert' || biome === 'badlands' || biome === 'beach' || biome === 'volcanic' || biome === 'salt_flats') continue;
-      const chance = biome === 'redwood_forest' ? 0.085 : biome === 'tropical_forest' ? 0.115 : biome === 'forest' ? 0.075 : biome === 'birch_forest' ? 0.062 : biome === 'taiga' ? 0.048 : biome === 'swamp' ? 0.035 : biome === 'cherry_grove' ? 0.036 : biome === 'mushroom_fields' ? 0.020 : biome === 'savanna' ? 0.009 : biome === 'meadow' ? 0.008 : biome === 'snow' || biome === 'alpine' ? 0.010 : 0.014;
+      const baseChance = biome === 'redwood_forest' ? 0.085 : biome === 'tropical_forest' ? 0.115 : biome === 'forest' ? 0.075 : biome === 'birch_forest' ? 0.062 : biome === 'taiga' ? 0.048 : biome === 'swamp' ? 0.035 : biome === 'cherry_grove' ? 0.036 : biome === 'mushroom_fields' ? 0.020 : biome === 'savanna' ? 0.009 : biome === 'meadow' ? 0.008 : biome === 'snow' || biome === 'alpine' ? 0.010 : 0.014;
+      const treeDensity = 0.34 + treePatch * 1.65;
+      const chance = Math.min(0.19, baseChance * treeDensity);
       if (roll >= chance) continue;
       const treeLog = biome === 'redwood_forest' ? REDWOOD_LOG_BLOCK : biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LOG_BLOCK : biome === 'swamp' ? MANGROVE_LOG_BLOCK : biome === 'savanna' ? ACACIA_LOG_BLOCK : biome === 'cherry_grove' ? CHERRY_LOG_BLOCK : LOG_BLOCK;
       const treeLeaves = biome === 'redwood_forest' ? REDWOOD_LEAVES_BLOCK : biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LEAVES_BLOCK : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK : biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
@@ -801,7 +811,10 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
       if (terrainWaterLevel(seed, x, z, h) > h + 1) continue;
       if (Math.sqrt(x * x + z * z) < 9) continue;
       const roll = hash01(seed, x, 0, z, 93);
-      if (roll > (biome === 'forest' || biome === 'birch_forest' ? 0.014 : biome === 'meadow' || biome === 'cherry_grove' ? 0.07 : 0.018)) continue;
+      const flowerDensity = smooth((valueNoise2D(seed, x, z, 13, 963) + 0.24) / 0.82);
+      const baseFlowerChance = biome === 'forest' || biome === 'birch_forest' ? 0.014 : biome === 'meadow' || biome === 'cherry_grove' ? 0.07 : 0.018;
+      const flowerChance = baseFlowerChance * (0.30 + flowerDensity * 1.78);
+      if (roll > flowerChance) continue;
       const y = h + 1;
       if (y >= TERRAIN_WORLD_HEIGHT - 1) continue;
       const index = localIndex(x - startX, y, z - startZ);
@@ -833,6 +846,8 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
       let totalChance = biome === 'forest' || biome === 'birch_forest' ? 0.26 : biome === 'meadow' || biome === 'cherry_grove' ? 0.36 : 0.17;
       const props = sampleVoxelProps(seed, x, z, biome, slopes[lx * size + lz], moistures[lx * size + lz], hash01);
       if (props.grassPatch) totalChance = Math.max(totalChance, 0.64);
+      const grassDensity = smooth((valueNoise2D(seed, x, z, 10, 964) + 0.12) / 0.78);
+      totalChance = Math.min(0.78, totalChance * (0.62 + grassDensity * 0.70));
       if (roll < tallChance) blocks[localIndex(lx, y, lz)] = TALL_GRASS_BLOCK;
       else if (roll < totalChance) blocks[localIndex(lx, y, lz)] = SHORT_GRASS_BLOCK;
     }
@@ -911,12 +926,37 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
     if (blocks[index] === AIR_BLOCK || (allowDecoration && isReplaceableDecoration(blocks[index]))) blocks[index] = block;
   };
 
+  // Reeds soften river and pond edges. They grow on dry ground adjacent to water, never inside
+  // the water volume; absolute-coordinate hashes keep the stalks consistent across chunk seams.
+  for (let x = startX; x < startX + size; x++) {
+    for (let z = startZ; z < startZ + size; z++) {
+      const lx = x - startX, lz = z - startZ;
+      const h = heights[lx * size + lz];
+      const biome = biomes[lx * size + lz];
+      if (biome !== 'swamp' && biome !== 'tropical_forest' && biome !== 'beach' && biome !== 'meadow') continue;
+      if (waterLevels[lx * size + lz] > h + 1) continue;
+      let shoreline = false;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = x + dx, nz = z + dz;
+        const nh = readHeight(nx, nz);
+        const nw = readWaterLevel(nx, nz, nh);
+        if (nw > nh + 1 && nw - nh <= 5) { shoreline = true; break; }
+      }
+      if (!shoreline) continue;
+      const chance = biome === 'swamp' ? 0.22 : biome === 'tropical_forest' ? 0.10 : biome === 'beach' ? 0.035 : 0.045;
+      if (hash01(seed, x, 0, z, 971) >= chance) continue;
+      const stalkHeight = 1 + Math.floor(hash01(seed, x, 0, z, 972) * 3);
+      for (let dy = 1; dy <= stalkHeight; dy++) placePropBlock(x, h + dy, z, BAMBOO_BLOCK, true);
+    }
+    yield;
+  }
+
   // Candidate centers extend beyond the chunk edges so a boulder/shrub clipped into this
   // chunk matches the same world-space prop generated by its neighbour.
   for (let x = startX - 2; x < startX + size + 2; x++) {
     for (let z = startZ - 2; z < startZ + size + 2; z++) {
-      const rockGate = hash01(seed, x, 0, z, 941) < 0.115;
-      const shrubGate = hash01(seed, x, 0, z, 942) < 0.090;
+      const rockGate = hash01(seed, x, 0, z, 941) < 0.235;
+      const shrubGate = hash01(seed, x, 0, z, 942) < 0.205;
       if (!rockGate && !shrubGate) continue;
       if (Math.sqrt(x * x + z * z) < 12) continue;
       const h = readHeight(x, z);
