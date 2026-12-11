@@ -1,3 +1,9 @@
+## ALPHA.103 — Black-world recovery and stable renderer startup
+- Fixed a black/transparent world after upgrade by resetting renderer persistence to the stable Three.js/WebGL startup path.
+- Graphics settings storage moved to `moddcraft.graphics-settings.v2`; prior Voxolith/WebGPU selection cannot auto-activate in this release.
+- Removed implicit renderer selection via the `?webgpu=1` query string. Experimental renderers remain selectable manually in Settings.
+- No original textures or audio assets were modified.
+
 ## ALPHA.102 — Advanced Three.js shader-style rendering
 
 - Added five explicit quality presets: Low, Medium (default), High, Ultra and Extreme (experimental), with shadow-map resolution/distance scaled by tier and high-cost SSR/cubemap targets released when switching to lower tiers or other renderers.

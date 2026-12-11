@@ -1,4 +1,11 @@
-# Moddcraft V0.1 ALPHA.102
+# Moddcraft V0.1 ALPHA.103
+
+## ALPHA.103 — Black-world recovery and stable renderer startup
+
+- Fixed the upgrade startup path to use Three.js WebGL by default instead of silently restoring an experimental renderer choice from earlier versions.
+- Graphics settings use a new storage key so old renderer selections cannot force a black/transparent canvas after importing this build.
+- Removed automatic Voxolith selection from the `?webgpu=1` URL flag; WebGPU renderers remain available through Settings when explicitly selected.
+- Existing terrain, textures, mobs, items, and graphics options are preserved.
 
 ## ALPHA.102 — Extended Three.js shader-style graphics
 
