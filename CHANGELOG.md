@@ -1,3 +1,13 @@
+## ALPHA.100 — Three.js visual overhaul, PlayCanvas removed
+
+- Removed PlayCanvas from the renderer selector, client code, npm dependency manifest and lockfile. Three.js WebGL remains the default; Three.js WebGPU and Voxolith remain manually selected alternatives.
+- Added a procedural gradient atmosphere dome with sky/horizon color transitions, a soft sun halo and subtle night stars; changed the cloud puffs to lit, rounded meshes for more volumetric-looking clouds.
+- Improved Three.js post-processing with balanced SSAO, restrained bloom, ACES tone mapping, contrast correction, SMAA and a subtle convolution-based sharpening effect.
+- Added a generated water normal map with independently scrolling waves and improved clearcoat/specular response. Existing textures and media were preserved.
+- Raised the medium/high atmosphere fog distances to produce a cleaner, less abruptly clipped horizon.
+
+Validation note: source syntax, JSON/lockfile consistency, imports, archive integrity and original media preservation are checked in this build. Actual browser/GPU rendering, performance on Vega 11, and the hosted modd.io Security Check still require a real publish/test and are not claimed as verified here.
+
 ## ALPHA.99 — PlayCanvas renderer, richer world ecology and fauna
 
 - Added PlayCanvas Engine 2.24.4 as a fourth manually selected renderer beside Three.js WebGL, Three.js WebGPU and the Voxolith compatibility renderer. It mirrors the existing Three.js scene and reuses the current voxel geometry/texture atlas, with PBR materials, WebGPU-first device creation, WebGL2 fallback, directional PCF shadows, procedural environment lighting, HDR exposure/tone mapping and PlayCanvas CameraFrame bloom/SSAO where supported.

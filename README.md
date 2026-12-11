@@ -1,15 +1,20 @@
-# Moddcraft V0.1 ALPHA.99
+# Moddcraft V0.1 ALPHA.100
 
 Multiplayer voxel-survival sandbox for the modd.io SDK. This ZIP contains the complete editable source project and original assets; it does not contain `node_modules` or a prebuilt bundle.
+
+## ALPHA.100 — Three.js visual overhaul
+
+- Removed PlayCanvas completely: no renderer option, source module, runtime import, or npm dependency remains.
+- Three.js WebGL adds a procedural atmospheric sky gradient with horizon glow and subtle night stars, a rounded lit cloud field, improved soft-shadow balance, stronger but restrained SSAO, selective bloom, ACES tone mapping, contrast tuning, SMAA and a light screen-space sharpening pass.
+- Water keeps the original block art and receives a procedural normal map with animated wave direction, stronger dielectric highlights and an environment-based reflection approximation. It is not a full ray-traced reflection system.
+- The existing Three.js WebGPU and Voxolith options remain manual choices. Graphics settings still apply only when the player changes them.
 
 ## Renderers
 
 - **Three.js WebGL** — existing renderer with the PBR atlas maps, procedural HDR environment lighting, ACES tone mapping, ambient occlusion, shadows and post-processing.
 - **Three.js WebGPU** — experimental manual option using Three.js r186 `WebGPURenderer` and TSL post-processing, with a WebGL fallback.
 - **Voxolith WebGPU compatibility renderer** — experimental local snapshot renderer. It is not the upstream Voxolith raymarcher.
-- **PlayCanvas Engine 2.24.4** — new manual option. It mirrors the currently visible Three.js scene geometry and materials into a separate canvas, requests WebGPU first and falls back to WebGL2, and uses PlayCanvas PBR materials, a procedural environment atlas, directional PCF shadows, ACES tone mapping, bloom and SSAO where supported. Select it in **Settings → Renderer**. Switching renderers is manual; if PlayCanvas fails to initialize or render, the client logs a warning and restores the existing Three.js display path.
 
-PlayCanvas is an additional renderer, not a rewrite of the authoritative simulation. The game still uses the existing deterministic modd.io simulation, terrain collision and inventory systems. The extra mirrored scene may cost additional CPU/GPU memory when selected; start with the Balanced graphics quality on integrated graphics and check performance on the actual device.
 
 ## World generation and content
 
@@ -23,7 +28,7 @@ PlayCanvas is an additional renderer, not a rewrite of the authoritative simulat
 
 - `moddio.json` retains the recovery build's explicit `sim.ts`, `server.ts`, and `client/index.html` paths.
 - `sim.ts` remains the deterministic 20 Hz rules entry point; client renderer modules are not imported by the simulation/server.
-- `npm/package.json` and `npm/package-lock.json` include `playcanvas@2.24.4` and its registry lockfile entries. The SDK installs `npm/node_modules` during its build/test workflow and bundles client imports.
+- `npm/package.json` and `npm/package-lock.json` keep the renderer dependency graph in sync; the modd.io SDK installs `npm/node_modules` during its build/test workflow and bundles client imports.
 - The root `package.json` pins the official modd.io CLI/SDK dependency to `0.13.4`.
 
 ## Validation status
