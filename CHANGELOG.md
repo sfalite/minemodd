@@ -1,3 +1,10 @@
+## ALPHA.101 — Three.js shader-pack atmosphere
+
+- Added a restrained screen-space sun-scattering effect and warm-highlight/cool-shadow grading to Three.js WebGL post-processing.
+- Switched the world haze to exponential depth fog, refined the moving sun/shadow alignment through the day cycle, and improved procedural IBL/water specular response.
+- Kept original media intact and PlayCanvas absent from the runtime/dependency graph. Eco skips full-screen processing; Balanced/High use restrained shader-like effects.
+- Validation remains static; no live modd.io publish, hosted Security Check, or physical-GPU test was available.
+
 ## ALPHA.100 — Three.js visual overhaul, PlayCanvas removed
 
 - Removed PlayCanvas from the renderer selector, client code, npm dependency manifest and lockfile. Three.js WebGL remains the default; Three.js WebGPU and Voxolith remain manually selected alternatives.

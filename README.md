@@ -1,13 +1,15 @@
-# Moddcraft V0.1 ALPHA.100
+# Moddcraft V0.1 ALPHA.101
 
 Multiplayer voxel-survival sandbox for the modd.io SDK. This ZIP contains the complete editable source project and original assets; it does not contain `node_modules` or a prebuilt bundle.
 
-## ALPHA.100 — Three.js visual overhaul
+## ALPHA.101 — Three.js shader-pack style
 
-- Removed PlayCanvas completely: no renderer option, source module, runtime import, or npm dependency remains.
-- Three.js WebGL adds a procedural atmospheric sky gradient with horizon glow and subtle night stars, a rounded lit cloud field, improved soft-shadow balance, stronger but restrained SSAO, selective bloom, ACES tone mapping, contrast tuning, SMAA and a light screen-space sharpening pass.
-- Water keeps the original block art and receives a procedural normal map with animated wave direction, stronger dielectric highlights and an environment-based reflection approximation. It is not a full ray-traced reflection system.
-- The existing Three.js WebGPU and Voxolith options remain manual choices. Graphics settings still apply only when the player changes them.
+- Kept PlayCanvas removed. Three.js WebGL remains the primary path, with WebGPU and Voxolith still manual alternatives.
+- Added a lightweight shader-pack-style screen pass: subtle sun scattering when the sun is in view, cool shadow tint, warm sunlit highlights, controlled contrast and preserved voxel-edge sharpness.
+- Switched to depth-based exponential atmospheric haze so distant terrain fades more naturally, and refined the dynamic sun/shadow direction so light stays aligned with the day cycle and the source remains stable near the horizon.
+- Strengthened procedural environment lighting and water's dielectric response, with animated normal-map ripples, clearer specular highlights and an environment-reflection approximation. No external assets are required; original textures remain unchanged.
+- Graphics remain manually controlled. Sun scattering is very restrained in Balanced quality and stronger in High; Eco continues to skip the full-screen effects to protect lower-end GPUs.
+- These are screen-space/environment approximations, not path tracing or true real-time planar water reflections.
 
 ## Renderers
 
