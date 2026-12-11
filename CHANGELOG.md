@@ -1,3 +1,10 @@
+## ALPHA.96 — modd.io CLI update
+
+- Updated the root development dependency from `moddio@0.13.0` to `moddio@0.13.4`.
+- Updated the game title and visible version label to ALPHA.96.
+- Preserved the Three.js, Voxolith and Babylon.js renderers and original assets.
+- This is a dependency update only; the hosted Security Check must still be triggered by an accepted build/publication workflow and has not been verified from this environment.
+
 ## ALPHA.95 — SDK packaging and security audit
 
 - Restored the root `moddio` SDK/CLI dependency and standard scripts.

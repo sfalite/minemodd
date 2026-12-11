@@ -1,4 +1,4 @@
-# Moddcraft V0.1 ALPHA.95
+# Moddcraft V0.1 ALPHA.96
 
 Multiplayer voxel-survival sandbox for the modd.io SDK. The ZIP contains the whole source project and original assets; it does not contain `node_modules` or a locally built bundle.
 
@@ -21,4 +21,9 @@ Renderer selection remains manual. Texture and audio assets were preserved from 
 
 ## Security Check status
 
-The project-level audit for ALPHA.95 is included in `SECURITY-CHECK-AUDIT-ALPHA95.txt`. Static source checks are not the same as the hosted modd.io Security Check. The current official SDK workflow starts the platform's automatic review when a version is successfully built and submitted through `moddio publish`; changing a source ZIP alone cannot command the hosted panel to appear. This environment cannot authenticate to the user's modd.io account or run the hosted review, and npm registry DNS was unavailable during this audit.
+The previous project-level audit for ALPHA.95 is preserved in `SECURITY-CHECK-AUDIT-ALPHA95.txt`. ALPHA.96 updates the root CLI dependency to `moddio@0.13.4`. Static source checks are not the same as the hosted modd.io Security Check. The current official SDK workflow starts the platform's automatic review when a version is successfully built and submitted through `moddio publish`; changing a source ZIP alone cannot command the hosted panel to appear. This environment cannot authenticate to the user's modd.io account or run the hosted review, and npm registry DNS was unavailable during this audit.
+
+
+## ALPHA.96 — CLI update
+
+The root development dependency is pinned to `moddio@0.13.4`, matching the latest published version verified in the official npm registry on December 10, 2026. The local scripts remain `dev`, `test`, `play`, and `publish`. This dependency update does not itself publish the game or trigger the modd.io-hosted Security Check.

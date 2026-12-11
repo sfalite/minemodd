@@ -21,3 +21,6 @@ Whole-project checks performed
 
 Important limitation
 The hosted Security Check is controlled by modd.io. Official documentation says the platform starts its automatic review when the project is successfully built and submitted through the publishing workflow. It cannot be forced to appear with a source-code flag or by changing a ZIP alone. The current environment cannot authenticate to the user's modd.io account, and registry access from the shell failed with DNS EAI_AGAIN, so the official SDK build/test and authenticated upload were not run here. The lockfile hashes above were verified from the official npm registry through the available web fetch tool. This report does not claim that the hosted panel has appeared or that the platform has accepted the project.
+
+
+ALPHA.96 follow-up note (2026-12-10): root package.json now pins moddio@0.13.4. This updates the local CLI dependency declaration only. It does not claim that the platform-hosted Security Check has run or passed.
