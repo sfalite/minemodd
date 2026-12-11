@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#16202a">
-  <title>Moddcraft V0.1 ALPHA.97</title>
+  <title>Moddcraft V0.1 ALPHA.98</title>
   <link rel="stylesheet" href="client/style.css">
 </head>
 <body>
   <canvas id="c" aria-label="Moddcraft 3D voxel world"></canvas>
   <div id="overlay">
     <header id="topbar">
-      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.97</span></div>
+      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.98</span></div>
       <div id="status">Generating your world…</div>
       <button id="server-menu-toggle" type="button" aria-expanded="false" aria-controls="server-panel" title="Press M while the mouse is captured to open servers">Servers <span>M</span></button>
       <button id="craft-toggle" type="button" aria-expanded="false">Inventory <span>E</span></button>
@@ -103,13 +103,13 @@
     <section id="settings-panel" class="panel settings-panel hidden" aria-label="Graphics settings" aria-modal="true" role="dialog">
       <div class="panel-heading"><div><small>VIDEO OPTIONS</small><h2>Settings</h2></div><button id="settings-close" type="button" aria-label="Close settings">×</button></div>
       <p class="panel-note">Manual graphics controls apply to the selected renderer. Renderer selection is never changed in the background; FPS never rewrites your choices.</p>
-      <label class="setting-row" for="graphics-renderer"><span><strong>Renderer</strong><small>Switch only when you choose</small></span><select id="graphics-renderer"><option value="threejs" selected>Three.js (PBR + soft shadows)</option><option value="voxolith">Voxolith WebGPU (experimental)</option></select></label>
+      <label class="setting-row" for="graphics-renderer"><span><strong>Renderer</strong><small>Switch only when you choose</small></span><select id="graphics-renderer"><option value="threejs" selected>Three.js WebGL (PBR + shadows)</option><option value="threejs-webgpu">Three.js WebGPU (TSL + fallback)</option><option value="voxolith">Voxolith WebGPU (experimental)</option></select></label>
       <label class="setting-row" for="graphics-quality"><span><strong>Graphics quality</strong><small>World distance, shadow quality and workload across all renderers</small></span><select id="graphics-quality"><option value="0">Eco</option><option value="1" selected>Balanced</option><option value="2">High</option></select></label>
       <label class="setting-row" for="graphics-resolution"><span><strong>Resolution</strong><small>Internal rendering scale: <output id="resolution-value">100%</output></small></span><input id="graphics-resolution" type="range" min="50" max="150" step="10" value="100"></label>
       <label class="setting-row" for="graphics-textures"><span><strong>Textures</strong><small>Detailed pixel-art blocks and items</small></span><input id="graphics-textures" type="checkbox" checked></label>
       <label class="setting-row" for="graphics-shadows"><span><strong>Shadows</strong><small>Dynamic sun and contact shadows</small></span><input id="graphics-shadows" type="checkbox" checked></label>
       <label class="setting-row" for="graphics-reflections"><span><strong>Reflections</strong><small>Water highlights and specular shine</small></span><input id="graphics-reflections" type="checkbox" checked></label>
-      <label class="setting-row" for="graphics-postfx"><span><strong>Post-processing</strong><small>Post-processing effects for Three.js and Voxolith</small></span><input id="graphics-postfx" type="checkbox" checked></label>
+      <label class="setting-row" for="graphics-postfx"><span><strong>Post-processing</strong><small>PBR lighting, AO and post-effects; WebGPU uses native TSL effects</small></span><input id="graphics-postfx" type="checkbox" checked></label>
       <div class="panel-footer">Settings apply immediately and are saved for the next match. Choose Eco or lower resolution yourself if needed.</div>
     </section>
 

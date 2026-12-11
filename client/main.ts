@@ -307,18 +307,17 @@ function restoreSavedGraphicsSettings(): void {
     if (typeof saved.shadows === 'boolean') shadowsControl.checked = saved.shadows;
     if (typeof saved.reflections === 'boolean') reflectionsControl.checked = saved.reflections;
     if (typeof saved.postProcessing === 'boolean') postFxControl.checked = saved.postProcessing;
-    if (saved.renderer === 'threejs' || saved.renderer === 'voxolith') rendererControl.value = saved.renderer;
+    if (saved.renderer === 'threejs' || saved.renderer === 'threejs-webgpu' || saved.renderer === 'voxolith') rendererControl.value = saved.renderer;
   } catch { /* Browser storage may be unavailable; use the visible default Settings. */ }
 }
-type RendererPreference = 'threejs' | 'voxolith';
+type RendererPreference = 'threejs' | 'threejs-webgpu' | 'voxolith';
 let appliedRendererPreference: RendererPreference = 'threejs';
 function applyRendererPreference(force = false): void {
-  const selected: RendererPreference = rendererControl.value === 'voxolith' ? 'voxolith' : 'threejs';
+  const selected: RendererPreference = rendererControl.value === 'voxolith' ? 'voxolith' : rendererControl.value === 'threejs-webgpu' ? 'threejs-webgpu' : 'threejs';
   const changed = selected !== appliedRendererPreference;
   if (changed || force) {
     appliedRendererPreference = selected;
     renderer.setRendererMode(selected);
-    renderer.setThreeWebGPUFallbackAllowed(false);
     if (selected !== 'voxolith') setVoxolithEnabled(false);
     else setVoxolithEnabled(true);
   }

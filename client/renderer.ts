@@ -63,8 +63,8 @@ type FallingSandView = { x: number; y: number; z: number; progress: number; bloc
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; animalDeathEvents?: AnimalDeathView[]; criticalHitEvents?: CriticalHitView[]; fallingSand?: FallingSandView[]; chunkVersions: Record<string, number>; breakEvents?: BreakEventView[]; time: number };
 type LookAngles = { yaw: number; pitch: number; thirdPerson?: boolean };
-type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhongMaterial> | null; version: number; signature: string };
-type RendererMode = 'threejs' | 'voxolith';
+type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial> | null; version: number; signature: string };
+type RendererMode = 'threejs' | 'threejs-webgpu' | 'voxolith';
 type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
 type Point = [number, number, number];
 type Color = [number, number, number];
@@ -235,6 +235,175 @@ function createFlatColorCanvas(source: HTMLCanvasElement, columns = 1, rows = 1)
   }
   context.putImageData(image, 0, 0);
   return output;
+}
+
+/**
+ * Runtime-only PBR maps derived from the original pixel-art atlas. The source atlas is never
+ * edited or replaced. Per-tile roughness keeps stone/wood matte, ice/glass smoother, and ore
+ * flecks mildly metallic; the height-derived normal map is intentionally subtle for voxel art.
+ */
+function createBlockPbrAtlases(source: HTMLCanvasElement, columns = ATLAS_COLUMNS, rows = ATLAS_ROWS): {
+  normal: HTMLCanvasElement; roughness: HTMLCanvasElement; metalness: HTMLCanvasElement;
+} {
+  // Half-resolution PBR maps keep the added texture memory and startup work modest on Vega 11/mobile.
+  // Their normalized UVs still line up exactly with the original atlas and retain nearest filtering.
+  const width = Math.max(1, Math.floor(source.width / 2)), height = Math.max(1, Math.floor(source.height / 2));
+  const makeCanvas = (): HTMLCanvasElement => {
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; return canvas;
+  };
+  const normalCanvas = makeCanvas(), roughnessCanvas = makeCanvas(), metalnessCanvas = makeCanvas();
+  const scaledSource = document.createElement('canvas'); scaledSource.width = width; scaledSource.height = height;
+  const scaledContext = scaledSource.getContext('2d', { willReadFrequently: true });
+  if (!scaledContext) return { normal: normalCanvas, roughness: roughnessCanvas, metalness: metalnessCanvas };
+  scaledContext.imageSmoothingEnabled = false;
+  scaledContext.drawImage(source, 0, 0, width, height);
+  const srcCtx = scaledContext;
+  const normalCtx = normalCanvas.getContext('2d');
+  const roughCtx = roughnessCanvas.getContext('2d');
+  const metalCtx = metalnessCanvas.getContext('2d');
+  if (!srcCtx || !normalCtx || !roughCtx || !metalCtx) return { normal: normalCanvas, roughness: roughnessCanvas, metalness: metalnessCanvas };
+  let src: ImageData;
+  try { src = srcCtx.getImageData(0, 0, width, height); }
+  catch { return { normal: normalCanvas, roughness: roughnessCanvas, metalness: metalnessCanvas }; }
+  const normal = normalCtx.createImageData(width, height);
+  const roughness = roughCtx.createImageData(width, height);
+  const metalness = metalCtx.createImageData(width, height);
+  const tileWidth = width / columns, tileHeight = height / rows;
+  const clearGlassTiles = new Set([58, 76, 97, 108, 170]);
+  const crystalTiles = new Set([63, 159, 164]);
+  const oreTiles = new Set([7, 43, 44, 52, 53, 63, 98, 108, 159]);
+  const woodTiles = new Set([4, 9, 10, 14, 40, 83, 84, 90, 91, 92, 93, 94, 99, 101, 102, 103, 105, 106, 111, 146, 147, 148, 149, 150]);
+  const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+  const lumaAt = (x: number, y: number, x0: number, y0: number, x1: number, y1: number): number => {
+    const sx = Math.max(x0, Math.min(x1 - 1, x));
+    const sy = Math.max(y0, Math.min(y1 - 1, y));
+    const i = (sy * width + sx) * 4;
+    return (src.data[i] * 0.2126 + src.data[i + 1] * 0.7152 + src.data[i + 2] * 0.0722) / 255;
+  };
+  for (let y = 0; y < height; y++) {
+    const tileY = Math.min(rows - 1, Math.floor(y / tileHeight));
+    const y0 = Math.floor(tileY * tileHeight) + 1, y1 = Math.min(height, Math.ceil((tileY + 1) * tileHeight) - 1);
+    for (let x = 0; x < width; x++) {
+      const tileX = Math.min(columns - 1, Math.floor(x / tileWidth));
+      const tileId = tileY * columns + tileX;
+      const x0 = Math.floor(tileX * tileWidth) + 1, x1 = Math.min(width, Math.ceil((tileX + 1) * tileWidth) - 1);
+      const i = (y * width + x) * 4;
+      const r = src.data[i], g = src.data[i + 1], b = src.data[i + 2], alpha = src.data[i + 3];
+      const lum = (r * 0.2126 + g * 0.7152 + b * 0.0722) / 255;
+      const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+      const saturation = maxC > 0 ? (maxC - minC) / maxC : 0;
+      let baseRoughness = 0.91;
+      if (clearGlassTiles.has(tileId)) baseRoughness = 0.24;
+      else if (crystalTiles.has(tileId)) baseRoughness = 0.32;
+      else if (tileId === 51) baseRoughness = 0.43; // obsidian
+      else if (tileId === 156) baseRoughness = 0.47; // copper grate
+      else if (woodTiles.has(tileId)) baseRoughness = 0.84;
+      else if (tileId === 8 || tileId === 21 || tileId === 76) baseRoughness = 0.96;
+      const noiseByte = ((Math.imul(x + 31, 374761393) ^ Math.imul(y + 17, 668265263) ^ (tileId * 1442695041)) >>> 0) & 255;
+      const microVariation = (noiseByte / 255 - 0.5) * 0.055;
+      const pixelVariation = (lum - 0.5) * 0.035;
+      const roughValue = Math.round(clamp01(baseRoughness + microVariation + pixelVariation) * 255);
+      roughness.data[i] = roughness.data[i + 1] = roughness.data[i + 2] = roughValue; roughness.data[i + 3] = 255;
+
+      // Only visibly colored ore inclusions and the copper grate get a metallic response.
+      let metal = 0.006;
+      if (tileId === 156) metal = 0.34;
+      else if (tileId === 155) metal = 0.14;
+      else if (oreTiles.has(tileId) && saturation > 0.22 && lum > 0.24 && alpha > 40) metal = 0.12 + Math.min(0.12, saturation * 0.12);
+      const metalValue = Math.round(clamp01(metal) * 255);
+      metalness.data[i] = metalness.data[i + 1] = metalness.data[i + 2] = metalValue; metalness.data[i + 3] = 255;
+
+      if (alpha < 8) {
+        normal.data[i] = 128; normal.data[i + 1] = 128; normal.data[i + 2] = 255; normal.data[i + 3] = 255;
+        continue;
+      }
+      const dx = lumaAt(x + 1, y, x0, y0, x1, y1) - lumaAt(x - 1, y, x0, y0, x1, y1);
+      const dy = lumaAt(x, y + 1, x0, y0, x1, y1) - lumaAt(x, y - 1, x0, y0, x1, y1);
+      const nx0 = -dx * 0.72, ny0 = dy * 0.72, nz0 = 1;
+      const norm = Math.hypot(nx0, ny0, nz0) || 1;
+      normal.data[i] = Math.round((nx0 / norm * 0.5 + 0.5) * 255);
+      normal.data[i + 1] = Math.round((ny0 / norm * 0.5 + 0.5) * 255);
+      normal.data[i + 2] = Math.round((nz0 / norm * 0.5 + 0.5) * 255);
+      normal.data[i + 3] = 255;
+    }
+  }
+  normalCtx.putImageData(normal, 0, 0);
+  roughCtx.putImageData(roughness, 0, 0);
+  metalCtx.putImageData(metalness, 0, 0);
+  return { normal: normalCanvas, roughness: roughnessCanvas, metalness: metalnessCanvas };
+}
+
+/** Convert a non-negative float to IEEE-754 binary16 for a small runtime-generated HDRI. */
+function createProceduralHdriTexture(): THREE.DataTexture {
+  const width = 512, height = 256;
+  const pixels = new Uint16Array(width * height * 4);
+  const floatValue = new Float32Array(1);
+  const intValue = new Uint32Array(floatValue.buffer);
+  const toHalf = (value: number): number => {
+    floatValue[0] = Math.max(0, Math.min(65504, value));
+    const bits = intValue[0];
+    const sign = (bits >>> 16) & 0x8000;
+    let exponent = ((bits >>> 23) & 0xff) - 127 + 15;
+    let mantissa = bits & 0x7fffff;
+    if (exponent <= 0) {
+      if (exponent < -10) return sign;
+      mantissa = (mantissa | 0x800000) >>> (1 - exponent);
+      return sign | ((mantissa + 0x1000) >>> 13);
+    }
+    if (exponent >= 31) return sign | 0x7c00;
+    let roundedMantissa = (mantissa + 0x1000) >>> 13;
+    if (roundedMantissa >= 0x400) {
+      exponent += 1;
+      roundedMantissa = 0;
+      if (exponent >= 31) return sign | 0x7c00;
+    }
+    return sign | (exponent << 10) | roundedMantissa;
+  };
+  const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+  const sunAzimuth = 0.48, sunElevation = 0.29;
+  for (let y = 0; y < height; y++) {
+    const elevation = Math.cos((y / (height - 1)) * Math.PI);
+    const skyBlend = Math.pow(Math.max(0, 1 - elevation), 1.18);
+    const groundBlend = Math.pow(Math.max(0, -elevation), 0.85);
+    const horizonBlend = [lerp(0.18, 1.15, skyBlend), lerp(0.34, 1.26, skyBlend), lerp(0.68, 1.38, skyBlend)];
+    const base = elevation >= 0
+      ? horizonBlend
+      : [lerp(1.15, 0.115, groundBlend), lerp(1.26, 0.10, groundBlend), lerp(1.38, 0.075, groundBlend)];
+    for (let x = 0; x < width; x++) {
+      const azimuth = ((x / (width - 1)) - 0.5) * Math.PI * 2;
+      const deltaAz = Math.atan2(Math.sin(azimuth - sunAzimuth), Math.cos(azimuth - sunAzimuth));
+      const angularDistance = Math.hypot(deltaAz * Math.max(0.25, Math.cos(elevation)), elevation - sunElevation);
+      const core = Math.exp(-(angularDistance * angularDistance) / (2 * 0.018 * 0.018));
+      const halo = Math.exp(-(angularDistance * angularDistance) / (2 * 0.115 * 0.115));
+      const i = (y * width + x) * 4;
+      pixels[i] = toHalf(base[0] + core * 34 + halo * 1.85);
+      pixels[i + 1] = toHalf(base[1] + core * 27 + halo * 1.46);
+      pixels[i + 2] = toHalf(base[2] + core * 17 + halo * 0.88);
+      pixels[i + 3] = toHalf(1);
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+  texture.name = 'Moddcraft Procedural HDR Environment';
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createPbrCanvasTexture(canvas: HTMLCanvasElement, name: string): THREE.CanvasTexture {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.name = name;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 function createWaterTexture(): THREE.CanvasTexture {
@@ -610,9 +779,9 @@ function playerTint(id: string): number {
 
 function createAvatar(id: string): Avatar {
   const root = new THREE.Group();
-  const shirt = new THREE.MeshLambertMaterial({ color: playerTint(id) });
-  const skin = new THREE.MeshLambertMaterial({ color: 0xc99a70 });
-  const pants = new THREE.MeshLambertMaterial({ color: 0x303d55 });
+  const shirt = new THREE.MeshStandardMaterial({ color: playerTint(id), roughness: 0.82, metalness: 0.0 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xc99a70, roughness: 0.74, metalness: 0.0 });
+  const pants = new THREE.MeshStandardMaterial({ color: 0x303d55, roughness: 0.9, metalness: 0.0 });
   const materials: THREE.Material[] = [shirt, skin, pants];
   const geometries: THREE.BufferGeometry[] = [];
   const addPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
@@ -679,15 +848,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   });
   // Cap internal render resolution adaptively; CSS resolution stays full-size.
   renderer.setPixelRatio(renderPixelRatioForTier(initialQualityTier, Math.max(1, window.innerWidth), Math.max(1, window.innerHeight)));
+  THREE.ColorManagement.enabled = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.04;
+  renderer.toneMappingExposure = 1.06;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight), false);
 
-  // Separate canvas lets Three.js r186 WebGPURenderer be tried without requesting a second
-  // graphics context from the existing #c canvas. Voxolith remains the higher-priority path;
-  // this renderer is a fallback for eligible devices if the Voxolith-compatible host cannot
-  // become primary. Its canvas is pointer-transparent, so input continues through #c.
+  // Separate canvas lets the player select Three.js WebGPU without requesting a second graphics
+  // context from #c. It is only made visible in the explicit threejs-webgpu Settings mode; its
+  // canvas is pointer-transparent, so input continues through #c and WebGL remains the fallback.
   const threeWebGpuCanvas = document.createElement('canvas');
   threeWebGpuCanvas.id = 'moddcraft-three-webgpu';
   threeWebGpuCanvas.setAttribute('aria-hidden', 'true');
@@ -696,6 +865,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let rendererMode: RendererMode = 'threejs';
   let rendererDestroyed = false;
   let threeWebGpuRenderer: any = null;
+  let threeWebGpuPipeline: any = null;
+  let threeWebGpuPostProcessingFailed = false;
   let threeWebGpuReady = false;
   let threeWebGpuInitStarted = false;
   let threeWebGpuFailed = false;
@@ -723,6 +894,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function setRendererMode(mode: RendererMode): void {
     rendererMode = mode;
     setThreeWebGpuCanvasVisible(false, false);
+    setThreeWebGPUFallbackAllowed(mode === 'threejs-webgpu');
   }
 
   // Real directional shadows are updated in small time/position batches below instead of
@@ -747,6 +919,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const lightningSky = new THREE.Color(0xc7dfff);
   scene.background = daySky.clone();
   scene.fog = new THREE.Fog(daySky, fogNearForTier(activeQualityTier), fogFarForTier(activeQualityTier));
+  // Runtime-generated half-float equirectangular HDRI-style lighting avoids remote assets and
+  // supplies image-based light/reflections to PBR blocks, water, player models and animals.
+  const environmentHdri = createProceduralHdriTexture();
+  scene.environment = environmentHdri;
+  scene.environmentIntensity = 0.55;
 
   const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, cameraFarForTier(activeQualityTier));
   // Keep camera-attached first-person equipment in the scene graph so it is rendered.
@@ -759,9 +936,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // setup while the client was starting. Create a real normal pass first and feed its texture in.
   // If SSAO initialization fails on a browser/GPU, retain the lighter postprocessing chain instead
   // of preventing the entire 3D renderer from starting.
-  const bloom = () => new BloomEffect({ intensity: 0.23, luminanceThreshold: 0.88, luminanceSmoothing: 0.24, mipmapBlur: true });
+  const bloom = () => new BloomEffect({ intensity: 0.27, luminanceThreshold: 0.91, luminanceSmoothing: 0.28, mipmapBlur: true });
   const brightness = () => new BrightnessContrastEffect({ brightness: 0.003, contrast: 0.065 });
-  const vignette = () => new VignetteEffect({ offset: 0.48, darkness: 0.18 });
+  const vignette = () => new VignetteEffect({ offset: 0.52, darkness: 0.13 });
   const buildComposer = (withSsao: boolean): EffectComposer => {
     const value = new EffectComposer(renderer);
     value.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
@@ -770,7 +947,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const normalPass = new NormalPass(scene, camera, { resolutionScale: 0.5 });
       value.addPass(normalPass);
       const ssao = new SSAOEffect(camera, normalPass.texture, {
-        samples: 8, rings: 3, radius: 2.2, intensity: 1.15, luminanceInfluence: 0.62,
+        samples: 12, rings: 4, radius: 2.45, intensity: 1.28, luminanceInfluence: 0.64,
         resolutionScale: 0.5,
       });
       value.addPass(new EffectPass(camera, ssao, bloom(), brightness(), vignette()));
@@ -795,10 +972,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     threeWebGpuInitStarted = true;
     let candidate: any = null;
     try {
-      // Three.js r186 exports this renderer through the dedicated subpath. It can use WebGPU
-      // when available and its own WebGL2 backend otherwise; postprocessing's old EffectComposer
-      // is intentionally bypassed in this path because it only targets WebGLRenderer.
-      const threeWebGpuModule = await import('three/webgpu');
+      // WebGPURenderer shares the exact scene and PBR assets with the WebGL renderer. TSL's
+      // RenderPipeline adds a WebGPU-native bloom + FXAA chain; it does not use WebGL EffectComposer.
+      const [threeWebGpuModule, tslModule, bloomModule, fxaaModule] = await Promise.all([
+        import('three/webgpu'),
+        import('three/tsl'),
+        import('three/addons/tsl/display/BloomNode.js'),
+        import('three/addons/tsl/display/FXAANode.js'),
+      ]);
       candidate = new threeWebGpuModule.WebGPURenderer({
         canvas: threeWebGpuCanvas,
         antialias: activeQualityTier >= 1,
@@ -809,32 +990,76 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
       candidate.setPixelRatio(renderPixelRatioForTier(activeQualityTier, width, height));
       candidate.setSize(width, height, false);
-      // WebGPURenderer initialization is asynchronous. Await it before using the shared scene.
+      candidate.toneMapping = THREE.ACESFilmicToneMapping;
+      candidate.toneMappingExposure = 1.06;
+      candidate.outputColorSpace = THREE.SRGBColorSpace;
+      if (candidate.shadowMap) {
+        candidate.shadowMap.enabled = manualShadowsEnabled;
+        candidate.shadowMap.type = THREE.PCFSoftShadowMap;
+      }
       await candidate.init();
       if (typeof candidate.compileAsync === 'function') await candidate.compileAsync(scene, camera);
       if (!threeWebGpuFallbackAllowed || isVoxolithPrimaryRenderer()) {
         candidate.dispose?.();
+        threeWebGpuInitStarted = false;
         return;
       }
       threeWebGpuRenderer = candidate;
       threeWebGpuReady = true;
       threeWebGpuFirstFrame = false;
       threeWebGpuCanvas.style.display = 'none';
+
+      // Native TSL post-processing for WebGPU. renderOutput applies ACES/output color transform
+      // before FXAA, as required by Three.js's FXAA node. If a node fails on a device, raw
+      // WebGPURenderer remains usable instead of tearing down the selected renderer.
+      try {
+        const pipeline = new threeWebGpuModule.RenderPipeline(candidate);
+        pipeline.outputColorTransform = false;
+        const scenePass = tslModule.pass(scene, camera);
+        const linearScene = scenePass.getTextureNode('output');
+        const glow = bloomModule.bloom(linearScene, 0.17, 0.28, 0.90);
+        const toneMappedOutput = tslModule.renderOutput(linearScene.add(glow));
+        pipeline.outputNode = fxaaModule.fxaa(toneMappedOutput);
+        threeWebGpuPipeline = pipeline;
+        threeWebGpuPostProcessingFailed = false;
+      } catch (error) {
+        threeWebGpuPipeline = null;
+        threeWebGpuPostProcessingFailed = true;
+        console.warn('Moddcraft: WebGPU post-processing nodes could not initialize; using WebGPURenderer without TSL effects.', error);
+      }
     } catch (error) {
       try { candidate?.dispose?.(); } catch { /* best-effort cleanup */ }
       threeWebGpuFailed = true;
       threeWebGpuReady = false;
       threeWebGpuRenderer = null;
+      threeWebGpuPipeline = null;
       setThreeWebGpuCanvasVisible(false);
       console.warn('Moddcraft: Three.js WebGPURenderer could not initialize; keeping the proven WebGL fallback.', error);
     }
   }
 
+  function renderThreeWebGpuFrame(): void {
+    if (!threeWebGpuRenderer) throw new Error('Three.js WebGPU renderer is not ready.');
+    if (manualPostProcessingEnabled && threeWebGpuPipeline && !threeWebGpuPostProcessingFailed) {
+      try {
+        threeWebGpuPipeline.render();
+        return;
+      } catch (error) {
+        try { threeWebGpuPipeline.dispose?.(); } catch { /* best-effort cleanup */ }
+        threeWebGpuPipeline = null;
+        threeWebGpuPostProcessingFailed = true;
+        console.warn('Moddcraft: TSL post-processing failed on this WebGPU device; drawing the scene directly.', error);
+      }
+    }
+    threeWebGpuRenderer.render(scene, camera);
+  }
+
   function setThreeWebGPUFallbackAllowed(allowed: boolean): void {
     threeWebGpuFallbackAllowed = !!allowed;
     if (threeWebGpuFallbackAllowed) {
-      threeWebGpuEligibleSince = performance.now();
-      threeWebGpuFailed = false;
+      // WebGPU starts immediately only after the player explicitly selects it in Settings.
+      threeWebGpuEligibleSince = performance.now() - 10501;
+      if (threeWebGpuFailed) { threeWebGpuInitStarted = false; threeWebGpuFailed = false; }
     } else {
       setThreeWebGpuCanvasVisible(false);
     }
@@ -843,11 +1068,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // A compact, articulated voxel hand anchored in the lower-right of the view.
   // The cuff separates the sleeve from the skin and small fingers make the silhouette readable.
   const handRoot = new THREE.Group();
-  const sleeveMaterial = new THREE.MeshLambertMaterial({ color: 0x3b76a7 });
-  const skinMaterial = new THREE.MeshLambertMaterial({ color: 0xc9946a });
-  const cuffMaterial = new THREE.MeshLambertMaterial({ color: 0x284f70 });
+  const sleeveMaterial = new THREE.MeshStandardMaterial({ color: 0x3b76a7, roughness: 0.82, metalness: 0.0 });
+  const skinMaterial = new THREE.MeshStandardMaterial({ color: 0xc9946a, roughness: 0.73, metalness: 0.0 });
+  const cuffMaterial = new THREE.MeshStandardMaterial({ color: 0x284f70, roughness: 0.78, metalness: 0.0 });
   const handMaterials: THREE.Material[] = [sleeveMaterial, skinMaterial, cuffMaterial];
-  const handBaseColors = handMaterials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex());
+  const handBaseColors = handMaterials.map((material) => (material as THREE.MeshStandardMaterial).color.getHex());
   const handGeometries: THREE.BufferGeometry[] = [];
   const addHandPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
     const mesh = new THREE.Mesh(geometry, material);
@@ -878,7 +1103,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.position.set(32, 34, -10);
   sun.target.position.set(32, 0, 32);
   sun.castShadow = activeQualityTier > 0;
-  sun.shadow.mapSize.set(activeQualityTier === 0 ? 384 : activeQualityTier === 1 ? 768 : 1280, activeQualityTier === 0 ? 384 : activeQualityTier === 1 ? 768 : 1280);
+  sun.shadow.mapSize.set(activeQualityTier === 0 ? 512 : activeQualityTier === 1 ? 1024 : 2048, activeQualityTier === 0 ? 512 : activeQualityTier === 1 ? 1024 : 2048);
   sun.shadow.camera.left = -20;
   sun.shadow.camera.right = 20;
   sun.shadow.camera.top = 20;
@@ -887,8 +1112,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.shadow.camera.far = 95;
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.00018;
-  sun.shadow.normalBias = activeQualityTier === 0 ? 0.026 : activeQualityTier === 1 ? 0.014 : 0.009;
-  sun.shadow.radius = activeQualityTier === 0 ? 1.5 : activeQualityTier === 1 ? 2.0 : 2.8;
+  sun.shadow.normalBias = activeQualityTier === 0 ? 0.021 : activeQualityTier === 1 ? 0.011 : 0.0065;
+  sun.shadow.radius = activeQualityTier === 0 ? 1.45 : activeQualityTier === 1 ? 2.0 : 2.6;
   scene.add(sun, sun.target);
   let lastShadowUpdateBucket = -1;
   let lastShadowAnchorX = Number.NaN;
@@ -1049,6 +1274,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   setVoxolithTextureAtlas(blockAtlasCanvas);
   const blockAtlasTexture = new THREE.CanvasTexture(blockAtlasCanvas);
   const flatBlockAtlasTexture = new THREE.CanvasTexture(flatBlockAtlasCanvas);
+  const pbrAtlasCanvases = createBlockPbrAtlases(blockAtlasCanvas, ATLAS_COLUMNS, ATLAS_ROWS);
+  const blockNormalTexture = createPbrCanvasTexture(pbrAtlasCanvases.normal, 'Moddcraft block normal atlas');
+  const blockRoughnessTexture = createPbrCanvasTexture(pbrAtlasCanvases.roughness, 'Moddcraft block roughness atlas');
+  const blockMetalnessTexture = createPbrCanvasTexture(pbrAtlasCanvases.metalness, 'Moddcraft block metalness atlas');
   blockAtlasTexture.colorSpace = THREE.SRGBColorSpace;
   blockAtlasTexture.magFilter = THREE.NearestFilter;
   blockAtlasTexture.minFilter = THREE.NearestFilter;
@@ -1065,7 +1294,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   flatBlockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();
   const flatDropTextures = new Map<number, THREE.CanvasTexture>();
-  const blockMaterial = new THREE.MeshStandardMaterial({ map: blockAtlasTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.015 });
+  const blockMaterial = new THREE.MeshStandardMaterial({ map: blockAtlasTexture, normalMap: blockNormalTexture, roughnessMap: blockRoughnessTexture, metalnessMap: blockMetalnessTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide, roughness: 1.0, metalness: 1.0 });
+  blockMaterial.normalScale.set(0.12, 0.12);
+  blockMaterial.envMapIntensity = 0.9;
   // Held objects reuse the same actual 3D models as world drops (cubes, tools,
   // plants and faceted item meshes), rather than flattening non-block items into icon planes.
   // These are created lazily when a hotbar slot changes, then disposed on replacement.
@@ -1122,7 +1353,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     avatar.heldRoot.visible = true;
   }
   const waterTexture = createWaterTexture();
-  const waterMaterial = new THREE.MeshPhongMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, specular: 0x6e9fc2, shininess: 22 });
+  const waterMaterial = new THREE.MeshPhysicalMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, roughness: 0.18, metalness: 0.0, clearcoat: 0.48, clearcoatRoughness: 0.12, ior: 1.333 });
   const crackTexture = createCrackTexture();
   setVoxolithMiningTexture(crackTexture.image as CanvasImageSource);
   const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
@@ -1445,7 +1676,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       avatar.root.position.set(origin.x, origin.y + Math.sin(t * Math.PI) * 0.13, origin.z);
       avatar.root.rotation.set(0.10 * eased, -avatar.deathYaw, avatar.deathDirection * 1.43 * eased);
       avatar.root.scale.set(1, 1 - 0.05 * eased, 1);
-      for (const material of avatar.materials) (material as THREE.MeshLambertMaterial).color.setHex(0xb9282e);
+      for (const material of avatar.materials) (material as THREE.MeshStandardMaterial).color.setHex(0xb9282e);
       return true;
     }
     if (elapsed < disappearAt) {
@@ -1455,7 +1686,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       avatar.root.position.set(origin.x, origin.y - t * 0.20, origin.z);
       avatar.root.rotation.set(0.10, -avatar.deathYaw, avatar.deathDirection * 1.43);
       avatar.root.scale.set(remain * 0.98, remain, remain * 0.98);
-      for (const material of avatar.materials) (material as THREE.MeshLambertMaterial).color.setHex(0xb9282e);
+      for (const material of avatar.materials) (material as THREE.MeshStandardMaterial).color.setHex(0xb9282e);
       return true;
     }
 
@@ -1623,13 +1854,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     renderer.shadowMap.enabled = manualShadowsEnabled;
     sun.castShadow = manualShadowsEnabled;
     if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = manualShadowsEnabled;
-    const shadowSize = tier === 0 ? 384 : tier === 1 ? 768 : 1280;
+    const shadowSize = tier === 0 ? 512 : tier === 1 ? 1024 : 2048;
     if (sun.shadow.mapSize.x !== shadowSize || sun.shadow.mapSize.y !== shadowSize) {
       sun.shadow.mapSize.set(shadowSize, shadowSize);
       sun.shadow.camera.updateProjectionMatrix();
     }
-    sun.shadow.normalBias = tier === 0 ? 0.026 : tier === 1 ? 0.014 : 0.009;
-    sun.shadow.radius = tier === 0 ? 1.5 : tier === 1 ? 2.0 : 2.8;
+    sun.shadow.normalBias = tier === 0 ? 0.021 : tier === 1 ? 0.011 : 0.0065;
+    sun.shadow.radius = tier === 0 ? 1.45 : tier === 1 ? 2.0 : 2.6;
     requestShadowRefresh();
     lastShadowUpdateBucket = -1;
     lastShadowAnchorX = Number.NaN;
@@ -2475,7 +2706,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const legs: THREE.Object3D[] = [];
     const addPart = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, leg = false) => {
       const geometry = new THREE.BoxGeometry(w, h, d);
-      const material = new THREE.MeshLambertMaterial({ color });
+      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.84, metalness: 0.0 });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
       mesh.castShadow = true;
@@ -2491,7 +2722,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         const pivot = new THREE.Group();
         pivot.position.set(x, legH, z);
         const geometry = new THREE.BoxGeometry(side, legH, side);
-        const material = new THREE.MeshLambertMaterial({ color });
+        const material = new THREE.MeshStandardMaterial({ color, roughness: 0.84, metalness: 0.0 });
         const mesh = new THREE.Mesh(geometry, material);
         mesh.position.y = -legH / 2;
         mesh.castShadow = true;
@@ -2600,7 +2831,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     return {
       root, kind, materials, geometries, legs,
-      baseColors: materials.map((material) => (material as THREE.MeshLambertMaterial).color.getHex()),
+      baseColors: materials.map((material) => (material as THREE.MeshStandardMaterial).color.getHex()),
       navHeading: null, lastNavAt: -10000, behavior: createMobBehaviorController(),
       deathStartedAt: -1, deathSequenceActive: false, deathEffectSpawned: false,
       deathOrigin: new THREE.Vector3(), deathDirection: 1, deathYaw: 0, deathEventId: -1,
@@ -2647,7 +2878,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       entry.root.position.set(origin.x, origin.y + Math.sin(t * Math.PI) * 0.08, origin.z);
       entry.root.rotation.set(0.12 * eased, -entry.deathYaw, entry.deathDirection * 1.38 * eased);
       entry.root.scale.set(1, 1 - 0.04 * eased, 1);
-      for (const material of entry.materials) (material as THREE.MeshLambertMaterial).color.setHex(0xb9282e);
+      for (const material of entry.materials) (material as THREE.MeshStandardMaterial).color.setHex(0xb9282e);
       return true;
     }
     if (elapsed < disappearAt) {
@@ -2657,7 +2888,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       entry.root.position.set(origin.x, origin.y - t * 0.18, origin.z);
       entry.root.rotation.set(0.12, -entry.deathYaw, entry.deathDirection * 1.38);
       entry.root.scale.set(remain * 0.98, remain, remain * 0.98);
-      for (const material of entry.materials) (material as THREE.MeshLambertMaterial).color.setHex(0xb9282e);
+      for (const material of entry.materials) (material as THREE.MeshStandardMaterial).color.setHex(0xb9282e);
       return true;
     }
     entry.root.visible = false;
@@ -2752,7 +2983,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         entry.root.rotation.y = Math.atan2(-vehicle.velocity.x, -vehicle.velocity.z);
       }
       const hurt = (animal.hurtTicks || 0) > 0;
-      for (let i = 0; i < entry.materials.length; i++) (entry.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : entry.baseColors[i]);
+      for (let i = 0; i < entry.materials.length; i++) (entry.materials[i] as THREE.MeshStandardMaterial).color.setHex(hurt ? 0xff2828 : entry.baseColors[i]);
       const visualIntent = entry.behavior.update(animal.hurtTicks || 0, animal.speed);
       const moving = visualIntent !== 'idle';
       const stride = moving ? Math.sin(animationTime + animal.id) * (visualIntent === 'flee' ? 0.48 : 0.36) : 0;
@@ -2806,7 +3037,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       avatar.hasTarget = true;
       avatar.lastNotice = p.notice || '';
       const hurt = (p.hurtTicks || 0) > 0;
-      for (let i = 0; i < avatar.materials.length; i++) (avatar.materials[i] as THREE.MeshLambertMaterial).color.setHex(hurt ? 0xff2828 : avatar.baseColors[i]);
+      for (let i = 0; i < avatar.materials.length; i++) (avatar.materials[i] as THREE.MeshStandardMaterial).color.setHex(hurt ? 0xff2828 : avatar.baseColors[i]);
       // Keep the shortest angular path, but do not add a second exponential rotation delay.
       const desiredYaw = -p.yaw;
       const yawDelta = Math.atan2(Math.sin(desiredYaw - avatar.root.rotation.y), Math.cos(desiredYaw - avatar.root.rotation.y));
@@ -2898,8 +3129,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const now = performance.now();
     syncChunks(state, self.x, self.z);
 
-    // Avoid doubling GPU work on weaker devices. Eligible systems try Voxolith first; only if
-    // it has not become primary after a grace period will Three.js WebGPURenderer be initialized.
+    // Do not initialize the extra WebGPU context in the background. It starts only after the
+    // player explicitly selects Three.js WebGPU in Settings; Voxolith is a separate manual mode.
     if (threeWebGpuFallbackAllowed && !threeWebGpuInitStarted && !threeWebGpuReady && !threeWebGpuFailed &&
         !isVoxolithPrimaryRenderer() && now - threeWebGpuEligibleSince > 10500) {
       void initializeThreeWebGpuFallback();
@@ -3078,7 +3309,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     lastLocalHealth = self.health;
     lastLocalHurtTicks = self.hurtTicks || 0;
     const localHurt = (self.hurtTicks || 0) > 0;
-    for (let i = 0; i < handMaterials.length; i++) (handMaterials[i] as THREE.MeshLambertMaterial).color.setHex(localHurt ? 0xff2828 : handBaseColors[i]);
+    for (let i = 0; i < handMaterials.length; i++) (handMaterials[i] as THREE.MeshStandardMaterial).color.setHex(localHurt ? 0xff2828 : handBaseColors[i]);
     const rawFrameSeconds = Math.max(0.001, Math.min(0.25, (now - lastDrawTime) / 1000));
     const dt = Math.max(0.001, Math.min(0.05, rawFrameSeconds));
     lastDrawFrameMs = rawFrameSeconds * 1000;
@@ -3214,6 +3445,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
     cloudMaterial.color.setHex(storm ? 0x48535f : raining ? 0x74818e : daylight < 0.2 ? 0x687487 : 0xffffff);
     hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
+    // Rotate the procedural half-float environment with the world clock and lower IBL during
+    // night/storms. This is generated locally, so it works offline and leaves all original art intact.
+    scene.environmentRotation.y = -phase * Math.PI * 2;
+    scene.environmentIntensity = (0.12 + 0.48 * daylight) * (raining ? (storm ? 0.56 : 0.78) : 1) + (lightning ? 0.22 : 0);
     sun.color.setRGB(1.0, 0.92 - horizonWarmth * 0.18, 0.80 - horizonWarmth * 0.30);
     sun.intensity = (0.04 + 1.95 * daylight) * (raining ? (storm ? 0.42 : 0.68) : 1) + (lightning ? 1.7 : 0);
     rainDrops.visible = raining && !voxolithFullScenePrimary;
@@ -3297,8 +3532,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
     // Refresh the shadow map on a small cadence or after moving the shadow anchor several blocks.
     // Geometry still renders at display rate; only the costly shadow pass is throttled.
-    const shadowUpdateInterval = activeQualityTier === 0 ? 48 : activeQualityTier === 1 ? 30 : 16;
-    const shadowAnchorThreshold = activeQualityTier === 0 ? 10 : activeQualityTier === 1 ? 7 : 4;
+    const shadowUpdateInterval = activeQualityTier === 0 ? 48 : activeQualityTier === 1 ? 24 : 12;
+    const shadowAnchorThreshold = activeQualityTier === 0 ? 10 : activeQualityTier === 1 ? 5 : 3;
     const shadowBucket = Math.floor(state.time / shadowUpdateInterval);
     if (shadowBucket !== lastShadowUpdateBucket ||
         !Number.isFinite(lastShadowAnchorX) ||
@@ -3448,7 +3683,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       setThreeWebGpuCanvasVisible(false, true);
     } else if (threeWebGpuFallbackAllowed && threeWebGpuReady && threeWebGpuRenderer) {
       try {
-        threeWebGpuRenderer.render(scene, camera);
+        renderThreeWebGpuFrame();
         threeWebGpuFirstFrame = true;
         setThreeWebGpuCanvasVisible(true);
       } catch (error) {
@@ -3528,12 +3763,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     waterTexture.dispose();
     blockAtlasTexture.dispose();
     flatBlockAtlasTexture.dispose();
+    blockNormalTexture.dispose();
+    blockRoughnessTexture.dispose();
+    blockMetalnessTexture.dispose();
+    environmentHdri.dispose();
     for (const texture of dropTextures.values()) texture.dispose();
     for (const texture of flatDropTextures.values()) texture.dispose();
     dropTextures.clear();
     flatDropTextures.clear();
     disposeLocalNavigation();
     composer.dispose();
+    try { threeWebGpuPipeline?.dispose?.(); } catch { /* best-effort cleanup */ }
+    threeWebGpuPipeline = null;
     try { threeWebGpuRenderer?.dispose?.(); } catch { /* best-effort cleanup */ }
     threeWebGpuRenderer = null;
     threeWebGpuReady = false;
@@ -3570,14 +3811,20 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     if (typeof settings.reflections === 'boolean' && settings.reflections !== manualReflectionsEnabled) {
       manualReflectionsEnabled = settings.reflections;
-      waterMaterial.specular.setHex(manualReflectionsEnabled ? 0x6e9fc2 : 0x000000);
-      waterMaterial.shininess = manualReflectionsEnabled ? 22 : 0;
+      waterMaterial.clearcoat = manualReflectionsEnabled ? 0.48 : 0.0;
+      waterMaterial.roughness = manualReflectionsEnabled ? 0.18 : 0.66;
       waterMaterial.needsUpdate = true;
     }
     if (typeof settings.postProcessing === 'boolean' && settings.postProcessing !== manualPostProcessingEnabled) manualPostProcessingEnabled = settings.postProcessing;
     if (typeof settings.textures === 'boolean' && settings.textures !== manualTexturesEnabled) {
       manualTexturesEnabled = settings.textures;
       blockMaterial.map = manualTexturesEnabled ? blockAtlasTexture : flatBlockAtlasTexture;
+      blockMaterial.normalMap = manualTexturesEnabled ? blockNormalTexture : null;
+      blockMaterial.roughnessMap = manualTexturesEnabled ? blockRoughnessTexture : null;
+      blockMaterial.metalnessMap = manualTexturesEnabled ? blockMetalnessTexture : null;
+      blockMaterial.roughness = manualTexturesEnabled ? 1.0 : 0.9;
+      blockMaterial.metalness = manualTexturesEnabled ? 1.0 : 0.015;
+      blockMaterial.normalScale.setScalar(manualTexturesEnabled ? 0.12 : 0.0);
       blockMaterial.needsUpdate = true;
       waterMaterial.map = manualTexturesEnabled ? waterTexture : null;
       waterMaterial.color.setHex(manualTexturesEnabled ? 0xffffff : 0x5c9bc5);
