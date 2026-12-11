@@ -44,8 +44,6 @@ const KEEP_CHUNK_RADIUS = 9;
 const MAX_CHUNK_BUILDS_PER_FRAME = 3;
 const MAX_CHUNK_MESH_JOBS_LOW = 1;
 const MAX_CHUNK_MESH_JOBS_HIGH = 2;
-const FOG_NEAR = 58;
-const FOG_FAR = 118;
 const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
 const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay unchanged
 
@@ -861,8 +859,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const pixelRatioCapForTier = (tier: number): number => tier <= 0 ? 1.0 : tier === 1 ? 1.25 : 1.5;
   const pixelBudgetForTier = (tier: number): number => tier <= 0 ? 1_400_000 : tier === 1 ? 2_700_000 : 4_800_000;
   const cameraFarForTier = (tier: number): number => tier <= 0 ? 112 : tier === 1 ? 152 : 190;
-  const fogNearForTier = (tier: number): number => tier <= 0 ? 20 : tier === 1 ? 36 : FOG_NEAR;
-  const fogFarForTier = (tier: number): number => tier <= 0 ? 48 : tier === 1 ? 82 : FOG_FAR;
+  const fogDensityForTier = (tier: number): number => tier <= 0 ? 0.014 : tier === 1 ? 0.0095 : 0.0068;
   const renderPixelRatioForTier = (tier: number, width: number, height: number): number => {
     const safeWidth = Math.max(1, width), safeHeight = Math.max(1, height);
     const deviceRatio = Math.max(0.5, Math.min(2, window.devicePixelRatio || 1));
@@ -959,12 +956,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const stormSky = new THREE.Color(0x56697e);
   const lightningSky = new THREE.Color(0xc7dfff);
   scene.background = daySky.clone();
-  scene.fog = new THREE.Fog(daySky, fogNearForTier(activeQualityTier), fogFarForTier(activeQualityTier));
+  scene.fog = new THREE.FogExp2(daySky, fogDensityForTier(activeQualityTier));
   // Runtime-generated half-float equirectangular HDRI-style lighting avoids remote assets and
   // supplies image-based light/reflections to PBR blocks, water, player models and animals.
   const environmentHdri = createProceduralHdriTexture();
   scene.environment = environmentHdri;
-  scene.environmentIntensity = 0.55;
+  scene.environmentIntensity = 0.66;
 
   const camera = new THREE.PerspectiveCamera(74, Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight), 0.05, cameraFarForTier(activeQualityTier));
   // Keep camera-attached first-person equipment in the scene graph so it is rendered.
@@ -1043,9 +1040,54 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // setup while the client was starting. Create a real normal pass first and feed its texture in.
   // If SSAO initialization fails on a browser/GPU, retain the lighter postprocessing chain instead
   // of preventing the entire 3D renderer from starting.
-  const bloom = () => new BloomEffect({ intensity: 0.20, luminanceThreshold: 0.96, luminanceSmoothing: 0.24, mipmapBlur: true });
-  const brightness = () => new BrightnessContrastEffect({ brightness: 0.002, contrast: 0.055 });
-  const vignette = () => new VignetteEffect({ offset: 0.56, darkness: 0.075 });
+  const bloom = () => new BloomEffect({ intensity: 0.20, luminanceThreshold: 0.98, luminanceSmoothing: 0.24, mipmapBlur: true });
+  const brightness = () => new BrightnessContrastEffect({ brightness: 0.002, contrast: 0.058 });
+  const vignette = () => new VignetteEffect({ offset: 0.58, darkness: 0.065 });
+  const projectedSunScratch = new THREE.Vector3();
+  const shaderLookUniforms = {
+    sunScreenPosition: new THREE.Uniform<THREE.Vector2>(new THREE.Vector2(0.78, 0.72)),
+    sunRayStrength: new THREE.Uniform<number>(0.0),
+    colorGradeStrength: new THREE.Uniform<number>(0.72),
+  };
+  const makeShaderLookEffect = (): Effect => new Effect('ModdcraftShaderPackLook', `
+    uniform vec2 sunScreenPosition;
+    uniform float sunRayStrength;
+    uniform float colorGradeStrength;
+    void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+      vec3 source = inputColor.rgb;
+      float luminance = dot(source, vec3(0.2126, 0.7152, 0.0722));
+      float shadows = 1.0 - smoothstep(0.055, 0.43, luminance);
+      float highlights = smoothstep(0.58, 0.96, luminance);
+      // Restrained cool shadow / warm sunlight split-tone, without flattening pixel textures.
+      vec3 graded = source;
+      graded += vec3(0.004, 0.008, 0.016) * shadows * colorGradeStrength;
+      graded += vec3(0.015, 0.007, -0.002) * highlights * colorGradeStrength;
+      graded = (graded - vec3(0.5)) * 1.025 + vec3(0.5);
+
+      // A very light 5-tap sun-scattering approximation. It is intentionally subtle: it adds
+      // a shader-pack glow around bright sky/sun pixels without blurring the entire image.
+      vec2 rayStep = (sunScreenPosition - uv) * 0.18;
+      vec2 rayUv = uv;
+      float rays = 0.0;
+      float weight = 1.0;
+      for (int i = 0; i < 5; i++) {
+        rayUv += rayStep;
+        vec3 tapColor = texture2D(inputBuffer, clamp(rayUv, vec2(0.002), vec2(0.998))).rgb;
+        float tapLuma = dot(tapColor, vec3(0.2126, 0.7152, 0.0722));
+        rays += smoothstep(0.66, 0.98, tapLuma) * weight;
+        weight *= 0.78;
+      }
+      rays = clamp(rays * 0.15, 0.0, 0.65);
+      float sunDistance = length(uv - sunScreenPosition);
+      float softHalo = exp(-sunDistance * 20.0) * 0.04;
+      graded += vec3(1.0, 0.77, 0.52) * (rays * sunRayStrength + softHalo * sunRayStrength);
+      outputColor = vec4(max(graded, vec3(0.0)), inputColor.a);
+    }
+  `, { uniforms: new Map([
+    ['sunScreenPosition', shaderLookUniforms.sunScreenPosition],
+    ['sunRayStrength', shaderLookUniforms.sunRayStrength],
+    ['colorGradeStrength', shaderLookUniforms.colorGradeStrength],
+  ]) });
   let sharpnessStrengthUniform: THREE.Uniform<number> | null = null;
   const makeSharpnessEffect = (): Effect => {
     const strengthUniform = new THREE.Uniform<number>(activeQualityTier === 2 ? 0.095 : 0.068);
@@ -1076,9 +1118,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         samples: 12, rings: 4, radius: 2.85, intensity: 1.38, luminanceInfluence: 0.58,
         resolutionScale: 0.5,
       });
-      value.addPass(new EffectPass(camera, ssao, bloom(), brightness(), vignette()));
+      value.addPass(new EffectPass(camera, ssao, bloom(), brightness(), vignette(), makeShaderLookEffect()));
     } else {
-      value.addPass(new EffectPass(camera, bloom(), brightness(), vignette()));
+      value.addPass(new EffectPass(camera, bloom(), brightness(), vignette(), makeShaderLookEffect()));
     }
     value.addPass(new EffectPass(camera, new SMAAEffect()));
     // Run the small convolution pass separately after SMAA so it restores block-edge clarity
@@ -1229,8 +1271,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const hemisphere = new THREE.HemisphereLight(0xc8e5ff, 0x53412d, 1.25);
   scene.add(hemisphere);
   const sun = new THREE.DirectionalLight(0xfff0d2, 1.6);
-  sun.position.set(32, 34, -10);
-  sun.target.position.set(32, 0, 32);
+  sun.position.set(0, 34, -26);
+  sun.target.position.set(0, 0, 0);
   sun.castShadow = activeQualityTier > 0;
   sun.shadow.mapSize.set(activeQualityTier === 0 ? 512 : activeQualityTier === 1 ? 1024 : 2048, activeQualityTier === 0 ? 512 : activeQualityTier === 1 ? 1024 : 2048);
   sun.shadow.camera.left = -20;
@@ -1485,10 +1527,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const waterNormalTexture = createWaterNormalTexture();
   const waterMaterial = new THREE.MeshPhysicalMaterial({
     map: waterTexture, normalMap: waterNormalTexture, vertexColors: true, transparent: true,
-    opacity: 0.84, depthWrite: false, side: THREE.DoubleSide, roughness: 0.23, metalness: 0.0,
-    clearcoat: 0.66, clearcoatRoughness: 0.085, ior: 1.333, reflectivity: 0.72, envMapIntensity: 0.82,
+    opacity: 0.86, depthWrite: false, side: THREE.DoubleSide, roughness: 0.16, metalness: 0.0,
+    clearcoat: 0.82, clearcoatRoughness: 0.045, ior: 1.333, reflectivity: 0.85, envMapIntensity: 1.08,
   });
-  waterMaterial.normalScale.set(0.34, 0.34);
+  waterMaterial.normalScale.set(0.38, 0.38);
   const crackTexture = createCrackTexture();
   setVoxolithMiningTexture(crackTexture.image as CanvasImageSource);
   const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
@@ -1983,10 +2025,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // instances, shorter far/fog planes, lighter post-processing and lower-frequency shadows.
     camera.far = cameraFarForTier(tier);
     camera.updateProjectionMatrix();
-    if (scene.fog instanceof THREE.Fog) {
-      scene.fog.near = fogNearForTier(tier);
-      scene.fog.far = fogFarForTier(tier);
-    }
+    if (scene.fog instanceof THREE.FogExp2) scene.fog.density = fogDensityForTier(tier);
     renderer.shadowMap.enabled = manualShadowsEnabled;
     sun.castShadow = manualShadowsEnabled;
     if (threeWebGpuReady && threeWebGpuRenderer?.shadowMap) threeWebGpuRenderer.shadowMap.enabled = manualShadowsEnabled;
@@ -3601,7 +3640,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     blockMaterial.colorWrite = !voxolithFullScenePrimary;
     blockMaterial.depthTest = true;
     blockMaterial.depthWrite = true;
-    if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
+    if (scene.fog) scene.fog.color.copy(skyColor);
     const zenithTarget = new THREE.Color(0x16345f).lerp(new THREE.Color(0x3c83c4), daylight);
     const horizonTarget = skyColor.clone().lerp(new THREE.Color(0xb8d7ed), daylight * 0.28);
     if (raining) {
@@ -3622,7 +3661,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // Rotate the procedural half-float environment with the world clock and lower IBL during
     // night/storms. This is generated locally, so it works offline and leaves all original art intact.
     scene.environmentRotation.y = -phase * Math.PI * 2;
-    scene.environmentIntensity = (0.12 + 0.48 * daylight) * (raining ? (storm ? 0.56 : 0.78) : 1) + (lightning ? 0.22 : 0);
+    scene.environmentIntensity = (0.12 + 0.62 * daylight) * (raining ? (storm ? 0.54 : 0.76) : 1) + (lightning ? 0.22 : 0);
+    const shaderExposure = (0.92 + 0.16 * daylight) * (raining ? 0.96 : 1);
+    renderer.toneMappingExposure = shaderExposure;
+    if (threeWebGpuReady && threeWebGpuRenderer) threeWebGpuRenderer.toneMappingExposure = shaderExposure;
     sun.color.setRGB(1.0, 0.92 - horizonWarmth * 0.18, 0.80 - horizonWarmth * 0.30);
     sun.intensity = (0.04 + 1.95 * daylight) * (raining ? (storm ? 0.42 : 0.68) : 1) + (lightning ? 1.7 : 0);
     rainDrops.visible = raining && !voxolithFullScenePrimary;
@@ -3682,8 +3724,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     const sunDirX = Math.cos(sunAngle);
     const sunDirZ = -Math.sin(sunAngle);
-    sun.position.set(camera.position.x + sunDirX * 34, camera.position.y + sunHeight * 36 + 8, camera.position.z + sunDirZ * 32);
+    sun.position.set(camera.position.x + sunDirX * 34, camera.position.y + Math.max(0.10, sunHeight) * 34 + 6, camera.position.z + sunDirZ * 34);
     sun.target.position.set(camera.position.x, camera.position.y - 1, camera.position.z);
+    sun.target.updateMatrixWorld(true);
 
     // Visible celestial bodies follow the same authoritative day tick as the sky and light.
     // Both are positioned relative to the player so the infinite world never leaves them behind.
@@ -3696,6 +3739,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     sunDisc.visible = sunHeight > -0.06;
     sunDisc.scale.setScalar(0.88 + Math.max(0, sunHeight) * 0.22);
     atmosphereMaterial.uniforms.uSunDirection.value.copy(sunDisc.position).sub(camera.position).normalize();
+    // Reproject the moving sun after camera/light transforms are updated for shader-style scattering.
+    camera.updateMatrixWorld(true);
+    const projectedSun = projectedSunScratch.copy(sunDisc.position).project(camera);
+    const projectedSunX = projectedSun.x * 0.5 + 0.5;
+    const projectedSunY = projectedSun.y * 0.5 + 0.5;
+    shaderLookUniforms.sunScreenPosition.value.set(projectedSunX, projectedSunY);
+    const sunOnScreen = projectedSun.z > -1 && projectedSun.z < 1 && projectedSunX > -0.08 && projectedSunX < 1.08 && projectedSunY > -0.08 && projectedSunY < 1.08;
+    const shaderSunAmount = activeQualityTier === 2 ? 0.105 : 0.035;
+    shaderLookUniforms.sunRayStrength.value = sunOnScreen && sunHeight > 0.03
+      ? shaderSunAmount * Math.min(1, Math.max(0, sunHeight) * 2.2) * (raining ? (storm ? 0.16 : 0.34) : 1)
+      : 0;
+    shaderLookUniforms.colorGradeStrength.value = activeQualityTier === 2 ? 0.88 : 0.66;
     const moonAngle = orbitAngle + Math.PI;
     moonRoot.position.set(
       camera.position.x + Math.cos(moonAngle) * 76,
@@ -3991,11 +4046,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     if (typeof settings.reflections === 'boolean' && settings.reflections !== manualReflectionsEnabled) {
       manualReflectionsEnabled = settings.reflections;
-      waterMaterial.clearcoat = manualReflectionsEnabled ? 0.66 : 0.04;
-      waterMaterial.roughness = manualReflectionsEnabled ? 0.23 : 0.66;
-      waterMaterial.reflectivity = manualReflectionsEnabled ? 0.72 : 0.16;
-      waterMaterial.envMapIntensity = manualReflectionsEnabled ? 0.82 : 0.18;
-      waterMaterial.normalScale.setScalar(manualReflectionsEnabled ? 0.34 : 0.12);
+      waterMaterial.clearcoat = manualReflectionsEnabled ? 0.82 : 0.04;
+      waterMaterial.clearcoatRoughness = manualReflectionsEnabled ? 0.045 : 0.3;
+      waterMaterial.roughness = manualReflectionsEnabled ? 0.16 : 0.66;
+      waterMaterial.reflectivity = manualReflectionsEnabled ? 0.85 : 0.16;
+      waterMaterial.envMapIntensity = manualReflectionsEnabled ? 1.08 : 0.18;
+      waterMaterial.normalScale.setScalar(manualReflectionsEnabled ? 0.38 : 0.12);
       waterMaterial.needsUpdate = true;
     }
     if (typeof settings.postProcessing === 'boolean' && settings.postProcessing !== manualPostProcessingEnabled) manualPostProcessingEnabled = settings.postProcessing;
