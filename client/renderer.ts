@@ -45,12 +45,13 @@ const MAX_CHUNK_BUILDS_PER_FRAME = 3;
 const MAX_CHUNK_MESH_JOBS_LOW = 1;
 const MAX_CHUNK_MESH_JOBS_HIGH = 2;
 const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
+const STANDING_EYE_HEIGHT = 1.62;
 const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay unchanged
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number;
   notice?: string; move?: [number, number]; grounded?: boolean; vy?: number; vx?: number; vz?: number; hurtTicks?: number; dead?: boolean;
-  air?: number; jumpSerial?: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
+  air?: number; jumpSerial?: number; attackCooldown?: number; sprinting?: boolean; crouching?: boolean; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; mineProgress?: number; craftingTableOpen?: boolean;
   slots?: number[]; counts?: number[]; selected?: number; hunger?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
@@ -1151,6 +1152,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // only when requested, so Low/Medium do not pay the startup or memory cost.
   let advancedComposer: any = null;
   let advancedSsrPass: any = null;
+  let advancedSharpenTexelSize: THREE.Vector2 | null = null;
+  let lastSsrWaterTargetsRefresh = 0;
   let advancedComposerLoading = false;
   let advancedComposerFailed = false;
   function shouldUseAdvancedSsrPipeline(): boolean {
@@ -1182,14 +1185,21 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       ao.maxDistance = 0.12;
       nextComposer.addPass(ao);
       const ssr = new ssrPassMod.SSRPass({ renderer, scene, camera, width, height });
-      ssr.resolutionScale = activeQualityTier >= 4 ? 0.72 : 0.46;
-      ssr.maxDistance = activeQualityTier >= 4 ? 92 : 56;
-      ssr.thickness = activeQualityTier >= 4 ? 0.055 : 0.04;
-      ssr.opacity = activeQualityTier >= 4 ? 0.82 : 0.67;
-      ssr.blur = true;
+      // SSRPass downsamples its reflection buffers when resolutionScale < 1, and its default
+      // blur pass visibly smears voxel edges/reflections. Ultra uses 86% of the render buffer;
+      // Extreme traces at full internal resolution and leaves sharpening to the final pass.
+      ssr.resolutionScale = activeQualityTier >= 4 ? 1.0 : 0.86;
+      ssr.maxDistance = activeQualityTier >= 4 ? 88 : 64;
+      ssr.thickness = activeQualityTier >= 4 ? 0.022 : 0.028;
+      ssr.opacity = activeQualityTier >= 4 ? 0.86 : 0.76;
+      ssr.blur = false;
       ssr.fresnel = true;
       ssr.distanceAttenuation = true;
       ssr.bouncing = activeQualityTier >= 4;
+      // SSR is intended to sharpen water reflections, not turn every rough voxel into a mirror.
+      // Refresh this selective list as streamed chunk water meshes are installed/removed.
+      ssr.selective = true;
+      ssr.selects = [];
       nextComposer.addPass(ssr);
       nextComposer.addPass(new bloomPassMod.UnrealBloomPass(new THREE.Vector2(width, height), activeQualityTier >= 4 ? 0.22 : 0.14, 0.42, 0.88));
       nextComposer.addPass(new smaaPassMod.SMAAPass(width, height));
@@ -1217,9 +1227,40 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         `,
       });
       nextComposer.addPass(cinematicGrade);
+      advancedSharpenTexelSize = new THREE.Vector2(
+        1 / Math.max(1, width * renderer.getPixelRatio()),
+        1 / Math.max(1, height * renderer.getPixelRatio()),
+      );
+      const sharpness = activeQualityTier >= 4 ? 0.052 : 0.038;
+      const sharpPass = new shaderPassMod.ShaderPass({
+        uniforms: {
+          tDiffuse: { value: null },
+          uTexelSize: { value: advancedSharpenTexelSize },
+          uStrength: { value: sharpness },
+        },
+        vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `
+          uniform sampler2D tDiffuse;
+          uniform vec2 uTexelSize;
+          uniform float uStrength;
+          varying vec2 vUv;
+          void main() {
+            vec4 center = texture2D(tDiffuse, vUv);
+            vec3 north = texture2D(tDiffuse, vUv + vec2(0.0, uTexelSize.y)).rgb;
+            vec3 south = texture2D(tDiffuse, vUv - vec2(0.0, uTexelSize.y)).rgb;
+            vec3 east = texture2D(tDiffuse, vUv + vec2(uTexelSize.x, 0.0)).rgb;
+            vec3 west = texture2D(tDiffuse, vUv - vec2(uTexelSize.x, 0.0)).rgb;
+            vec3 crisp = center.rgb * (1.0 + 4.0 * uStrength) - (north + south + east + west) * uStrength;
+            gl_FragColor = vec4(clamp(crisp, vec3(0.0), vec3(1.0)), center.a);
+          }
+        `,
+      });
+      nextComposer.addPass(sharpPass);
+      // OutputPass must remain last to apply the final tone mapping and sRGB conversion once.
       nextComposer.addPass(new outputPassMod.OutputPass());
       advancedComposer = nextComposer;
       advancedSsrPass = ssr;
+      lastSsrWaterTargetsRefresh = 0;
       advancedComposerFailed = false;
     } catch (error) {
       advancedComposerFailed = true;
@@ -1240,19 +1281,43 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     } catch { /* best-effort cleanup of optional SSR targets */ }
     advancedComposer = null;
     advancedSsrPass = null;
+    advancedSharpenTexelSize = null;
+    lastSsrWaterTargetsRefresh = 0;
     advancedComposerFailed = false;
   }
   function syncAdvancedGraphicsPipeline(): void {
     if (shouldUseAdvancedSsrPipeline()) {
       if (advancedSsrPass) {
-        advancedSsrPass.resolutionScale = activeQualityTier >= 4 ? 0.72 : 0.46;
-        advancedSsrPass.maxDistance = activeQualityTier >= 4 ? 92 : 56;
-        advancedSsrPass.opacity = activeQualityTier >= 4 ? 0.82 : 0.67;
+        advancedSsrPass.resolutionScale = activeQualityTier >= 4 ? 1.0 : 0.86;
+        advancedSsrPass.maxDistance = activeQualityTier >= 4 ? 88 : 64;
+        advancedSsrPass.thickness = activeQualityTier >= 4 ? 0.022 : 0.028;
+        advancedSsrPass.opacity = activeQualityTier >= 4 ? 0.86 : 0.76;
+        advancedSsrPass.blur = false;
         advancedSsrPass.bouncing = activeQualityTier >= 4;
+        // SSRPass allocates its scaled buffers in setSize(). Re-size AFTER changing its scale;
+        // otherwise changing profiles only updates the number and leaves old low-res targets.
+        if (advancedComposer) {
+          const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
+          const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
+          advancedComposer.setSize(width, height);
+          advancedSharpenTexelSize?.set(
+            1 / Math.max(1, width * renderer.getPixelRatio()),
+            1 / Math.max(1, height * renderer.getPixelRatio()),
+          );
+        }
       } else void ensureAdvancedSsrPipeline();
     } else {
       releaseAdvancedGraphicsPipeline();
     }
+  }
+
+  function refreshSsrWaterTargets(now: number): void {
+    if (!advancedSsrPass || now - lastSsrWaterTargetsRefresh < 650) return;
+    const targets: THREE.Mesh[] = [];
+    for (const chunk of chunks.values()) if (chunk.waterMesh) targets.push(chunk.waterMesh);
+    advancedSsrPass.selective = true;
+    advancedSsrPass.selects = targets;
+    lastSsrWaterTargetsRefresh = now;
   }
 
   async function initializeThreeWebGpuFallback(): Promise<void> {
@@ -1846,10 +1911,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const waterNormalTexture = createWaterNormalTexture();
   const waterMaterial = new THREE.MeshPhysicalMaterial({
     map: waterTexture, normalMap: waterNormalTexture, vertexColors: true, transparent: true,
-    opacity: 0.86, depthWrite: false, side: THREE.DoubleSide, roughness: 0.16, metalness: 0.0,
-    clearcoat: 0.82, clearcoatRoughness: 0.045, ior: 1.333, reflectivity: 0.85, envMapIntensity: 1.08,
+    opacity: 0.88, depthWrite: false, side: THREE.DoubleSide, roughness: 0.095, metalness: 0.0,
+    clearcoat: 0.9, clearcoatRoughness: 0.022, ior: 1.333, reflectivity: 0.92, envMapIntensity: 1.08,
   });
-  waterMaterial.normalScale.set(0.38, 0.38);
+  // Water needs low roughness and restrained normal distortion to keep reflected silhouettes crisp.
+  waterMaterial.normalScale.set(0.24, 0.24);
   let waterReflectionTarget: THREE.WebGLCubeRenderTarget | null = null;
   let waterReflectionCamera: THREE.CubeCamera | null = null;
   const lastWaterReflectionPosition = new THREE.Vector3(Number.POSITIVE_INFINITY, 0, 0);
@@ -2214,9 +2280,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const nextEnvMap = dynamicProbeAllowed && waterReflectionTarget ? waterReflectionTarget.texture : null;
     let changed = false;
     if (waterMaterial.envMap !== nextEnvMap) { waterMaterial.envMap = nextEnvMap; changed = true; }
-    const nextMetalness = manualReflectionsEnabled ? 0.085 : 0.0;
+    const nextMetalness = 0.0;
     if (Math.abs(waterMaterial.metalness - nextMetalness) > 0.0001) { waterMaterial.metalness = nextMetalness; changed = true; }
-    const nextEnvIntensity = manualReflectionsEnabled ? (activeQualityTier >= 4 ? 0.95 : activeQualityTier >= 3 ? 0.78 : 1.08) : 0.18;
+    const nextEnvIntensity = manualReflectionsEnabled ? (activeQualityTier >= 4 ? 1.18 : activeQualityTier >= 3 ? 1.02 : 1.08) : 0.18;
     if (Math.abs(waterMaterial.envMapIntensity - nextEnvIntensity) > 0.001) { waterMaterial.envMapIntensity = nextEnvIntensity; changed = true; }
     if (changed) waterMaterial.needsUpdate = true;
   }
@@ -2231,7 +2297,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
   function ensureWaterReflectionProbe(): void {
     if (!manualReflectionsEnabled || activeQualityTier < 3 || rendererMode !== 'threejs') return;
-    const size = activeQualityTier >= 4 ? 256 : 128;
+    const size = activeQualityTier >= 4 ? 1024 : 512;
     if (waterReflectionTarget && waterReflectionCamera && lastReflectionTargetSize === size) return;
     if (waterReflectionCamera) scene.remove(waterReflectionCamera);
     waterReflectionTarget?.dispose();
@@ -2254,8 +2320,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (!manualReflectionsEnabled || activeQualityTier < 3 || rendererMode !== 'threejs' || voxolithPrimary) return;
     ensureWaterReflectionProbe();
     if (!waterReflectionCamera || !waterReflectionTarget) return;
-    const minInterval = activeQualityTier >= 4 ? 1900 : 3800;
-    const moveThreshold = activeQualityTier >= 4 ? 5.5 : 10.0;
+    const minInterval = activeQualityTier >= 4 ? 1500 : 2600;
+    const moveThreshold = activeQualityTier >= 4 ? 3.0 : 5.5;
     if (now - lastWaterReflectionUpdate < minInterval && camera.position.distanceTo(lastWaterReflectionPosition) < moveThreshold) return;
     const hiddenWater: Array<{ mesh: THREE.Mesh; visible: boolean }> = [];
     for (const chunk of chunks.values()) {
@@ -2400,7 +2466,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     renderer.setPixelRatio(desiredPixelRatio);
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
-    if (advancedComposer) advancedComposer.setSize(width, height);
+    if (advancedComposer) {
+      advancedComposer.setSize(width, height);
+      advancedSharpenTexelSize?.set(
+        1 / Math.max(1, width * renderer.getPixelRatio()),
+        1 / Math.max(1, height * renderer.getPixelRatio()),
+      );
+    }
     if (threeWebGpuReady && threeWebGpuRenderer) {
       try {
         threeWebGpuRenderer.setPixelRatio(desiredPixelRatio);
@@ -2425,7 +2497,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     renderer.setPixelRatio(adaptivePixelRatio);
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
-    if (advancedComposer) advancedComposer.setSize(width, height);
+    if (advancedComposer) {
+      advancedComposer.setSize(width, height);
+      advancedSharpenTexelSize?.set(
+        1 / Math.max(1, width * renderer.getPixelRatio()),
+        1 / Math.max(1, height * renderer.getPixelRatio()),
+      );
+    }
     if (threeWebGpuReady && threeWebGpuRenderer) {
       try {
         threeWebGpuRenderer.setPixelRatio(adaptivePixelRatio);
@@ -2464,7 +2542,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     updateCloudInstances();
     publishCloudsToVoxolith();
     syncAdvancedGraphicsPipeline();
+    if (manualReflectionsEnabled) {
+      waterMaterial.roughness = tier >= 4 ? 0.065 : tier >= 3 ? 0.082 : tier === 2 ? 0.11 : 0.15;
+      waterMaterial.clearcoat = tier >= 2 ? 0.92 : 0.82;
+      waterMaterial.clearcoatRoughness = tier >= 4 ? 0.012 : tier >= 3 ? 0.016 : 0.03;
+      waterMaterial.normalScale.setScalar(tier >= 4 ? 0.16 : tier >= 3 ? 0.19 : tier === 2 ? 0.23 : 0.29);
+      waterMaterial.needsUpdate = true;
+    }
     if (tier < 3) releaseWaterReflectionProbe();
+    else if (tier >= 3 && manualReflectionsEnabled) ensureWaterReflectionProbe();
     syncWaterReflectionMaterial();
   }
 
@@ -3650,7 +3736,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       // The modd.io SDK already interpolates remote state between room ticks.
       // Do not layer another position smoother over that delayed stream.
       avatar.root.visible = true;
-      avatar.root.scale.set(1, 1, 1);
+      avatar.root.scale.set(1, p.crouching ? 0.82 : 1, 1);
       avatar.root.position.copy(target);
       avatar.root.rotation.x = 0;
       avatar.root.rotation.z = 0;
@@ -3667,7 +3753,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const movement = p.move ? Math.min(1, Math.hypot(p.move[0], p.move[1])) : 0;
       const walking = movement > 0.04 && p.grounded !== false ? movement : 0;
       const airborne = p.grounded === false ? 1 : 0;
-      avatar.walkPhase += dt * (5 + walking * 9);
+      avatar.walkPhase += dt * (5 + walking * (p.sprinting ? 13 : 9));
       const stride = Math.sin(avatar.walkPhase) * 0.58 * walking;
       avatar.leftLeg.rotation.x = stride + airborne * 0.15;
       avatar.rightLeg.rotation.x = -stride - airborne * 0.15;
@@ -3730,6 +3816,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // Low skips full-screen post-processing. Medium/High use the regular composer; Ultra/Extreme
     // use the SSR composer on the WebGL renderer when reflections and post-processing are enabled.
     if (shouldUseAdvancedSsrPipeline() && advancedComposer && !advancedComposerFailed) {
+      refreshSsrWaterTargets(performance.now());
       try { advancedComposer.render(dt); return; }
       catch (error) { advancedComposerFailed = true; console.warn('Moddcraft: Ultra SSR pipeline failed; using the stable Three.js post-processing chain.', error); }
     }
@@ -4008,7 +4095,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const visualX = targetPosition.x + localVisualOffset.x;
     const visualY = targetPosition.y + localVisualOffset.y;
     const visualZ = targetPosition.z + localVisualOffset.z;
-    camera.position.set(visualX, visualY + 1.62, visualZ);
+    camera.position.set(visualX, visualY + (self.crouching ? 1.22 : STANDING_EYE_HEIGHT), visualZ);
     localLastTarget.copy(targetPosition);
     localLastVisual.set(visualX, visualY, visualZ);
     lastLocalNotice = self.notice || '';
@@ -4528,12 +4615,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     if (typeof settings.reflections === 'boolean' && settings.reflections !== manualReflectionsEnabled) {
       manualReflectionsEnabled = settings.reflections;
-      waterMaterial.clearcoat = manualReflectionsEnabled ? 0.82 : 0.04;
-      waterMaterial.clearcoatRoughness = manualReflectionsEnabled ? 0.045 : 0.3;
-      waterMaterial.roughness = manualReflectionsEnabled ? 0.16 : 0.66;
-      waterMaterial.reflectivity = manualReflectionsEnabled ? 0.9 : 0.16;
-      waterMaterial.metalness = manualReflectionsEnabled ? 0.085 : 0.0;
-      waterMaterial.normalScale.setScalar(manualReflectionsEnabled ? 0.38 : 0.12);
+      waterMaterial.clearcoat = manualReflectionsEnabled ? (activeQualityTier >= 2 ? 0.92 : 0.82) : 0.04;
+      waterMaterial.clearcoatRoughness = manualReflectionsEnabled ? (activeQualityTier >= 4 ? 0.012 : activeQualityTier >= 3 ? 0.016 : 0.03) : 0.3;
+      waterMaterial.roughness = manualReflectionsEnabled ? (activeQualityTier >= 4 ? 0.065 : activeQualityTier >= 3 ? 0.082 : activeQualityTier === 2 ? 0.11 : 0.15) : 0.66;
+      waterMaterial.reflectivity = manualReflectionsEnabled ? 0.92 : 0.16;
+      waterMaterial.metalness = manualReflectionsEnabled ? 0.0 : 0.0;
+      waterMaterial.normalScale.setScalar(manualReflectionsEnabled ? (activeQualityTier >= 4 ? 0.16 : activeQualityTier >= 3 ? 0.19 : activeQualityTier === 2 ? 0.23 : 0.29) : 0.12);
       waterMaterial.needsUpdate = true;
       if (!manualReflectionsEnabled) releaseWaterReflectionProbe();
       syncWaterReflectionMaterial();

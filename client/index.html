@@ -4,14 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#16202a">
-  <title>Moddcraft V0.1 ALPHA.101</title>
+  <title>Moddcraft V0.1 ALPHA.110</title>
   <link rel="stylesheet" href="client/style.css">
 </head>
 <body>
   <canvas id="c" aria-label="Moddcraft 3D voxel world"></canvas>
+  <section id="main-menu" class="main-menu" aria-label="Moddcraft multiplayer menu">
+    <div class="main-menu-content">
+      <img class="main-menu-logo" src="assets/ui/moddcraft-logo.png" alt="Moddcraft" width="396" height="62">
+      <div class="main-menu-kicker">A VOXEL SURVIVAL WORLD</div>
+      <h1 class="main-menu-title">MULTIPLAYER</h1>
+      <p class="main-menu-instruction">Choose a server hosted by modd.io to begin.</p>
+    </div>
+    <section id="server-panel" class="panel servers-panel hidden" aria-label="Server browser" aria-modal="true" role="dialog">
+      <div class="panel-heading">
+        <div><small>MODD.IO MULTIPLAYER</small><h2>Available servers</h2></div>
+        <button id="server-close" type="button" aria-label="Close server menu">×</button>
+      </div>
+      <p class="panel-note">Choose a region, join an available server, or create a new one. Your nearest region appears first.</p>
+      <div id="server-region-tabs" class="server-region-tabs" aria-label="Regions"></div>
+      <div class="server-top-actions">
+        <button id="server-quick-play" type="button" class="server-action primary">Quick play · nearest</button>
+        <button id="server-new" type="button" class="server-action">New server</button>
+        <button id="server-refresh" type="button" class="server-action">Refresh list</button>
+      </div>
+      <div id="server-list" class="server-list" aria-live="polite"></div>
+      <p id="server-feedback" class="server-feedback" role="status"></p>
+      <div class="panel-footer">Select <strong>Play</strong> to enter your current server, or choose <strong>Join</strong> to switch to another modd.io server.</div>
+    </section>
+  </section>
   <div id="overlay">
     <header id="topbar">
-      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.98</span></div>
+      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.110</span></div>
       <div id="status">Generating your world…</div>
       <button id="server-menu-toggle" type="button" aria-expanded="false" aria-controls="server-panel" title="Press M while the mouse is captured to open servers">Servers <span>M</span></button>
       <button id="craft-toggle" type="button" aria-expanded="false">Inventory <span>E</span></button>
@@ -20,6 +44,10 @@
 
     <div id="block-preview" aria-label="3D preview of selected block"><span id="preview-label">Grass Block</span></div>
     <div id="crosshair" aria-hidden="true"><span></span><i></i></div>
+    <div id="attack-cooldown" class="attack-cooldown" role="progressbar" aria-label="Attack cooldown" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-hidden="true">
+      <svg id="attack-cooldown-sword" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.2 2.2 21.8 2l-.2 7.6-8.3 8.3-3.2-3.2z" fill="#d9e1e8" stroke="#27323b" stroke-width="1.1"/><path d="m9.3 15.5-2.4 2.4-1.4-1.4-1.8 1.8 4 4 1.8-1.8-1.4-1.4 2.4-2.4z" fill="#c58a49" stroke="#423022" stroke-width=".9"/><path d="m14 5.2 4.7-.1-7.1 7.1-1.5-1.5z" fill="#ffffff" opacity=".7"/></svg>
+      <div class="attack-cooldown-meter"><div id="attack-cooldown-fill"></div></div>
+    </div>
     <div id="mining-progress" class="mining-progress hidden" role="progressbar" aria-label="Block mining progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mining-progress-fill"></div><span>MINING</span></div>
     <div id="message" class="hidden" role="status"></div>
     <div id="air-hud" class="hidden" aria-label="Oxygen bubbles"><span class="air-label">AIR</span><div id="air-icons" class="air-icons"></div></div>
@@ -90,6 +118,11 @@
             <button class="recipe" data-craft="13" type="button"><span class="recipe-icon">CU</span><span><strong>Copper Block</strong><small>4 Copper Ingots</small></span></button>
             <button class="recipe" data-craft="14" type="button"><span class="recipe-icon">BI</span><span><strong>4 Blue Ice</strong><small>4 Ice Blocks</small></span></button>
             <button class="recipe" data-craft="15" type="button"><span class="recipe-icon">IP</span><span><strong>Iron Pickaxe</strong><small>3 Raw Iron + 2 Sticks</small></span></button>
+            <button class="recipe" data-craft="16" type="button"><span class="recipe-icon">TI</span><span><strong>Tin Ingot</strong><small>2 Raw Tin</small></span></button>
+            <button class="recipe" data-craft="17" type="button"><span class="recipe-icon">DB</span><span><strong>Deepslate Bricks</strong><small>4 Deepslate</small></span></button>
+            <button class="recipe" data-craft="18" type="button"><span class="recipe-icon">HB</span><span><strong>Honey Bottle</strong><small>3 Honeycomb</small></span></button>
+            <button class="recipe" data-craft="19" type="button"><span class="recipe-icon">DT</span><span><strong>Dog Treat</strong><small>Raw Mutton + Honey Bottle</small></span></button>
+            <button class="recipe" data-craft="20" type="button"><span class="recipe-icon">TB</span><span><strong>Tin Block</strong><small>4 Tin Ingots</small></span></button>
           </div>
         </div>
       </div>
@@ -102,35 +135,20 @@
 
     <section id="settings-panel" class="panel settings-panel hidden" aria-label="Graphics settings" aria-modal="true" role="dialog">
       <div class="panel-heading"><div><small>VIDEO OPTIONS</small><h2>Settings</h2></div><button id="settings-close" type="button" aria-label="Close settings">×</button></div>
-      <p class="panel-note">Recovery-safe defaults start in Three.js WebGL with post-processing off. Re-enable post-processing after confirming the world renders; Ultra/Extreme clouds and SSR remain available in Settings.</p>
+      <p class="panel-note">Recovery-safe defaults start in Three.js WebGL with post-processing off. Re-enable post-processing after confirming the world renders; Ultra/Extreme clouds and sharp SSR reflections are available in Settings when Post-processing is enabled.</p>
       <label class="setting-row" for="graphics-renderer"><span><strong>Renderer</strong><small>Switch only when you choose</small></span><select id="graphics-renderer"><option value="threejs" selected>Three.js WebGL (Enhanced PBR)</option><option value="threejs-webgpu">Three.js WebGPU (TSL + fallback)</option><option value="voxolith">Voxolith WebGPU (experimental)</option></select></label>
       <label class="setting-row" for="graphics-quality"><span><strong>Graphics quality</strong><small>Render distance, shadow maps, volumetric clouds, reflection pipeline and GI workload</small></span><select id="graphics-quality"><option value="0">Low</option><option value="1" selected>Medium</option><option value="2">High</option><option value="3">Ultra</option><option value="4">Extreme (experimental)</option></select></label>
       <label class="setting-row" for="graphics-resolution"><span><strong>Resolution</strong><small>Internal rendering scale: <output id="resolution-value">100%</output></small></span><input id="graphics-resolution" type="range" min="50" max="150" step="10" value="100"></label>
       <label class="setting-row" for="graphics-textures"><span><strong>Textures</strong><small>Detailed pixel-art blocks and items</small></span><input id="graphics-textures" type="checkbox" checked></label>
       <label class="setting-row" for="graphics-shadows"><span><strong>Shadows</strong><small>Dynamic sun and contact shadows</small></span><input id="graphics-shadows" type="checkbox" checked></label>
-      <label class="setting-row" for="graphics-reflections"><span><strong>Reflections</strong><small>Water highlights and specular shine</small></span><input id="graphics-reflections" type="checkbox" checked></label>
+      <label class="setting-row" for="graphics-reflections"><span><strong>Reflections</strong><small>Sharper water reflections; Ultra/Extreme use higher-resolution capture</small></span><input id="graphics-reflections" type="checkbox" checked></label>
       <label class="setting-row" for="graphics-postfx"><span><strong>Post-processing</strong><small>Ambient occlusion, bloom, color grading, sunlight scattering and anti-aliasing</small></span><input id="graphics-postfx" type="checkbox"></label>
       <label class="setting-row" for="graphics-gi"><span><strong>Hybrid global illumination</strong><small>Dynamic irradiance probe, environment lighting and indirect-light approximation</small></span><input id="graphics-gi" type="checkbox"></label>
       <label class="setting-row" for="graphics-volumetric-clouds"><span><strong>Volumetric clouds</strong><small>Ray-marched cloud density, lighting and weather response (Ultra/Extreme in Three.js WebGL)</small></span><input id="graphics-volumetric-clouds" type="checkbox" checked></label>
       <div class="panel-footer">Settings apply immediately and are saved for the next match. Low/Medium are the safest choices for integrated graphics. Ultra and Extreme can be GPU-intensive and are intended for stronger GPUs; Extreme is experimental.</div>
     </section>
 
-    <section id="server-panel" class="panel servers-panel hidden" aria-label="Server browser" aria-modal="true" role="dialog">
-      <div class="panel-heading">
-        <div><small>MULTIPLAYER</small><h2>Servers</h2></div>
-        <button id="server-close" type="button" aria-label="Close server menu">×</button>
-      </div>
-      <p class="panel-note">Choose a region, join an available server, or create a new one. Your nearest region appears first.</p>
-      <div id="server-region-tabs" class="server-region-tabs" aria-label="Regions"></div>
-      <div class="server-top-actions">
-        <button id="server-quick-play" type="button" class="server-action primary">Quick play · nearest</button>
-        <button id="server-new" type="button" class="server-action">New server</button>
-        <button id="server-refresh" type="button" class="server-action">Refresh list</button>
-      </div>
-      <div id="server-list" class="server-list" aria-live="polite"></div>
-      <p id="server-feedback" class="server-feedback" role="status"></p>
-      <div class="panel-footer">Press M to open or close this menu. Joining a different server reloads the game session in that room.</div>
-    </section>
+
 
     <div id="fallback" class="fallback hidden" role="alert"></div>
   </div>

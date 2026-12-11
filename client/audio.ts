@@ -1,6 +1,7 @@
 import { Howl, Howler } from 'howler';
 
-type SoundKey = 'mine' | 'break' | 'place' | 'jump' | 'hurt' | 'pickup' | 'craft' | 'attack' | 'water' | 'bubble' | 'footstep' | 'rain' | 'storm' | 'music';
+type MusicKey = 'musicMosslight' | 'musicSunlitHollow' | 'musicStillwater';
+type SoundKey = 'mine' | 'break' | 'place' | 'jump' | 'hurt' | 'pickup' | 'craft' | 'attack' | 'water' | 'bubble' | 'footstep' | 'rain' | 'storm' | MusicKey;
 
 type SoundDefinition = { src: string; volume: number; loop?: boolean };
 const definitions: Record<SoundKey, SoundDefinition> = {
@@ -17,7 +18,9 @@ const definitions: Record<SoundKey, SoundDefinition> = {
   footstep: { src: 'assets/sfx/footstep.wav', volume: 0.16 },
   rain:   { src: 'assets/sfx/rain.wav', volume: 0.11, loop: true },
   storm:  { src: 'assets/sfx/storm.wav', volume: 0.18, loop: true },
-  music:  { src: 'assets/music/ambient.wav', volume: 0.12, loop: true },
+  musicMosslight: { src: 'assets/music/music-mosslight.ogg', volume: 0.16 },
+  musicSunlitHollow: { src: 'assets/music/music-sunlit-hollow.ogg', volume: 0.15 },
+  musicStillwater: { src: 'assets/music/music-stillwater-meadow.ogg', volume: 0.145 },
 };
 
 const sounds = new Map<SoundKey, Howl>();
@@ -25,18 +28,44 @@ const ambientDesired: Record<'rain' | 'storm', boolean> = { rain: false, storm: 
 const ambientIds: Partial<Record<'rain' | 'storm', number>> = {};
 const ambientStopTimers: Partial<Record<'rain' | 'storm', number>> = {};
 let audioUnlocked = false;
+let audioMutedByVisibility = false;
+const musicOrder: MusicKey[] = ['musicMosslight', 'musicSunlitHollow', 'musicStillwater'];
+let nextMusicIndex = 0;
+let currentMusic: { key: MusicKey; id: number } | null = null;
+
+function isMusicKey(key: SoundKey): key is MusicKey {
+  return key === 'musicMosslight' || key === 'musicSunlitHollow' || key === 'musicStillwater';
+}
+
+function startNextMusic(): void {
+  if (!audioUnlocked || audioMutedByVisibility || document.visibilityState !== 'visible' || currentMusic) return;
+  const key = musicOrder[nextMusicIndex % musicOrder.length];
+  nextMusicIndex = (nextMusicIndex + 1) % musicOrder.length;
+  const sound = getSound(key);
+  const id = sound.play();
+  currentMusic = { key, id };
+  sound.volume(0, id);
+  sound.fade(0, definitions[key].volume, 2600, id);
+  sound.once('end', (endedId) => {
+    if (currentMusic && currentMusic.key === key && currentMusic.id === endedId) {
+      currentMusic = null;
+      startNextMusic();
+    }
+  }, id);
+}
 
 function getSound(key: SoundKey): Howl {
   let sound = sounds.get(key);
   if (sound) return sound;
   const definition = definitions[key];
+  const isMusic = key === 'musicMosslight' || key === 'musicSunlitHollow' || key === 'musicStillwater';
   sound = new Howl({
     src: [definition.src],
-    volume: definition.volume,
+    volume: isMusic ? 0 : definition.volume,
     loop: !!definition.loop,
     preload: false,
     html5: key === 'rain' || key === 'storm',
-    format: ['wav'],
+    format: isMusic ? ['ogg'] : ['wav'],
   });
   sounds.set(key, sound);
   return sound;
@@ -79,19 +108,18 @@ export function unlockGameAudio(): void {
   if (!audioUnlocked) {
     audioUnlocked = true;
     Howler.autoUnlock = true;
-    // Preload one-shots after the user's first gesture rather than delaying world startup.
+    // Preload effects only after the user's first gesture; soundtrack tracks load on demand.
     for (const key of Object.keys(definitions) as SoundKey[]) {
-      const sound = getSound(key);
-      sound.load();
+      if (isMusicKey(key)) continue;
+      getSound(key).load();
     }
   }
   syncAmbient('rain');
   syncAmbient('storm');
-  const music = getSound('music');
-  if (!music.playing()) { const id = music.play(); music.fade(0, definitions.music.volume, 1800, id); }
+  startNextMusic();
 }
 
-export function playSfx(key: Exclude<SoundKey, 'rain' | 'storm'>): void {
+export function playSfx(key: Exclude<SoundKey, 'rain' | 'storm' | MusicKey>): void {
   if (!audioUnlocked || document.visibilityState !== 'visible') return;
   const sound = getSound(key);
   if (sound.state() === 'unloaded') sound.load();
@@ -106,9 +134,11 @@ export function setAmbientSound(key: 'rain' | 'storm', active: boolean): void {
 }
 
 export function setGameAudioMuted(muted: boolean): void {
+  audioMutedByVisibility = muted;
   Howler.mute(muted);
   if (!muted) {
     syncAmbient('rain');
     syncAmbient('storm');
+    if (!currentMusic) startNextMusic();
   }
 }

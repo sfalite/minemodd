@@ -4,6 +4,7 @@ declare module 'howler' {
     load(): this;
     play(): number;
     play(id: number): number;
+    once(event: 'end', callback: (id: number) => void, id?: number): this;
     playing(id?: number): boolean;
     volume(): number;
     volume(value: number, id?: number): this;

@@ -4,6 +4,7 @@ import { createRenderer } from './renderer.js';
 import { createUI } from './ui.js';
 import { createServerMenu } from './servers.js';
 import { itemInfo } from './items.js';
+import { createBlockTextureCanvas } from './textures.js';
 import { unlockGameAudio, playSfx, setGameAudioMuted } from './audio.js';
 import { sendScreenEvent } from './screen-machine.js';
 import { createVoxolithWebGpuHost } from './voxolith-webgpu-host.js';
@@ -11,7 +12,7 @@ import { registerVoxolithHost, setVoxolithEnabled, getVoxolithHostStatus } from 
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number; hurtTicks: number; dead?: boolean;
-  slots: number[]; counts: number[]; selected: number; hunger: number; xp: number; jumpSerial?: number;
+  slots: number[]; counts: number[]; selected: number; hunger: number; xp: number; jumpSerial?: number; attackCooldown?: number; sprinting?: boolean; crouching?: boolean;
   craftSlots: number[]; craftCounts: number[]; craftingTableOpen?: boolean; notice: string; noticeUntil: number;
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
@@ -22,6 +23,18 @@ type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<st
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const statusElement = document.getElementById('status') as HTMLDivElement;
 const fallback = document.getElementById('fallback') as HTMLDivElement;
+const mainMenu = document.getElementById('main-menu') as HTMLElement;
+const attackCooldownElement = document.getElementById('attack-cooldown') as HTMLDivElement;
+const attackCooldownFill = document.getElementById('attack-cooldown-fill') as HTMLDivElement;
+const attackCooldownSword = document.querySelector<SVGSVGElement>('#attack-cooldown-sword')!;
+const ATTACK_COOLDOWN_DISPLAY_TICKS = 12;
+// Use the exact procedural dirt tile that also feeds the world atlas, rather than a separate lookalike texture.
+try {
+  const dirtTile = createBlockTextureCanvas(2, 64);
+  mainMenu.style.backgroundImage = `linear-gradient(rgba(11, 8, 6, .57), rgba(11, 8, 6, .71)), url("${dirtTile.toDataURL('image/png')}")`;
+} catch (error) {
+  console.warn('Moddcraft main menu dirt tile could not be created; CSS pixel dirt fallback will be used.', error);
+}
 canvas.tabIndex = 0;
 canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
@@ -211,6 +224,7 @@ startHelp.style.cssText = 'color:#c9d9c2;font-size:10px;font-weight:650;letter-s
 startOverlay.append(startLabel, startHelp);
 document.body.appendChild(startOverlay);
 function startGameFromGesture(requestMouseCapture: boolean): void {
+  if (!mainMenu.classList.contains('hidden')) return;
   // Howler's WebAudio context must be unlocked by a real browser gesture.
   unlockGameAudio();
   if (!gameplayStarted) {
@@ -277,7 +291,24 @@ const ui = createUI(
   () => { closeCraftSequence = (closeCraftSequence + 1) & 0xff; },
   () => { respawnSequence = (respawnSequence + 1) & 0xff; },
 );
-const serverMenu = createServerMenu(() => ui.setCraftOpen(false));
+const serverMenu = createServerMenu(
+  () => ui.setCraftOpen(false),
+  () => {
+    // The server browser starts inside the title screen, then moves to the game overlay
+    // so the same M-key browser remains usable after entering the current modd.io room.
+    clearHeldInputForFocusLoss();
+    const serverPanel = document.getElementById('server-panel');
+    const gameOverlay = document.getElementById('overlay');
+    if (serverPanel && gameOverlay && serverPanel.parentElement !== gameOverlay) {
+      gameOverlay.appendChild(serverPanel);
+    }
+    mainMenu.classList.add('hidden');
+    serverMenu.close();
+    startGameFromGesture(true);
+  },
+);
+// The title screen is a server browser, not a separate single-player or settings menu.
+serverMenu.open();
 
 const settingsToggle = document.getElementById('settings-toggle') as HTMLButtonElement;
 const settingsPanel = document.getElementById('settings-panel') as HTMLElement;
@@ -451,6 +482,11 @@ document.addEventListener('keydown', (event) => {
   const target = event.target;
   const isTyping = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable);
+  if (!mainMenu.classList.contains('hidden')) {
+    // The server browser owns keyboard interaction until a modd.io room is selected.
+    if (event.key === 'Escape') event.preventDefault();
+    return;
+  }
   if (!isTyping) {
     unlockGameAudio();
     const loweredKey = event.key.toLowerCase();
@@ -582,7 +618,7 @@ const game = await playInWorker({
         inventoryTo: inventoryActionTo,
         inventoryMode: inventoryActionMode,
         respawn: respawnSequence,
-        buttons: { jump: false, mine: false, place: false },
+        buttons: { jump: false, mine: false, place: false, sprint: false, crouch: false },
       };
     }
     if (resumeNeutralInput) {
@@ -607,7 +643,7 @@ const game = await playInWorker({
         inventoryTo: inventoryActionTo,
         inventoryMode: inventoryActionMode,
         respawn: respawnSequence,
-        buttons: { jump: false, mine: false, place: false },
+        buttons: { jump: false, mine: false, place: false, sprint: false, crouch: false },
       };
     }
     const [sdkMx, sdkMy] = input.move();
@@ -680,6 +716,8 @@ const game = await playInWorker({
         jump: !overlayOpen && jumpButton,
         mine: mineAction,
         place: placeAction,
+        sprint: !overlayOpen && keyboardDown.has('shift') && !keyboardDown.has('control'),
+        crouch: !overlayOpen && keyboardDown.has('control'),
       },
     };
   },
@@ -704,6 +742,13 @@ game.onFrame(({ state }) => {
   if (!merged || !merged.players) return;
   const local = merged.players[localPlayerId];
   if (!local) return;
+  const attackCooldown = Math.max(0, Math.min(ATTACK_COOLDOWN_DISPLAY_TICKS, Math.trunc(Number(local.attackCooldown) || 0)));
+  const cooldownProgress = 1 - attackCooldown / ATTACK_COOLDOWN_DISPLAY_TICKS;
+  attackCooldownElement.classList.toggle('active', attackCooldown > 0 && !local.dead && local.health > 0);
+  attackCooldownElement.setAttribute('aria-valuenow', String(Math.round(cooldownProgress * 100)));
+  attackCooldownFill.style.transform = `scaleX(${cooldownProgress})`;
+  attackCooldownSword.style.opacity = String(0.45 + cooldownProgress * 0.55);
+  attackCooldownSword.style.filter = `drop-shadow(0 0 ${1 + cooldownProgress * 5}px rgba(255, 205, 100, ${0.12 + cooldownProgress * 0.5}))`;
   const receivedAt = performance.now();
   profilerFrames++;
   const profilerElapsed = receivedAt - lastProfilerSampleAt;

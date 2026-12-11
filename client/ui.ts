@@ -25,15 +25,19 @@ function craftPreview(grid: number[], tableMode = false, counts: number[] = []):
   const size = tableMode ? 9 : 4;
   const active = grid.slice(0, size);
   const occupied = active.map((id, index) => id > 0 ? index : -1).filter((index) => index >= 0);
-  if (occupied.length === 1 && active[occupied[0]] === LOG) return make(PLANKS, 4, [occupied[0]]);
+  if (occupied.length === 1) {
+    const logToPlanks: Record<number, number> = { 4: PLANKS, 68: 100, 70: 101, 90: 102, 92: 103, 94: 104, 146: 147, 126: 128, 96: 105 };
+    const output = logToPlanks[active[occupied[0]]];
+    if (output !== undefined) return make(output, 4, [occupied[0]]);
+  }
   const starts = tableMode ? [0, 1, 3, 4] : [0];
   for (const topLeft of starts) {
     const row = tableMode ? Math.floor(topLeft / 3) : 0;
     const col = tableMode ? topLeft % 3 : 0;
     const cells = tableMode ? [row * 3 + col, row * 3 + col + 1, (row + 1) * 3 + col, (row + 1) * 3 + col + 1] : [0, 1, 2, 3];
-    if (occupied.length === 4 && cells.every((index) => active[index] === PLANKS)) return make(CRAFTING_TABLE, 1, cells);
+    if (occupied.length === 4 && cells.every((index) => [PLANKS, 100, 101, 102, 103, 104, 105, 128, 147].includes(active[index])) && new Set(cells.map((index) => active[index])).size === 1) return make(CRAFTING_TABLE, 1, cells);
   }
-  if (occupied.length === 2 && occupied.every((index) => active[index] === PLANKS)) {
+  if (occupied.length === 2 && occupied.every((index) => [PLANKS, 100, 101, 102, 103, 104, 105, 128, 147].includes(active[index])) && active[occupied[0]] === active[occupied[1]]) {
     const [a, b] = occupied;
     const width = tableMode ? 3 : 2;
     if ((Math.floor(a / width) === Math.floor(b / width) && Math.abs(a - b) === 1) || Math.abs(a - b) === width) return make(STICKS, 4, [a, b]);
@@ -44,21 +48,42 @@ function craftPreview(grid: number[], tableMode = false, counts: number[] = []):
     const width = tableMode ? 3 : 2;
     if (coalIndex !== undefined && stickIndex !== undefined && Math.abs(coalIndex - stickIndex) === width && Math.floor(coalIndex / width) < Math.floor(stickIndex / width)) return make(TORCH, 4, [coalIndex, stickIndex]);
   }
+  if (occupied.length === 3 && occupied.every((index) => active[index] === 140)) {
+    const width = tableMode ? 3 : 2;
+    const rows = occupied.map((index) => Math.floor(index / width));
+    const cols = occupied.map((index) => index % width);
+    if ((rows.every((value) => value === rows[0]) && Math.max(...cols) - Math.min(...cols) === 2) || (cols.every((value) => value === cols[0]) && Math.max(...rows) - Math.min(...rows) === 2)) return make(141, 1, occupied);
+  }
+  if (occupied.length === 2 && occupied.some((index) => active[index] === 28) && occupied.some((index) => active[index] === 141)) {
+    const [a,b] = occupied, width = tableMode ? 3 : 2;
+    if ((Math.floor(a / width) === Math.floor(b / width) && Math.abs(a-b) === 1) || Math.abs(a-b) === width) return make(143, 2, occupied);
+  }
   if (occupied.length === 4) {
     const starts = tableMode ? [0, 1, 3, 4] : [0];
     for (const topLeft of starts) {
       const row = tableMode ? Math.floor(topLeft / 3) : 0, col = tableMode ? topLeft % 3 : 0;
       const cells = tableMode ? [row*3+col, row*3+col+1, (row+1)*3+col, (row+1)*3+col+1] : [0,1,2,3];
+      if (!cells.every((index) => occupied.includes(index))) continue;
       if (cells.every((index) => active[index] === COBBLESTONE)) return make(STONE_BRICKS, 4, cells);
       if (cells.every((index) => active[index] === SAND)) return make(SANDSTONE, 4, cells);
+      if (cells.every((index) => active[index] === 118)) return make(119, 4, cells);
+      if (cells.every((index) => active[index] === 40)) return make(121, 4, cells);
+      if (cells.every((index) => active[index] === 59)) return make(136, 4, cells);
+      if (cells.every((index) => active[index] === 76)) return make(135, 4, cells);
+      if (cells.every((index) => active[index] === 133)) return make(134, 1, cells);
+      if (cells.every((index) => active[index] === 56)) return make(122, 4, cells);
+      if (cells.every((index) => active[index] === 6)) return make(121, 4, cells);
+      if (cells.filter((index) => active[index] === 41).length === 3 && cells.filter((index) => active[index] === 60).length === 1) return make(120, 4, cells);
+      if (cells.filter((index) => active[index] === 123).length === 3 && cells.filter((index) => active[index] === 130).length === 1) return make(124, 1, cells);
     }
   }
+  if (tableMode && occupied.length === 9 && active.every((item) => item === 58)) return make(125, 1, occupied);
   if (tableMode && occupied.length === 8) {
     const ring = [0,1,2,3,5,6,7,8];
     if (ring.every((index) => active[index] === COBBLESTONE) && active[4] === 0) return make(FURNACE, 1, ring);
   }
   if (tableMode && occupied.length === 5) {
-    const woodPick = active[0] === PLANKS && active[1] === PLANKS && active[2] === PLANKS && active[4] === STICKS && active[7] === STICKS;
+    const woodPick = [PLANKS, 100, 101, 102, 103, 104, 105, 128, 147].includes(active[0]) && active[1] === active[0] && active[2] === active[0] && active[4] === STICKS && active[7] === STICKS;
     const stonePick = active[0] === COBBLESTONE && active[1] === COBBLESTONE && active[2] === COBBLESTONE && active[4] === STICKS && active[7] === STICKS;
     if (woodPick) return make(14, 1, [0, 1, 2, 4, 7]);
     if (stonePick) return make(15, 1, [0, 1, 2, 4, 7]);
@@ -297,7 +322,7 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   craftPanel.addEventListener('pointerdown', (event) => event.stopPropagation());
   craftPanel.addEventListener('click', (event) => event.stopPropagation());
   const recipes = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-craft]'));
-  const recipeOutputIds: Record<number, number> = { 1: PLANKS, 2: STICKS, 3: CRAFTING_TABLE, 4: 14, 5: 15, 6: TORCH, 7: SANDSTONE, 8: STONE_BRICKS, 9: FURNACE, 12: 168, 13: 169, 14: 170, 15: 171 };
+  const recipeOutputIds: Record<number, number> = { 1: PLANKS, 2: STICKS, 3: CRAFTING_TABLE, 4: 14, 5: 15, 6: TORCH, 7: SANDSTONE, 8: STONE_BRICKS, 9: FURNACE, 12: 168, 13: 169, 14: 170, 15: 171, 16: 133, 17: 119, 18: 141, 19: 143, 20: 134 };
   for (const button of recipes) {
     const recipeId = Number(button.dataset.craft);
     const recipeIcon = button.querySelector('.recipe-icon') as HTMLSpanElement | null;
@@ -398,6 +423,11 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       3: countItem(p, 9) >= 4,
       4: countItem(p, 9) >= 3 && countItem(p, 13) >= 2,
       5: countItem(p, 3) >= 3 && countItem(p, 13) >= 2,
+      16: countItem(p, 132) >= 2,
+      17: countItem(p, 118) >= 4,
+      18: countItem(p, 140) >= 3,
+      19: countItem(p, 28) >= 1 && countItem(p, 141) >= 1,
+      20: countItem(p, 133) >= 4,
     };
     for (const recipe of recipes) {
       const id = Number(recipe.dataset.craft);

@@ -26,7 +26,7 @@ function el<T extends HTMLElement>(id: string): T {
   return value as T;
 }
 
-export function createServerMenu(onOpen?: () => void) {
+export function createServerMenu(onOpen?: () => void, onEnterCurrentRoom?: () => void) {
   const toggleButton = el<HTMLButtonElement>('server-menu-toggle');
   const panel = el<HTMLElement>('server-panel');
   const closeButton = el<HTMLButtonElement>('server-close');
@@ -54,7 +54,8 @@ export function createServerMenu(onOpen?: () => void) {
       if (document.pointerLockElement) document.exitPointerLock?.();
       onOpen?.();
       void refresh();
-      closeButton.focus();
+      if (closeButton.offsetParent) closeButton.focus();
+      else refreshButton.focus();
     }
   }
 
@@ -151,8 +152,13 @@ export function createServerMenu(onOpen?: () => void) {
       action.type = 'button';
       action.className = 'server-join';
       if (currentSnapshot.current === room.name) {
-        action.textContent = 'Here';
-        action.disabled = true;
+        action.textContent = 'Play';
+        action.classList.add('server-play-current');
+        action.setAttribute('aria-label', `Play in current server ${roomName.textContent}`);
+        action.addEventListener('click', () => {
+          setFeedback('Entering this server…');
+          onEnterCurrentRoom?.();
+        });
       } else if (room.full) {
         action.textContent = 'Full';
         action.disabled = true;
