@@ -1,29 +1,22 @@
-# Moddcraft V0.1 ALPHA.96
+# Moddcraft V0.1 ALPHA.97
 
-Multiplayer voxel-survival sandbox for the modd.io SDK. The ZIP contains the whole source project and original assets; it does not contain `node_modules` or a locally built bundle.
+Multiplayer voxel-survival sandbox for the modd.io SDK. The ZIP contains the complete source project and original assets; it does not contain `node_modules` or a prebuilt bundle.
 
-## Renderers
+## Renderers in this recovery build
 
 - **Three.js** is the default WebGL renderer with PBR materials, shadows and post-processing.
-- **Voxolith WebGPU** is a local compatibility renderer with a snapshot bridge and Voxolith-inspired atmosphere/material shading; it is not the upstream Voxolith raymarching engine.
-- **Babylon.js** is a third, selectable WebGL2 renderer. It reuses voxel chunk geometry and the original texture atlas. Its code is loaded only when selected, and it imports individual Babylon modules rather than the package-wide barrel.
+- **Voxolith WebGPU compatibility renderer** provides the experimental WebGPU terrain/atmosphere path through the local snapshot bridge; it is not the upstream Voxolith raymarching engine.
 
-Renderer selection remains manual. Texture and audio assets were preserved from ALPHA.94.
+The Babylon.js renderer is intentionally excluded from this recovery build. The official modd.io CLI 0.13.4 bundles the client into one JavaScript output without enabling esbuild code-splitting, so the previous literal dynamic import did not guarantee a separate lazy chunk. Removing that dependency graph is the cleanest way to test whether it was contributing to the missing hosted review or an oversized client bundle. This is an isolation step, not proof that Babylon alone caused the platform issue.
 
 ## SDK layout
 
-- `moddio.json` uses the current documented metadata keys and targets the existing game slug `minemodd`.
-- `sim.ts` contains deterministic world/player rules.
-- `server.ts` contains optional server hooks.
-- `client/index.html` and `client/main.ts` are the client entry points.
-- `npm/package.json` and `npm/package-lock.json` list and pin third-party libraries used by the client/simulation.
-- The root `package.json` restores the modd.io SDK/CLI dependency and standard `dev`, `test`, `play`, and `publish` scripts.
+- `moddio.json` explicitly identifies `sim.ts`, `server.ts`, and `client/index.html`; the project keeps the 16-player room limit.
+- `sim.ts` is the deterministic rules entry point and declares the 20 Hz simulation tick rate.
+- `client/index.html` loads the bundled client entry as `main.js`, as expected by the SDK.
+- `npm/package.json` and `npm/package-lock.json` contain the third-party game libraries used in the active client/simulation path.
+- The root `package.json` pins the official `moddio` CLI/SDK dependency to `0.13.4`.
 
-## Security Check status
+## Validation status
 
-The previous project-level audit for ALPHA.95 is preserved in `SECURITY-CHECK-AUDIT-ALPHA95.txt`. ALPHA.96 updates the root CLI dependency to `moddio@0.13.4`. Static source checks are not the same as the hosted modd.io Security Check. The current official SDK workflow starts the platform's automatic review when a version is successfully built and submitted through `moddio publish`; changing a source ZIP alone cannot command the hosted panel to appear. This environment cannot authenticate to the user's modd.io account or run the hosted review, and npm registry DNS was unavailable during this audit.
-
-
-## ALPHA.96 — CLI update
-
-The root development dependency is pinned to `moddio@0.13.4`, matching the latest published version verified in the official npm registry on December 10, 2026. The local scripts remain `dev`, `test`, `play`, and `publish`. This dependency update does not itself publish the game or trigger the modd.io-hosted Security Check.
+This build removes the Babylon dependency from the active bundle graph and cleans up the manifest/metadata. Local static checks and ZIP integrity are run before delivery. The platform-hosted Security Check still requires the modd.io publication/review service; it cannot be confirmed without that remote workflow.

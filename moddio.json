@@ -1,8 +1,10 @@
 {
   "name": "moddcraft",
-  "title": "Moddcraft V0.1 ALPHA.96",
+  "title": "Moddcraft V0.1 ALPHA.97",
   "products": [],
   "game": "minemodd",
   "playersPerRoom": 16,
-  "tickRate": 20
+  "sim": "sim.ts",
+  "server": "server.ts",
+  "client": "client/index.html"
 }

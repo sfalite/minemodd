@@ -16,13 +16,6 @@ These references are algorithm/design inspiration only; no implementation source
 
 # Third-party notices
 
-## Babylon.js Core
-
-- Package: `@babylonjs/core` 9.39.0
-- Project: https://github.com/BabylonJS/Babylon.js
-- License: Apache License 2.0
-- Used only by the optional `client/babylon-renderer.ts` backend, loaded with a dynamic import after the player chooses Babylon.js in Settings.
-
 ## Voxolith renderer and engine atmosphere behavior
 
 Project references:
