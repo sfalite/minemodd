@@ -1,3 +1,18 @@
+## ALPHA.106 — Restore rich block shader without undoing black-world safeguards
+
+- Restored the block material's custom foliage-wind shader so atlas tiles for leaves, flowers and grass move subtly with the wind; stone, wood and terrain stay rigid.
+- Kept the full PBR block material: original atlas, generated normal/roughness/metalness atlases, vertex colors, roughness response to weather and environment lighting remain enabled.
+- Kept ALPHA.105 recovery protections: Three.js WebGL starts first, experimental renderer selection is manual, post-processing starts disabled, and fallback rendering restores opaque sky and terrain color writes.
+- Bumped manifest and simulation version to ALPHA.106. No original textures, audio, world generation, mobs or items were changed.
+
+## ALPHA.105 — Whole-world black screen recovery
+
+- Reset graphics persistence to `moddcraft.graphics-settings.v4`; no renderer is restored from local storage. Every load explicitly starts on Three.js WebGL, and the experimental Voxolith canvas is hidden unless manually selected.
+- Post-processing starts disabled for this recovery build, so the base Three.js scene is drawn directly before players opt into bloom/SSAO/SMAA/SSR. All post-processing controls and implementation remain available.
+- Removed the custom `onBeforeCompile` foliage injection from the shared terrain material because it changed the shader program used by every block/chunk; the standard Three.js PBR shader is used again.
+- Added a stable-WebGL visibility guard and opaque sky/block-write restoration on the direct-render fallback path.
+- No original textures, audio, world-generation rules, mobs, items, or simulation logic were changed.
+
 ## ALPHA.104 — Black world hotfix
 
 - The Three.js world now stays visible unless Voxolith is explicitly selected in Settings; a stale/late WebGPU host can no longer hide the terrain or force a transparent black canvas.

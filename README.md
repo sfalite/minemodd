@@ -1,4 +1,17 @@
-# Moddcraft V0.1 ALPHA.104
+# Moddcraft V0.1 ALPHA.106
+
+## ALPHA.106 — Restore rich block shader without undoing black-world safeguards
+
+- Restored the rich PBR block shader and foliage-only vertex wind animation while retaining the ALPHA.105 recovery safeguards.
+- Block normal, roughness and metalness maps, vertex colors and weather wetness response remain active.
+- Manifest/simulation version bumped to ALPHA.106; original media preserved.
+
+## ALPHA.105 — Whole-world black screen recovery
+
+- Uses a fresh graphics-storage key and always boots on Three.js WebGL; previous saved Voxolith/WebGPU renderer selections are not reused. The experimental Voxolith canvas is hidden whenever stable WebGL is selected.
+- Post-processing defaults to off for this recovery release. The full effects remain available through Settings after the base scene has been confirmed visible.
+- Removed custom vertex-shader injection from the shared block material and restored a direct opaque WebGL fallback for the sky and terrain.
+- The world generation, simulation, original media and item/mob data were not modified by this hotfix.
 
 ## ALPHA.104 — Black world hotfix
 
