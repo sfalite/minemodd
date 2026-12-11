@@ -1,13 +1,21 @@
-# Moddcraft V0.1 ALPHA.110
+# Moddcraft V0.1 ALPHA.112
+
+## ALPHA.112 — Wildlife spawning, quiet music, swimming, nameplates and expanded gameplay
+
+- Mob spawning now retries valid terrain surfaces and uses a fallback ring near spawn; wildlife repopulates around players more reliably.
+- Added forest bears and owls, with bear retaliation and collectible bear hides/owl feathers.
+- The three original melodic soundtrack tracks now load explicitly after the first user gesture and play sequentially at low volume during gameplay.
+- Added mossy oak planks, slate tiles and naturally generated blueberry bushes with custom textures, plus naturally generated blueberry bushes, bear hide, owl feather and blueberries. Quick recipes 21–22 create the new building blocks.
+- Added player nameplates, punch/swim animation, pitch-following third-person camera and a dark-blue underwater view.
+- Space now swims upward in water rather than using a normal jump; buoyancy gently keeps the player near the surface when Space is released.
+- Hybrid Global Illumination has a more noticeable indirect fill. Texture atlases now have 23 rows so the new block/item IDs 177–181 fit correctly.
+- Preserved the complete PBR block shader and original media.
 
 ## ALPHA.110 — Main server menu, slower walking, sprint/crouch and attack recharge
 
-- Added the uploaded Moddcraft logo to a full-screen start menu with a repeating dirt-block texture created by the game's own atlas texture painter.
-- The title screen contains only the modd.io server browser: platform regions, Quick Play, New Server, refresh and the current room's Play action. Picking the current server starts gameplay; joining a different room uses the platform's room switch API.
-- Reduced base walking speed from 6.2 to 4.25 world units/sec. Hold **Shift** to sprint at 5.9 units/sec; hold **Ctrl** to crouch at 2.1 units/sec, lower the camera, and use a 1.5-block collision height. Standing up is blocked when there is not enough vertical clearance. Crouching and sprinting states replicate to remote players.
-- Increased the player/mob melee recharge window to 0.6 seconds and added a sword-shaped progress indicator above the crosshair while the server-replicated attack cooldown is active.
-- Preserved the complete Three.js/PBR block shaders, graphics presets, wolf behavior, added content and original music tracks.
-- Manifest/simulation version bumped to ALPHA.110. The uploaded logo is stored at `assets/ui/moddcraft-logo.png`.
+- Added the uploaded Moddcraft logo to the title screen with a repeating dirt-block background and only the modd.io server browser.
+- Reduced walking speed and added Shift sprint, Ctrl crouch, and the sword cooldown indicator above the crosshair.
+- Preserved the complete Three.js/PBR block shaders and graphics presets.
 
 ## ALPHA.109 — Wolves, new materials, recipes and original music
 
@@ -97,3 +105,4 @@
 ## Validation status
 
 Static TypeScript syntax/transpilation, JSON manifests, dependency-lock consistency, local import targets, ZIP integrity and original-media hashes were checked before delivery. A real WebGPU/WebGL2 session, gameplay tests and performance on the user's Vega 11/mobile devices were not run from this workspace. The hosted modd.io Security Check also cannot be invoked by editing the local ZIP, so its result after this graphics update is not guaranteed.
+

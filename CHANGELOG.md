@@ -1,3 +1,14 @@
+## ALPHA.112 — Wildlife spawning, music, swimming and gameplay expansion
+
+- Fixed mob spawning by accepting more valid terrain surfaces, retrying more candidates and adding a fallback ring near spawn. Wildlife also respawns around active players more reliably.
+- Added bears and owls to forest biomes. Bears retaliate when attacked; bear hides and owl feathers are collectible drops.
+- Fixed soundtrack loading after the first user gesture. The three original melodic tracks now play sequentially at a low volume during gameplay, separate from environmental ambience.
+- Added mossy oak planks, slate tiles and naturally generated blueberry bushes with custom pixel textures, plus bear hide, owl feather and blueberries; added naturally generated blueberry bushes in forest/meadow biomes. added quick-craft recipes for the two new building blocks.
+- Added player nameplates using modd.io player names, punch and swim animation, pitch-following third-person camera, and a dark-blue underwater screen tint.
+- Changed water physics so Space swims upward instead of triggering a normal jump; without Space the player has buoyancy and settles toward the surface.
+- Made Hybrid Global Illumination more visible when enabled and expanded all atlas layouts from 22 to 23 rows so new texture IDs 177–181 render correctly.
+- Preserved the full PBR block shader and original artwork/audio assets.
+
 ## ALPHA.110 — Main server menu, slower walking, sprint/crouch and attack recharge
 
 - Added the uploaded Moddcraft logo to a full-screen start menu with a repeating dirt-block texture created by the game's own atlas texture painter.
@@ -98,3 +109,12 @@ Validation note: source syntax, JSON/lockfile consistency, imports, archive inte
 - Kept the ALPHA.97 recovery manifest/entry-path structure and the root CLI pinned to modd.io 0.13.4.
 
 Validation notes: TypeScript transpilation/syntax, JSON manifests, root and game-package dependency/lockfile consistency, local import targets, ZIP integrity and byte-for-byte media comparisons were checked. A real PlayCanvas WebGPU/WebGL2 run, gameplay balance, performance on the user's GPU/mobile devices, and the hosted modd.io Security Check were not executable from this workspace and still require confirmation after import.
+
+
+## ALPHA.112
+- Fixed wildlife spawning with wider surface validation, more retries, and guaranteed common-animal fallbacks.
+- Added bear and owl wildlife; bears retaliate when attacked and drop bear hides. Owls drop owl feathers.
+- Fixed soundtrack loading after the first user gesture; original exploration tracks now play sequentially at low volume.
+- Added mossy oak planks, slate tiles, bear hide, owl feather, and blueberries, plus quick-craft recipes for the new building blocks.
+- Added player nameplates, punch and swim motion, vertical third-person camera tracking, buoyant swimming with Space, and a dark-blue underwater overlay.
+- Increased the visible effect of Hybrid Global Illumination while retaining finite-safe irradiance coefficients.

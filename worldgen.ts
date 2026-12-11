@@ -128,6 +128,12 @@ export const FROG_SLIME_ITEM = 173;
 export const TURTLE_SHELL_ITEM = 174;
 export const DUCK_FEATHER_ITEM = 175;
 export const REED_SEEDS_ITEM = 176;
+export const MOSSY_OAK_PLANKS_BLOCK = 177;
+export const SLATE_TILES_BLOCK = 178;
+export const BEAR_HIDE_ITEM = 179;
+export const OWL_FEATHER_ITEM = 180;
+export const BLUEBERRY_ITEM = 181;
+export const BLUEBERRY_BUSH_BLOCK = 182;
 export const CALCITE_BLOCK = 117;
 export const DEEPSLATE_BLOCK = 118;
 export const DEEPSLATE_BRICKS_BLOCK = 119;
@@ -938,12 +944,27 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
     }
     yield;
   }
+  // Berry bushes form small, deterministic patches in cool forests and meadows.
+  // They are decorative/non-solid and provide a new collectible food item when harvested.
+  for (let lx = 0; lx < size; lx++) {
+    for (let lz = 0; lz < size; lz++) {
+      const x = startX + lx, z = startZ + lz, h = heights[lx * size + lz], biome = biomes[lx * size + lz];
+      if (biome !== 'forest' && biome !== 'birch_forest' && biome !== 'taiga' && biome !== 'meadow' && biome !== 'cherry_grove') continue;
+      if (Math.sqrt(x * x + z * z) < 10 || waterLevels[lx * size + lz] > h + 1) continue;
+      const density = smooth((valueNoise2D(seed, x, z, 17, 981) + 0.12) / 0.82);
+      if (hash01(seed, x, 0, z, 982) > 0.006 + density * 0.022) continue;
+      const at = localIndex(lx, h + 1, lz);
+      if (h + 1 < TERRAIN_WORLD_HEIGHT - 1 && blocks[at] === AIR_BLOCK) blocks[at] = BLUEBERRY_BUSH_BLOCK;
+    }
+    yield;
+  }
+
   // Voxolith-style procedural props adapted to Moddcraft's existing block palette:
   // small biome-aware boulders, shrubs, coherent grass patches, and rare low stone ruins.
   // Every choice is keyed by absolute world coordinates, and writes are clipped to this chunk.
   const isReplaceableDecoration = (block: number): boolean =>
     block === SHORT_GRASS_BLOCK || block === TALL_GRASS_BLOCK || block === YELLOW_FLOWER_BLOCK || block === RED_FLOWER_BLOCK ||
-    block === WHITE_DAISY_BLOCK || block === PURPLE_WILDFLOWER_BLOCK || block === GLOWCAP_BLOCK ||
+    block === WHITE_DAISY_BLOCK || block === PURPLE_WILDFLOWER_BLOCK || block === GLOWCAP_BLOCK || block === BLUEBERRY_BUSH_BLOCK ||
     block === BLUE_ORCHID_BLOCK || block === FERN_BLOCK || block === BROWN_MUSHROOM_BLOCK || block === RED_MUSHROOM_BLOCK ||
     block === REDWOOD_LEAVES_BLOCK || block === DARK_OAK_LEAVES_BLOCK || block === MANGROVE_LEAVES_BLOCK ||
     block === BIRCH_LEAVES_BLOCK || block === PINE_LEAVES_BLOCK || block === ACACIA_LEAVES_BLOCK || block === CHERRY_LEAVES_BLOCK || block === LEAVES_BLOCK;

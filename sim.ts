@@ -7,7 +7,7 @@ import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { chooseBiomeCreature } from './worldgen-voxolith-props.js';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
-import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, TERRAIN_VERTICAL_OFFSET, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, CLAY_BALL_ITEM, AMETHYST_SHARD_ITEM, SWEET_BERRIES_ITEM, CACTUS_FRUIT_ITEM, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, LIMESTONE_BLOCK, MARBLE_BLOCK, GLOWSTONE_BLOCK, AMBER_ORE_BLOCK, AMBER_ITEM, GLOW_BERRIES_ITEM, BLUE_ORCHID_BLOCK, PINE_CONE_ITEM, BROWN_MUSHROOM_BLOCK, RED_MUSHROOM_BLOCK, FERN_BLOCK, COPPER_INGOT_ITEM, SULFUR_CRYSTAL_ITEM, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, RAW_RABBIT_ITEM, RABBIT_HIDE_ITEM, BIRCH_PLANKS_ITEM, PINE_PLANKS_ITEM, MANGROVE_PLANKS_ITEM, ACACIA_PLANKS_ITEM, CHERRY_PLANKS_ITEM, BAMBOO_PLANKS_ITEM, FOX_PELT_ITEM, CRYSTAL_ITEM, FROST_BERRY_ITEM, LAVA_GEM_ITEM, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, TUFF_BLOCK, TUFF_BRICKS_BLOCK, REDWOOD_LOG_BLOCK, REDWOOD_PLANKS_ITEM, DRIPSTONE_BLOCK, POINTED_DRIPSTONE_BLOCK, MANGROVE_ROOTS_BLOCK, GLOW_LICHEN_BLOCK, SCULK_BLOCK, SCULK_SENSOR_BLOCK, SUSPICIOUS_SAND_BLOCK, CHISELED_STONE_BLOCK, COPPER_GRATE_BLOCK, BEETROOT_ITEM, BEETROOT_SEEDS_ITEM, AMETHYST_CLUSTER_BLOCK, DEER_ANTLER_ITEM, WOLF_PELT_ITEM, REDWOOD_LEAVES_BLOCK, WHITE_DAISY_BLOCK, PURPLE_WILDFLOWER_BLOCK, GLOWCAP_BLOCK, MOSSY_BRICKS_BLOCK, CRACKED_STONE_BRICKS_BLOCK, QUARTZ_BLOCK, COPPER_BLOCK, BLUE_ICE_BLOCK, IRON_PICKAXE_ITEM, GOAT_HORN_ITEM, FROG_SLIME_ITEM, TURTLE_SHELL_ITEM, DUCK_FEATHER_ITEM, REED_SEEDS_ITEM, CALCITE_BLOCK, DEEPSLATE_BLOCK, DEEPSLATE_BRICKS_BLOCK, MOSSY_COBBLESTONE_BLOCK, SMOOTH_SANDSTONE_BLOCK, TERRACOTTA_BLOCK, PRISMARINE_BLOCK, SEA_LANTERN_BLOCK, PACKED_ICE_BLOCK, DARK_OAK_LOG_BLOCK, DARK_OAK_LEAVES_BLOCK, DARK_OAK_PLANKS_ITEM, SALT_ORE_BLOCK, SALT_CRYSTAL_ITEM, TIN_ORE_BLOCK, RAW_TIN_ITEM, TIN_INGOT_ITEM, TIN_BLOCK_BLOCK, MARBLE_BRICKS_BLOCK, POLISHED_BASALT_BLOCK, ROSE_QUARTZ_ORE_BLOCK, ROSE_QUARTZ_ITEM, BEEHIVE_BLOCK, HONEYCOMB_ITEM, HONEY_BOTTLE_ITEM, WOLF_FANG_ITEM, DOG_TREAT_ITEM, terrainBiome, terrainWaterLevel, isLavaBlockType, isWaterBlockType, type TerrainModifications } from './worldgen.js';
+import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, TERRAIN_VERTICAL_OFFSET, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, CLAY_BALL_ITEM, AMETHYST_SHARD_ITEM, SWEET_BERRIES_ITEM, CACTUS_FRUIT_ITEM, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, LIMESTONE_BLOCK, MARBLE_BLOCK, GLOWSTONE_BLOCK, AMBER_ORE_BLOCK, AMBER_ITEM, GLOW_BERRIES_ITEM, BLUE_ORCHID_BLOCK, PINE_CONE_ITEM, BROWN_MUSHROOM_BLOCK, RED_MUSHROOM_BLOCK, FERN_BLOCK, COPPER_INGOT_ITEM, SULFUR_CRYSTAL_ITEM, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, RAW_RABBIT_ITEM, RABBIT_HIDE_ITEM, BIRCH_PLANKS_ITEM, PINE_PLANKS_ITEM, MANGROVE_PLANKS_ITEM, ACACIA_PLANKS_ITEM, CHERRY_PLANKS_ITEM, BAMBOO_PLANKS_ITEM, FOX_PELT_ITEM, CRYSTAL_ITEM, FROST_BERRY_ITEM, LAVA_GEM_ITEM, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, TUFF_BLOCK, TUFF_BRICKS_BLOCK, REDWOOD_LOG_BLOCK, REDWOOD_PLANKS_ITEM, DRIPSTONE_BLOCK, POINTED_DRIPSTONE_BLOCK, MANGROVE_ROOTS_BLOCK, GLOW_LICHEN_BLOCK, SCULK_BLOCK, SCULK_SENSOR_BLOCK, SUSPICIOUS_SAND_BLOCK, CHISELED_STONE_BLOCK, COPPER_GRATE_BLOCK, BEETROOT_ITEM, BEETROOT_SEEDS_ITEM, AMETHYST_CLUSTER_BLOCK, DEER_ANTLER_ITEM, WOLF_PELT_ITEM, REDWOOD_LEAVES_BLOCK, WHITE_DAISY_BLOCK, PURPLE_WILDFLOWER_BLOCK, GLOWCAP_BLOCK, MOSSY_BRICKS_BLOCK, CRACKED_STONE_BRICKS_BLOCK, QUARTZ_BLOCK, COPPER_BLOCK, BLUE_ICE_BLOCK, IRON_PICKAXE_ITEM, GOAT_HORN_ITEM, FROG_SLIME_ITEM, TURTLE_SHELL_ITEM, DUCK_FEATHER_ITEM, REED_SEEDS_ITEM, CALCITE_BLOCK, DEEPSLATE_BLOCK, DEEPSLATE_BRICKS_BLOCK, MOSSY_COBBLESTONE_BLOCK, SMOOTH_SANDSTONE_BLOCK, TERRACOTTA_BLOCK, PRISMARINE_BLOCK, SEA_LANTERN_BLOCK, PACKED_ICE_BLOCK, DARK_OAK_LOG_BLOCK, DARK_OAK_LEAVES_BLOCK, DARK_OAK_PLANKS_ITEM, SALT_ORE_BLOCK, SALT_CRYSTAL_ITEM, TIN_ORE_BLOCK, RAW_TIN_ITEM, TIN_INGOT_ITEM, TIN_BLOCK_BLOCK, MARBLE_BRICKS_BLOCK, POLISHED_BASALT_BLOCK, ROSE_QUARTZ_ORE_BLOCK, ROSE_QUARTZ_ITEM, BEEHIVE_BLOCK, HONEYCOMB_ITEM, HONEY_BOTTLE_ITEM, WOLF_FANG_ITEM, DOG_TREAT_ITEM, BEAR_HIDE_ITEM, OWL_FEATHER_ITEM, BLUEBERRY_ITEM, BLUEBERRY_BUSH_BLOCK, MOSSY_OAK_PLANKS_BLOCK, SLATE_TILES_BLOCK, terrainBiome, terrainWaterLevel, isLavaBlockType, isWaterBlockType, type TerrainModifications } from './worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK_SIZE = TERRAIN_CHUNK_SIZE;
@@ -223,7 +223,7 @@ type DroppedItem = { id: number; item: number; count: number; body: number; x: n
 type BlockBreakEvent = { id: number; x: number; y: number; z: number; block: number; time: number };
 type FallingSand = { x: number; y: number; z: number; progress: number; block: number; displacedWater?: number };
 type FlowingWater = { x: number; y: number; z: number; distance: number; level: number; falling?: boolean };
-type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle';
+type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl';
 type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; dirX: number; dirZ: number; hp: number; hurtTicks: number; knockbackX: number; knockbackZ: number; nextWanderAt: number; speed: number; targetPlayerId?: string; angerUntil?: number; biteCooldown?: number };
 type AnimalDeathEvent = { eventId: number; animalId: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; time: number };
 type CriticalHitEvent = { eventId: number; x: number; y: number; z: number; time: number };
@@ -522,7 +522,7 @@ function blockAt(blocks: TerrainWorld, x: number, y: number, z: number): number 
 }
 
 function isDecorationBlock(type: number): boolean {
-  return type === YELLOW_FLOWER || type === RED_FLOWER || type === WHITE_DAISY || type === PURPLE_WILDFLOWER || type === GLOWCAP || type === SHORT_GRASS || type === TALL_GRASS || type === TORCH || type === BLUE_ORCHID || type === BROWN_MUSHROOM || type === RED_MUSHROOM || type === FERN || type === GLOW_LICHEN || type === BAMBOO;
+  return type === YELLOW_FLOWER || type === RED_FLOWER || type === WHITE_DAISY || type === PURPLE_WILDFLOWER || type === GLOWCAP || type === SHORT_GRASS || type === TALL_GRASS || type === TORCH || type === BLUE_ORCHID || type === BROWN_MUSHROOM || type === RED_MUSHROOM || type === FERN || type === GLOW_LICHEN || type === BAMBOO || type === BLUEBERRY_BUSH_BLOCK;
 }
 
 function isNonSolidBlock(type: number): boolean {
@@ -612,8 +612,8 @@ function findSpawnPosition(state: ModdcraftState, ignorePlayerId?: string, avoid
   return { x: 0.5, y: WORLD_H - 2, z: 0.5 };
 }
 
-function animalHealth(kind: AnimalKind): number { return kind === 'chicken' || kind === 'rabbit' || kind === 'frog' || kind === 'duck' ? 2 : kind === 'fox' || kind === 'wolf' || kind === 'turtle' ? 5 : kind === 'deer' || kind === 'goat' ? 6 : 4; }
-function animalSpeed(kind: AnimalKind): number { return kind === 'chicken' ? 1.25 : kind === 'rabbit' ? 1.55 : kind === 'frog' ? 1.35 : kind === 'duck' ? 1.02 : kind === 'turtle' ? 0.48 : kind === 'fox' ? 1.42 : kind === 'wolf' ? 1.22 : kind === 'deer' ? 1.48 : kind === 'goat' ? 1.16 : kind === 'pig' ? 1.05 : 0.92; }
+function animalHealth(kind: AnimalKind): number { return kind === 'owl' || kind === 'chicken' || kind === 'rabbit' || kind === 'frog' || kind === 'duck' ? 2 : kind === 'fox' || kind === 'wolf' || kind === 'turtle' ? 5 : kind === 'deer' || kind === 'goat' ? 6 : kind === 'bear' ? 18 : 4; }
+function animalSpeed(kind: AnimalKind): number { return kind === 'owl' ? 0.92 : kind === 'bear' ? 0.96 : kind === 'chicken' ? 1.25 : kind === 'rabbit' ? 1.55 : kind === 'frog' ? 1.35 : kind === 'duck' ? 1.02 : kind === 'turtle' ? 0.48 : kind === 'fox' ? 1.42 : kind === 'wolf' ? 1.22 : kind === 'deer' ? 1.48 : kind === 'goat' ? 1.16 : kind === 'pig' ? 1.05 : 0.92; }
 
 // Use a small, fixed direction table inside the authoritative simulation. This avoids
 // introducing new cross-engine trig differences in wildlife movement during rollback/replay.
@@ -643,7 +643,7 @@ function randomGridOffset(rng: () => number, minimumRadius: number, maximumRadiu
   return { x: minimumRadius, z: 0 };
 }
 
-function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: number, rng: () => number): boolean {
+function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: number, rng: () => number, relaxed = false): boolean {
   const bx = Math.floor(x), bz = Math.floor(z);
   const groundY = terrainHeight(state.blocks.seed, bx, bz);
   const surface = blockAt(state.blocks, bx, groundY, bz);
@@ -652,15 +652,19 @@ function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: n
   const frogGround = kind === 'frog' && (surface === GRASS || surface === MUD || surface === MOSS);
   const duckGround = kind === 'duck' && (surface === GRASS || surface === SAND || surface === MUD);
   const turtleGround = kind === 'turtle' && (surface === SAND || surface === GRASS || surface === MUD);
-  if (!goatGround && !frogGround && !duckGround && !turtleGround && surface !== GRASS && surface !== SNOW) return false;
+  const validGround = !isNonSolidBlock(surface) && !isWaterBlockType(surface) && !isLavaBlockType(surface) && surface !== LOG && surface !== LEAVES && surface !== BIRCH_LOG && surface !== BIRCH_LEAVES && surface !== PINE_LOG && surface !== PINE_LEAVES && surface !== CACTUS;
+  if (!validGround) return false;
+  if (!relaxed && !goatGround && !frogGround && !duckGround && !turtleGround && surface !== GRASS && surface !== SNOW && surface !== SAND && surface !== MUD && surface !== MOSS && surface !== DIRT && surface !== STONE && surface !== STONE_BRICKS) return false;
   const forestBiomes = ['forest', 'birch_forest', 'taiga', 'redwood_forest', 'tropical_forest', 'bamboo_jungle', 'alpine', 'snow', 'glacier'];
   const deerBiomes = ['forest', 'birch_forest', 'redwood_forest', 'meadow', 'flower_fields', 'taiga', 'cherry_grove', 'alpine'];
-  if (kind === 'wolf' && !forestBiomes.includes(biome)) return false;
-  if (kind === 'deer' && !deerBiomes.includes(biome)) return false;
-  if (kind === 'goat' && !['taiga', 'alpine', 'glacier', 'snow'].includes(biome)) return false;
-  if (kind === 'frog' && !['swamp', 'tropical_forest'].includes(biome)) return false;
-  if (kind === 'duck' && !['beach', 'swamp', 'tropical_forest', 'plains', 'meadow'].includes(biome)) return false;
-  if (kind === 'turtle' && !['beach', 'swamp', 'tropical_forest'].includes(biome)) return false;
+  if (!relaxed && kind === 'wolf' && !forestBiomes.includes(biome)) return false;
+  if (!relaxed && kind === 'bear' && !['forest', 'birch_forest', 'redwood_forest', 'taiga', 'snow', 'alpine', 'meadow'].includes(biome)) return false;
+  if (!relaxed && kind === 'owl' && !['forest', 'birch_forest', 'redwood_forest', 'taiga', 'snow', 'alpine', 'cherry_grove'].includes(biome)) return false;
+  if (!relaxed && kind === 'deer' && !deerBiomes.includes(biome)) return false;
+  if (!relaxed && kind === 'goat' && !['taiga', 'alpine', 'glacier', 'snow'].includes(biome)) return false;
+  if (!relaxed && kind === 'frog' && !['swamp', 'tropical_forest'].includes(biome)) return false;
+  if (!relaxed && kind === 'duck' && !['beach', 'swamp', 'tropical_forest', 'plains', 'meadow'].includes(biome)) return false;
+  if (!relaxed && kind === 'turtle' && !['beach', 'swamp', 'tropical_forest'].includes(biome)) return false;
   if ((kind === 'duck' || kind === 'turtle') && terrainWaterLevel(state.blocks.seed, bx, bz, groundY) > groundY) return false;
   const above = blockAt(state.blocks, bx, groundY + 1, bz);
   if (!isNonSolidBlock(above)) return false;
@@ -678,40 +682,60 @@ function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: n
 }
 
 function seedStartingAnimals(state: ModdcraftState, rng: () => number): void {
+  // Spawn wildlife after the terrain has a valid surface and retry broadly across biomes.
+  // The old 200-attempt loop could finish with zero mobs when every sampled column failed
+  // the narrow grass/snow surface test.
   let attempts = 0;
-  while (state.animals.length < 10 && attempts < 200) {
+  while (state.animals.length < 10 && attempts < 1200) {
     attempts++;
-    const offset = randomGridOffset(rng, 9, 34);
+    const offset = randomGridOffset(rng, 7, 30);
     const groundY = terrainHeight(state.blocks.seed, offset.x, offset.z);
     const biome = terrainBiome(state.blocks.seed, offset.x, offset.z, groundY);
     const kind = chooseBiomeCreature(biome, rng());
-    trySpawnAnimal(state, kind, offset.x, offset.z, rng);
+    if (trySpawnAnimal(state, kind, offset.x, offset.z, rng)) continue;
+    const fallbackKinds: AnimalKind[] = ['rabbit', 'chicken', 'pig', 'sheep', 'cow'];
+    const fallback = fallbackKinds[Math.floor(rng() * fallbackKinds.length)];
+    trySpawnAnimal(state, fallback, offset.x + 1, offset.z + 1, rng, true);
+  }
+  // Deterministic last-resort ring around spawn: even an unusual biome seed must begin with fauna.
+  for (let radius = 7; state.animals.length < 10 && radius <= 22; radius += 1) {
+    for (let dx = -radius; dx <= radius && state.animals.length < 10; dx += 2) {
+      for (let dz = -radius; dz <= radius && state.animals.length < 10; dz += 2) {
+        if (Math.abs(dx) !== radius && Math.abs(dz) !== radius) continue;
+        const kind: AnimalKind = (Math.abs(dx + dz) % 4 === 0) ? 'rabbit' : (Math.abs(dx - dz) % 3 === 0) ? 'chicken' : 'pig';
+        trySpawnAnimal(state, kind, dx, dz, rng, true);
+      }
+    }
   }
 }
 
 function spawnWildlifeNearPlayers(state: ModdcraftState, rng: () => number): void {
-  if (state.time % (TICK_RATE * 4) !== 0 || state.animals.length >= 36) return;
+  if (state.time % (TICK_RATE * 2) !== 0 || state.animals.length >= 48) return;
   const playerIds = Object.keys(state.players).sort();
   if (!playerIds.length) return;
   // At most one animal is added per four seconds, keeping exploration populated but bounded.
   for (const playerId of playerIds) {
-    if (rng() > 0.7) continue;
+    if (rng() > 0.86) continue;
     const player = state.players[playerId];
-    const offset = randomGridOffset(rng, 9, 28);
-    const x = Math.floor(player.x) + offset.x;
-    const z = Math.floor(player.z) + offset.z;
-    const groundY = terrainHeight(state.blocks.seed, x, z);
-    const biome = terrainBiome(state.blocks.seed, x, z, groundY);
-    const kind = chooseBiomeCreature(biome, rng());
-    if (trySpawnAnimal(state, kind, x, z, rng)) return;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const offset = randomGridOffset(rng, 7, 23);
+      const x = Math.floor(player.x) + offset.x;
+      const z = Math.floor(player.z) + offset.z;
+      const groundY = terrainHeight(state.blocks.seed, x, z);
+      const biome = terrainBiome(state.blocks.seed, x, z, groundY);
+      const kind = chooseBiomeCreature(biome, rng());
+      if (trySpawnAnimal(state, kind, x, z, rng)) return;
+      const fallbackKinds: AnimalKind[] = ['rabbit', 'chicken', 'pig', 'sheep'];
+      if (trySpawnAnimal(state, fallbackKinds[Math.floor(rng() * fallbackKinds.length)], x + 1, z + 1, rng, true)) return;
+    }
   }
 }
 
 function animalRadius(kind: AnimalKind): number {
-  return kind === 'frog' ? 0.28 : kind === 'duck' ? 0.28 : kind === 'turtle' ? 0.36 : kind === 'chicken' ? 0.22 : kind === 'rabbit' ? 0.24 : kind === 'fox' ? 0.33 : kind === 'wolf' ? 0.36 : kind === 'deer' ? 0.38 : kind === 'goat' ? 0.39 : kind === 'cow' ? 0.43 : kind === 'sheep' ? 0.37 : 0.36;
+  return kind === 'bear' ? 0.62 : kind === 'owl' ? 0.25 : kind === 'frog' ? 0.28 : kind === 'duck' ? 0.28 : kind === 'turtle' ? 0.36 : kind === 'chicken' ? 0.22 : kind === 'rabbit' ? 0.24 : kind === 'fox' ? 0.33 : kind === 'wolf' ? 0.36 : kind === 'deer' ? 0.38 : kind === 'goat' ? 0.39 : kind === 'cow' ? 0.43 : kind === 'sheep' ? 0.37 : 0.36;
 }
 function animalHeight(kind: AnimalKind): number {
-  return kind === 'frog' ? 0.50 : kind === 'duck' ? 0.82 : kind === 'turtle' ? 0.62 : kind === 'chicken' ? 0.92 : kind === 'rabbit' ? 0.58 : kind === 'fox' ? 0.90 : kind === 'wolf' ? 1.12 : kind === 'deer' ? 2.05 : kind === 'goat' ? 1.40 : kind === 'cow' ? 1.30 : kind === 'sheep' ? 1.20 : 1.10;
+  return kind === 'bear' ? 1.75 : kind === 'owl' ? 0.72 : kind === 'frog' ? 0.50 : kind === 'duck' ? 0.82 : kind === 'turtle' ? 0.62 : kind === 'chicken' ? 0.92 : kind === 'rabbit' ? 0.58 : kind === 'fox' ? 0.90 : kind === 'wolf' ? 1.12 : kind === 'deer' ? 2.05 : kind === 'goat' ? 1.40 : kind === 'cow' ? 1.30 : kind === 'sheep' ? 1.20 : 1.10;
 }
 
 function animalCanOccupyAt(blocks: TerrainWorld, kind: AnimalKind, x: number, feetY: number, z: number): boolean {
@@ -773,19 +797,19 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
 
     let chasing = false;
     let target: Player | undefined;
-    if (animal.kind === 'wolf' && animal.targetPlayerId && state.time < (animal.angerUntil || 0)) {
+    if ((animal.kind === 'wolf' || animal.kind === 'bear') && animal.targetPlayerId && state.time < (animal.angerUntil || 0)) {
       target = state.players[animal.targetPlayerId];
       if (!target || target.dead || target.health <= 0 || (target.x - animal.x) ** 2 + (target.z - animal.z) ** 2 > 42 ** 2) {
         animal.targetPlayerId = undefined;
         animal.angerUntil = 0;
         target = undefined;
       }
-    } else if (animal.kind === 'wolf' && animal.targetPlayerId) {
+    } else if ((animal.kind === 'wolf' || animal.kind === 'bear') && animal.targetPlayerId) {
       animal.targetPlayerId = undefined;
       animal.angerUntil = 0;
     }
 
-    if (target && animal.kind === 'wolf') {
+    if (target && (animal.kind === 'wolf' || animal.kind === 'bear')) {
       const dx = target.x - animal.x, dz = target.z - animal.z;
       const distance = Math.hypot(dx, dz) || 1;
       let chaseDirection = 0;
@@ -799,13 +823,13 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
       animal.yaw = ANIMAL_DIRECTIONS[chaseDirection].yaw;
       animal.dirX = ANIMAL_DIRECTIONS[chaseDirection].dx;
       animal.dirZ = ANIMAL_DIRECTIONS[chaseDirection].dz;
-      animal.speed = distance > 1.0 ? 6.5 : 0;
+      animal.speed = distance > 1.0 ? (animal.kind === 'bear' ? 4.8 : 6.5) : 0;
       animal.nextWanderAt = state.time + 10;
       chasing = true;
 
       // Server-side bite: short reach, vertical check and cooldown. Player damage remains authoritative.
       if (distance <= 1.12 && Math.abs(target.y - animal.y) <= 1.75 && (animal.biteCooldown || 0) <= 0 && target.hurtCooldown <= 0) {
-        target.health = Math.max(0, target.health - 2);
+        target.health = Math.max(0, target.health - (animal.kind === 'bear' ? 3 : 2));
         target.hurtTicks = Math.max(target.hurtTicks, 12);
         target.hurtCooldown = Math.max(target.hurtCooldown, Math.round(TICK_RATE * 0.85));
         target.knockbackX = Math.max(-20, Math.min(20, target.knockbackX + (dx / distance) * 7.5));
@@ -814,7 +838,7 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
         target.grounded = false;
         target.fallTop = Math.max(target.fallTop, target.y);
         animal.biteCooldown = Math.round(TICK_RATE * 1.05);
-        setNotice(target, 'A wolf bites you (-2 HP)!', state.time);
+        setNotice(target, animal.kind === 'bear' ? 'A bear attacks you (-3 HP)!' : 'A wolf bites you (-2 HP)!', state.time);
       }
     }
 
@@ -931,6 +955,11 @@ function killAnimal(state: ModdcraftState, world: RapierWorld, animal: Animal, p
   } else if (animal.kind === 'fox') {
     if (rng() < 0.75) spawnDrop(state, world, FOX_PELT, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
     if (rng() < 0.30) spawnDrop(state, world, FROST_BERRY, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+  } else if (animal.kind === 'bear') {
+    spawnDrop(state, world, BEAR_HIDE_ITEM, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+    if (rng() < 0.65) spawnDrop(state, world, RAW_BEEF, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+  } else if (animal.kind === 'owl') {
+    spawnDrop(state, world, OWL_FEATHER_ITEM, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
   } else if (animal.kind === 'wolf') {
     if (rng() < 0.8) spawnDrop(state, world, WOLF_PELT, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
     if (rng() < 0.45) spawnDrop(state, world, RAW_MUTTON, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
@@ -1375,6 +1404,10 @@ function craft(p: Player, recipe: number, time: number): void {
       removeItem(p, RAW_MUTTON, 1); removeItem(p, HONEY_BOTTLE, 1); addItem(p, DOG_TREAT, 2); made = true;
     } else if (recipe === 20 && itemCount(p, TIN_INGOT) >= 4 && hasOutputSpace(p, TIN_BLOCK, 1, [{ item: TIN_INGOT, count: 4 }])) {
       removeItem(p, TIN_INGOT, 4); addItem(p, TIN_BLOCK, 1); made = true;
+    } else if (recipe === 21 && itemCount(p, PLANKS) >= 4 && hasOutputSpace(p, MOSSY_OAK_PLANKS_BLOCK, 4, [{ item: PLANKS, count: 4 }])) {
+      removeItem(p, PLANKS, 4); addItem(p, MOSSY_OAK_PLANKS_BLOCK, 4); made = true;
+    } else if (recipe === 22 && itemCount(p, DEEPSLATE) >= 4 && hasOutputSpace(p, SLATE_TILES_BLOCK, 4, [{ item: DEEPSLATE, count: 4 }])) {
+      removeItem(p, DEEPSLATE, 4); addItem(p, SLATE_TILES_BLOCK, 4); made = true;
     }
     if (!made) break;
     crafts++;
@@ -2157,7 +2190,7 @@ function respawnPlayer(state: ModdcraftState, playerId: string, p: Player, world
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.110',
+  version: '0.1-alpha.112',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -2520,10 +2553,10 @@ export default defineSim({
 
       // Jump is edge-triggered and buffered for a short window, so a quick SPACE
       // press is not lost between ticks. No automatic hopping on block faces.
-      if (p.jumpRequested) p.jumpBuffer = Math.max(1, Math.round(TICK_RATE * 0.15));
+      if (p.jumpRequested && !inWater) p.jumpBuffer = Math.max(1, Math.round(TICK_RATE * 0.15));
       p.jumpRequested = false;
-      if (p.jumpBuffer > 0 && (p.grounded || p.coyoteTicks > 0 || inWater)) {
-        p.vy = inWater ? Math.max(p.vy, JUMP_SPEED * 0.55) : JUMP_SPEED;
+      if (p.jumpBuffer > 0 && !inWater && (p.grounded || p.coyoteTicks > 0)) {
+        p.vy = JUMP_SPEED;
         p.jumpSerial = (p.jumpSerial + 1) & 0xffff;
         p.grounded = false;
         p.coyoteTicks = 0;
@@ -2534,10 +2567,11 @@ export default defineSim({
       }
       if (p.grounded && p.vy < 0) p.vy = 0;
 
-      // Water is deliberately non-buoyant: the player sinks unless SPACE is held to swim up.
+      // Water has buoyancy rather than ground-jumping. SPACE adds upward swim force;
+      // without SPACE, vertical velocity settles gently toward the water surface.
       if (inWater) {
-        if (p.jumpHeld || p.jumpBuffer > 0) p.vy = Math.min(5.2, p.vy + 17 * dt);
-        else p.vy = Math.max(-5.0, p.vy - 11 * dt);
+        if (p.jumpHeld) p.vy = Math.min(3.8, p.vy + 13.5 * dt);
+        else p.vy += (0.10 - p.vy) * Math.min(1, 2.4 * dt);
       } else if (!p.grounded || p.vy > 0) {
         p.vy = Math.max(-PLAYER_TERMINAL_SPEED, p.vy - PLAYER_GRAVITY * dt);
       }
@@ -2640,14 +2674,14 @@ export default defineSim({
               const animalImpulse = critical ? 16 : 10.5;
               target.knockbackX = Math.max(-14, Math.min(14, target.knockbackX + (dx / length) * animalImpulse));
               target.knockbackZ = Math.max(-14, Math.min(14, target.knockbackZ + (dz / length) * animalImpulse));
-              if (target.kind === 'wolf') {
-                // A harmed wolf locks onto the player who attacked it and retaliates.
+              if (target.kind === 'wolf' || target.kind === 'bear') {
+                // A harmed wolf or bear locks onto the player who attacked it and retaliates.
                 // The chase is authoritative/deterministic and expires if the wolf loses track.
                 target.targetPlayerId = id;
                 target.angerUntil = state.time + TICK_RATE * 25;
                 target.speed = 6.5;
                 target.nextWanderAt = state.time + TICK_RATE * 25;
-                setNotice(p, 'The wolf is angry and is chasing you!', state.time);
+                setNotice(p, target.kind === 'bear' ? 'The bear is angry and is chasing you!' : 'The wolf is angry and is chasing you!', state.time);
               } else {
                 // Passive animals flee for three seconds using deterministic directions.
                 let fleeDirection = 0;
@@ -2715,6 +2749,7 @@ export default defineSim({
               if ((hit.type === BROWN_MUSHROOM || hit.type === RED_MUSHROOM) && ctx.rng() < 0.22) spawnDrop(state, ctx.physics, GLOW_BERRIES, hit.x, hit.y, hit.z, () => ctx.rng());
               if (hit.type === AMBER_ORE && ctx.rng() < 0.22) spawnDrop(state, ctx.physics, SULFUR_CRYSTAL, hit.x, hit.y, hit.z, () => ctx.rng());
               if ((hit.type === SHORT_GRASS || hit.type === TALL_GRASS) && ctx.rng() < 0.035) spawnDrop(state, ctx.physics, BEETROOT_SEEDS, hit.x, hit.y, hit.z, () => ctx.rng());
+              if ((hit.type === GLOWCAP_BLOCK || hit.type === RED_MUSHROOM_BLOCK || hit.type === BROWN_MUSHROOM_BLOCK || hit.type === BLUEBERRY_BUSH_BLOCK) && ctx.rng() < 0.28) spawnDrop(state, ctx.physics, BLUEBERRY_ITEM, hit.x, hit.y, hit.z, () => ctx.rng());
               if (hit.type === COPPER_ORE && ctx.rng() < 0.12) spawnDrop(state, ctx.physics, COPPER_INGOT, hit.x, hit.y, hit.z, () => ctx.rng());
               p.xp += hit.type === COAL_ORE || hit.type === DIAMOND_ORE || hit.type === AMETHYST_ORE ? 5 : hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === COPPER_ORE ? 3 : 1;
               const message = handMiningStone ? 'Stone broken by hand — no drop' : `Broke ${hit.type === COAL_ORE ? 'coal ore' : hit.type === LOG ? 'wood' : 'block'} — collect the drop`;
@@ -2729,14 +2764,14 @@ export default defineSim({
 
       if (!p.mine && p.actionCooldown === 0 && p.placePressed) {
         const item = selectedItem(p);
-        const foodValue = item === APPLE || item === HONEY_BOTTLE ? 6 : item === DOG_TREAT ? 5 : item === BEETROOT ? 3 : item === RAW_PORK || item === RAW_BEEF || item === RAW_MUTTON ? 4 : item === RAW_CHICKEN || item === CACTUS_FRUIT ? 3 : item === SWEET_BERRIES || item === GLOW_BERRIES ? 2 : item === AMBER ? 1 : 0;
+        const foodValue = item === APPLE || item === HONEY_BOTTLE ? 6 : item === DOG_TREAT ? 5 : item === BEETROOT ? 3 : item === RAW_PORK || item === RAW_BEEF || item === RAW_MUTTON ? 4 : item === RAW_CHICKEN || item === CACTUS_FRUIT ? 3 : item === SWEET_BERRIES || item === GLOW_BERRIES || item === BLUEBERRY_ITEM ? 2 : item === AMBER ? 1 : 0;
         if (foodValue > 0 && p.counts[p.selected] > 0 && p.hunger < 20) {
           p.hunger = Math.min(20, p.hunger + foodValue);
           p.counts[p.selected]--;
           if (p.counts[p.selected] <= 0) { p.counts[p.selected] = 0; p.slots[p.selected] = AIR; }
           setNotice(p, `Ate food (+${foodValue} hunger)`, state.time);
         } else {
-          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL || item === SANDSTONE || item === COBBLESTONE || item === BRICK_BLOCK || item === IRON_ORE || item === GOLD_ORE || item === TORCH || item === MOSSY_STONE || item === FURNACE || item === GRANITE || item === OBSIDIAN || item === DIAMOND_ORE || item === COPPER_ORE || item === CLAY || item === MUD || item === ICE || item === BASALT || item === MOSS || item === RED_SAND || item === PACKED_DIRT || item === AMETHYST_ORE || item === BIRCH_LOG || item === BIRCH_LEAVES || item === PINE_LOG || item === PINE_LEAVES || item === LIMESTONE || item === MARBLE || item === GLOWSTONE || item === AMBER_ORE || item === BLUE_ORCHID || item === BROWN_MUSHROOM || item === RED_MUSHROOM || item === FERN || item === LAVA || item === MAGMA || item === MANGROVE_LOG || item === MANGROVE_LEAVES || item === ACACIA_LOG || item === ACACIA_LEAVES || item === CHERRY_LOG || item === CHERRY_LEAVES || item === BAMBOO || item === CRYSTAL_ORE || item === MOSSY_MARBLE || item === DRIED_MUD || item === TUFF || item === TUFF_BRICKS || item === REDWOOD_LOG || item === REDWOOD_PLANKS || item === REDWOOD_LEAVES || item === DRIPSTONE || item === POINTED_DRIPSTONE || item === MANGROVE_ROOTS || item === GLOW_LICHEN || item === SCULK || item === SCULK_SENSOR || item === SUSPICIOUS_SAND || item === CHISELED_STONE || item === COPPER_GRATE || item === AMETHYST_CLUSTER || item === BIRCH_PLANKS || item === PINE_PLANKS || item === MANGROVE_PLANKS || item === ACACIA_PLANKS || item === CHERRY_PLANKS || item === BAMBOO_PLANKS || item === WHITE_DAISY || item === PURPLE_WILDFLOWER || item === GLOWCAP || item === MOSSY_BRICKS || item === CRACKED_STONE_BRICKS || item === QUARTZ || item === COPPER_BLOCK_TYPE || item === BLUE_ICE || item === CALCITE || item === DEEPSLATE || item === DEEPSLATE_BRICKS || item === MOSSY_COBBLESTONE || item === SMOOTH_SANDSTONE || item === TERRACOTTA || item === PRISMARINE || item === SEA_LANTERN || item === PACKED_ICE || item === DARK_OAK_LOG || item === DARK_OAK_LEAVES || item === DARK_OAK_PLANKS || item === SALT_ORE || item === TIN_ORE || item === TIN_BLOCK || item === MARBLE_BRICKS || item === POLISHED_BASALT || item === ROSE_QUARTZ_ORE || item === BEEHIVE;
+          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL || item === SANDSTONE || item === COBBLESTONE || item === BRICK_BLOCK || item === IRON_ORE || item === GOLD_ORE || item === TORCH || item === MOSSY_STONE || item === FURNACE || item === GRANITE || item === OBSIDIAN || item === DIAMOND_ORE || item === COPPER_ORE || item === CLAY || item === MUD || item === ICE || item === BASALT || item === MOSS || item === RED_SAND || item === PACKED_DIRT || item === AMETHYST_ORE || item === BIRCH_LOG || item === BIRCH_LEAVES || item === PINE_LOG || item === PINE_LEAVES || item === LIMESTONE || item === MARBLE || item === GLOWSTONE || item === AMBER_ORE || item === BLUE_ORCHID || item === BROWN_MUSHROOM || item === RED_MUSHROOM || item === FERN || item === LAVA || item === MAGMA || item === MANGROVE_LOG || item === MANGROVE_LEAVES || item === ACACIA_LOG || item === ACACIA_LEAVES || item === CHERRY_LOG || item === CHERRY_LEAVES || item === BAMBOO || item === CRYSTAL_ORE || item === MOSSY_MARBLE || item === DRIED_MUD || item === TUFF || item === TUFF_BRICKS || item === REDWOOD_LOG || item === REDWOOD_PLANKS || item === REDWOOD_LEAVES || item === DRIPSTONE || item === POINTED_DRIPSTONE || item === MANGROVE_ROOTS || item === GLOW_LICHEN || item === SCULK || item === SCULK_SENSOR || item === SUSPICIOUS_SAND || item === CHISELED_STONE || item === COPPER_GRATE || item === AMETHYST_CLUSTER || item === BIRCH_PLANKS || item === PINE_PLANKS || item === MANGROVE_PLANKS || item === ACACIA_PLANKS || item === CHERRY_PLANKS || item === BAMBOO_PLANKS || item === WHITE_DAISY || item === PURPLE_WILDFLOWER || item === GLOWCAP || item === MOSSY_BRICKS || item === CRACKED_STONE_BRICKS || item === QUARTZ || item === COPPER_BLOCK_TYPE || item === BLUE_ICE || item === CALCITE || item === DEEPSLATE || item === DEEPSLATE_BRICKS || item === MOSSY_COBBLESTONE || item === SMOOTH_SANDSTONE || item === TERRACOTTA || item === PRISMARINE || item === SEA_LANTERN || item === PACKED_ICE || item === DARK_OAK_LOG || item === DARK_OAK_LEAVES || item === DARK_OAK_PLANKS || item === SALT_ORE || item === TIN_ORE || item === TIN_BLOCK || item === MARBLE_BRICKS || item === POLISHED_BASALT || item === ROSE_QUARTZ_ORE || item === BEEHIVE || item === MOSSY_OAK_PLANKS_BLOCK || item === SLATE_TILES_BLOCK || item === BLUEBERRY_BUSH_BLOCK;
           if (placeable && p.counts[p.selected] > 0) {
             const hit = traceBlock(state, p);
             if (hit && canPlaceAt(state, p, hit.placeX, hit.placeY, hit.placeZ)) {
