@@ -1,15 +1,16 @@
-# Moddcraft V0.1 ALPHA.112
+# Moddcraft V0.1 ALPHA.113
 
-## ALPHA.112 — Wildlife spawning, quiet music, swimming, nameplates and expanded gameplay
+## ALPHA.113 — Natural worlds, ecology, survival, shaders and multiplayer
 
-- Mob spawning now retries valid terrain surfaces and uses a fallback ring near spawn; wildlife repopulates around players more reliably.
-- Added forest bears and owls, with bear retaliation and collectible bear hides/owl feathers.
-- The three original melodic soundtrack tracks now load explicitly after the first user gesture and play sequentially at low volume during gameplay.
-- Added mossy oak planks, slate tiles and naturally generated blueberry bushes with custom textures, plus naturally generated blueberry bushes, bear hide, owl feather and blueberries. Quick recipes 21–22 create the new building blocks.
-- Added player nameplates, punch/swim animation, pitch-following third-person camera and a dark-blue underwater view.
-- Space now swims upward in water rather than using a normal jump; buoyancy gently keeps the player near the surface when Space is released.
-- Hybrid Global Illumination has a more noticeable indirect fill. Texture atlases now have 23 rows so the new block/item IDs 177–181 fit correctly.
-- Preserved the complete PBR block shader and original media.
+- Forests use deterministic density fields for more connected groves and organic clearings without chunk seams.
+- Wildlife spawns more reliably and has predator/prey behaviors: wolves and foxes hunt suitable animals, bears hunt larger prey, prey flee, and owls become more active at night.
+- Added thirst/hydration, dehydration penalties, **F** to drink near water, and hydration from selected foods.
+- Water behavior: the player slowly sinks while not swimming, **Space** swims upward, and **Ctrl** dives deeper. The underwater view remains dark blue.
+- Player name labels render white in Three.js and Voxolith; Hybrid Global Illumination now has a separate visible bounce-light contribution.
+- Multiplayer input is validated and stale input releases pending controls after a suspended tab. All existing engines remain available.
+- Preserved the complete block PBR shader and original textures/audio.
+
+Validation is static: TypeScript syntax/transpilation, import targets, JSON/lockfile consistency, deterministic world generation and media hashes were checked. No live modd.io browser or physical GPU gameplay test was run.
 
 ## ALPHA.110 — Main server menu, slower walking, sprint/crouch and attack recharge
 
@@ -106,3 +107,12 @@
 
 Static TypeScript syntax/transpilation, JSON manifests, dependency-lock consistency, local import targets, ZIP integrity and original-media hashes were checked before delivery. A real WebGPU/WebGL2 session, gameplay tests and performance on the user's Vega 11/mobile devices were not run from this workspace. The hosted modd.io Security Check also cannot be invoked by editing the local ZIP, so its result after this graphics update is not guaranteed.
 
+
+
+
+
+### ALPHA.115 additions
+- Jack is the only available player skin.
+- Snowfall appears in snow, glacier, taiga and alpine biomes.
+- New snow/ice construction blocks, copper tools, fishing rod and cold-biome wildlife (seal and reindeer) are included.
+- Third-person camera has horizontal orbit with head-first turning and body follow at the head-turn limit.

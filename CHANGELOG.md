@@ -1,13 +1,14 @@
-## ALPHA.112 — Wildlife spawning, music, swimming and gameplay expansion
+## ALPHA.113 — Natural worlds, ecology, survival, shaders and multiplayer
 
-- Fixed mob spawning by accepting more valid terrain surfaces, retrying more candidates and adding a fallback ring near spawn. Wildlife also respawns around active players more reliably.
-- Added bears and owls to forest biomes. Bears retaliate when attacked; bear hides and owl feathers are collectible drops.
-- Fixed soundtrack loading after the first user gesture. The three original melodic tracks now play sequentially at a low volume during gameplay, separate from environmental ambience.
-- Added mossy oak planks, slate tiles and naturally generated blueberry bushes with custom pixel textures, plus bear hide, owl feather and blueberries; added naturally generated blueberry bushes in forest/meadow biomes. added quick-craft recipes for the two new building blocks.
-- Added player nameplates using modd.io player names, punch and swim animation, pitch-following third-person camera, and a dark-blue underwater screen tint.
-- Changed water physics so Space swims upward instead of triggering a normal jump; without Space the player has buoyancy and settles toward the surface.
-- Made Hybrid Global Illumination more visible when enabled and expanded all atlas layouts from 22 to 23 rows so new texture IDs 177–181 render correctly.
-- Preserved the full PBR block shader and original artwork/audio assets.
+- Made forests more organic with deterministic grove density and broad clearings, keeping generation repeatable across chunk boundaries.
+- Expanded the wildlife ecosystem: wolves and foxes hunt suitable small animals, bears hunt larger prey, prey species flee, and owls are more active at night. Wildlife respawning has more retries, valid-surface checks and a bounded population cap.
+- Added survival hydration: thirst drains over time, sprinting and swimming increase consumption, dehydration slows the player and eventually deals damage, and **F** drinks near water. Some foods also restore hydration.
+- Improved water movement: the player slowly sinks when not swimming, **Space** adds upward swimming force, and **Ctrl** dives faster. The underwater view remains dark blue.
+- Player names use clean white labels in Three.js and the Voxolith WebGPU compatibility renderer. Hybrid Global Illumination now has a dedicated bounce-light contribution independent of the day/night hemisphere light.
+- Improved multiplayer input robustness with movement/angle validation and stale-input release; pending drink actions cannot fire after a background-tab pause.
+- Preserved the existing Three.js PBR block shader, textures and audio files. Three.js, Voxolith, Yuka and Rapier dependencies remain in place.
+
+Validation is source-level: TypeScript syntax/transpilation, local imports, JSON/lockfile consistency, deterministic chunk generation and original media hashes were checked. A live modd.io browser session and GPU gameplay test were not run in this environment.
 
 ## ALPHA.110 — Main server menu, slower walking, sprint/crouch and attack recharge
 
@@ -17,14 +18,12 @@
 - Increased the player/mob melee recharge window to 0.6 seconds and added a sword-shaped progress indicator above the crosshair while the server-replicated attack cooldown is active.
 - Preserved the complete Three.js/PBR block shaders, graphics presets, wolf behavior, added content and original music tracks.
 - Manifest/simulation version bumped to ALPHA.110. The uploaded logo is stored at `assets/ui/moddcraft-logo.png`.
-
 ## ALPHA.109 — Wolves, new blocks/items and melodic music
 
 - Attacked wolves now target the attacker, chase for up to 25 seconds and bite for 2 HP on a cooldown; added wolf fang drops.
 - Added calcite/deepslate materials, ore deposits (salt, tin, rose quartz), dark oak trees and beehives, plus decorative blocks such as smooth sandstone, terracotta, prismarine, sea lantern, marble bricks and polished basalt.
 - Added resource items and quick-craft recipes for tin ingots/blocks, deepslate bricks, honey bottles and dog treats. Honey and treats restore hunger. Craft-grid preview recognizes the added block recipes.
 - Integrated three new original melodic music pieces in a sequential playlist with fade-ins; rain and storm remain separate ambience/SFX loops. No Minecraft soundtrack music is copied.
-
 ## ALPHA.108 — Sharper reflections and more realistic water
 
 - Fixed the visible blur in Ultra/Extreme SSR by disabling the SSR blur pass and using a higher reflection-buffer resolution (86% for Ultra; full drawing-buffer resolution for Extreme). Three.js documents the blur option as enabled by default and documents resolutionScale=1 as full quality.
@@ -34,21 +33,18 @@
 - Increased the dynamic reflection cubemap to 512 px (Ultra) and 1024 px (Extreme), with more frequent refresh and finer water normal detail at high tiers.
 - Improved physically based water roughness, clearcoat and reflectivity; the original block atlas and full PBR block shader are unchanged.
 - Bumped manifest/simulation version to ALPHA.108. No original textures, audio, world generation, mobs or items were changed.
-
 ## ALPHA.107 — Fix dynamic irradiance NaNs (root cause of black world)
 
 - Fixed the SH LightProbe type mismatch introduced in ALPHA.102: spherical-harmonic coefficients are `THREE.Vector3`, but the irradiance update passed `THREE.Color` to vector math. This could produce `NaN` lighting values and make PBR materials render black. Color values are explicitly mapped from r/g/b to x/y/z.
 - Added a defensive guard that zeros any non-finite SH coefficient before the probe is used.
 - Kept the full block PBR shader and foliage-wind injection intact; no shader simplification or media changes.
 - Bumped manifest and simulation version to ALPHA.107.
-
 ## ALPHA.106 — Restore rich block shader without undoing black-world safeguards
 
 - Restored the block material's custom foliage-wind shader so atlas tiles for leaves, flowers and grass move subtly with the wind; stone, wood and terrain stay rigid.
 - Kept the full PBR block material: original atlas, generated normal/roughness/metalness atlases, vertex colors, roughness response to weather and environment lighting remain enabled.
 - Kept ALPHA.105 recovery protections: Three.js WebGL starts first, experimental renderer selection is manual, post-processing starts disabled, and fallback rendering restores opaque sky and terrain color writes.
 - Bumped manifest and simulation version to ALPHA.106. No original textures, audio, world generation, mobs or items were changed.
-
 ## ALPHA.105 — Whole-world black screen recovery
 
 - Reset graphics persistence to `moddcraft.graphics-settings.v4`; no renderer is restored from local storage. Every load explicitly starts on Three.js WebGL, and the experimental Voxolith canvas is hidden unless manually selected.
@@ -56,20 +52,17 @@
 - Removed the custom `onBeforeCompile` foliage injection from the shared terrain material because it changed the shader program used by every block/chunk; the standard Three.js PBR shader is used again.
 - Added a stable-WebGL visibility guard and opaque sky/block-write restoration on the direct-render fallback path.
 - No original textures, audio, world-generation rules, mobs, items, or simulation logic were changed.
-
 ## ALPHA.104 — Black world hotfix
 
 - The Three.js world now stays visible unless Voxolith is explicitly selected in Settings; a stale/late WebGPU host can no longer hide the terrain or force a transparent black canvas.
 - Reset graphics preference storage to v3 so stale Ultra/Extreme and experimental renderer selections from older releases are not restored. The game starts at Medium with Three.js WebGL.
 - Disabled the new irradiance probe by default; it remains available as an opt-in setting.
 - Corrected voxel block PBR metalness to a non-metallic value suitable for dirt, stone, wood, foliage and similar materials, helping prevent near-black reflections.
-
 ## ALPHA.103 — Black-world recovery and stable renderer startup
 - Fixed a black/transparent world after upgrade by resetting renderer persistence to the stable Three.js/WebGL startup path.
 - Graphics settings storage moved to `moddcraft.graphics-settings.v2`; prior Voxolith/WebGPU selection cannot auto-activate in this release.
 - Removed implicit renderer selection via the `?webgpu=1` query string. Experimental renderers remain selectable manually in Settings.
 - No original textures or audio assets were modified.
-
 ## ALPHA.102 — Advanced Three.js shader-style rendering
 
 - Added five explicit quality presets: Low, Medium (default), High, Ultra and Extreme (experimental), with shadow-map resolution/distance scaled by tier and high-cost SSR/cubemap targets released when switching to lower tiers or other renderers.
@@ -80,14 +73,12 @@
 - Added persistent independent toggles for hybrid global illumination and volumetric clouds. The advanced volumetric/SSR pipeline is specific to Three.js WebGL; alternate renderers preserve their native path.
 - Extended the Voxolith preset tier values and culling profiles while retaining Three.js WebGL as the default renderer.
 - PlayCanvas stays fully removed. Original texture/audio files remain unchanged.
-
 ## ALPHA.101 — Three.js shader-pack atmosphere
 
 - Added a restrained screen-space sun-scattering effect and warm-highlight/cool-shadow grading to Three.js WebGL post-processing.
 - Switched the world haze to exponential depth fog, refined the moving sun/shadow alignment through the day cycle, and improved procedural IBL/water specular response.
 - Kept original media intact and PlayCanvas absent from the runtime/dependency graph. Eco skips full-screen processing; Balanced/High use restrained shader-like effects.
 - Validation remains static; no live modd.io publish, hosted Security Check, or physical-GPU test was available.
-
 ## ALPHA.100 — Three.js visual overhaul, PlayCanvas removed
 
 - Removed PlayCanvas from the renderer selector, client code, npm dependency manifest and lockfile. Three.js WebGL remains the default; Three.js WebGPU and Voxolith remain manually selected alternatives.
@@ -97,7 +88,6 @@
 - Raised the medium/high atmosphere fog distances to produce a cleaner, less abruptly clipped horizon.
 
 Validation note: source syntax, JSON/lockfile consistency, imports, archive integrity and original media preservation are checked in this build. Actual browser/GPU rendering, performance on Vega 11, and the hosted modd.io Security Check still require a real publish/test and are not claimed as verified here.
-
 ## ALPHA.99 — PlayCanvas renderer, richer world ecology and fauna
 
 - Added PlayCanvas Engine 2.24.4 as a fourth manually selected renderer beside Three.js WebGL, Three.js WebGPU and the Voxolith compatibility renderer. It mirrors the existing Three.js scene and reuses the current voxel geometry/texture atlas, with PBR materials, WebGPU-first device creation, WebGL2 fallback, directional PCF shadows, procedural environment lighting, HDR exposure/tone mapping and PlayCanvas CameraFrame bloom/SSAO where supported.
@@ -109,8 +99,6 @@ Validation note: source syntax, JSON/lockfile consistency, imports, archive inte
 - Kept the ALPHA.97 recovery manifest/entry-path structure and the root CLI pinned to modd.io 0.13.4.
 
 Validation notes: TypeScript transpilation/syntax, JSON manifests, root and game-package dependency/lockfile consistency, local import targets, ZIP integrity and byte-for-byte media comparisons were checked. A real PlayCanvas WebGPU/WebGL2 run, gameplay balance, performance on the user's GPU/mobile devices, and the hosted modd.io Security Check were not executable from this workspace and still require confirmation after import.
-
-
 ## ALPHA.112
 - Fixed wildlife spawning with wider surface validation, more retries, and guaranteed common-animal fallbacks.
 - Added bear and owl wildlife; bears retaliate when attacked and drop bear hides. Owls drop owl feathers.
@@ -118,3 +106,12 @@ Validation notes: TypeScript transpilation/syntax, JSON manifests, root and game
 - Added mossy oak planks, slate tiles, bear hide, owl feather, and blueberries, plus quick-craft recipes for the new building blocks.
 - Added player nameplates, punch and swim motion, vertical third-person camera tracking, buoyant swimming with Space, and a dark-blue underwater overlay.
 - Increased the visible effect of Hybrid Global Illumination while retaining finite-safe irradiance coefficients.
+
+
+## ALPHA.115 — Skins, snow, tools and third-person camera
+- Added Jack as the only available player skin and the in-game Skins panel.
+- Added snow-pine leaves, ice bricks, packed snow, copper lantern, frozen dirt and snow bricks, plus copper tools, fishing rod, berry syrup, snowball, seal pelt and reindeer antler.
+- Added seal and reindeer wildlife models and biome-appropriate spawning/loot.
+- Added snow particle weather in snow, glacier, taiga and alpine biomes, with cold sky/ambient response in Three.js WebGL.
+- Fixed the foliage wind shader atlas-row calculation for the 25-row atlas and included snow-pine leaves in the foliage mask.
+- Third-person camera supports horizontal orbit; the head follows the camera, and the body turns smoothly when the head reaches its yaw limit.

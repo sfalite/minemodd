@@ -68,15 +68,15 @@ export function sampleVoxelProps(
 export function chooseBiomeCreature(
   biome: PropBiome,
   roll: number,
-): 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl' {
+): 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl' | 'penguin' | 'seal' | 'reindeer' {
   const r = Math.max(0, Math.min(0.999999, roll));
   const weights: Record<string, readonly [string, number][]> = {
     forest: [['deer', .20], ['rabbit', .18], ['fox', .16], ['wolf', .12], ['bear', .06], ['owl', .08], ['pig', .08], ['sheep', .06], ['cow', .03], ['chicken', .03]],
     birch_forest: [['deer', .22], ['rabbit', .18], ['fox', .13], ['wolf', .09], ['bear', .07], ['owl', .09], ['pig', .07], ['sheep', .08], ['cow', .04], ['chicken', .03]],
     redwood_forest: [['deer', .19], ['rabbit', .15], ['fox', .17], ['wolf', .15], ['bear', .10], ['owl', .10], ['pig', .06], ['sheep', .04], ['cow', .02], ['chicken', .02]],
     taiga: [['wolf', .18], ['goat', .14], ['fox', .14], ['deer', .15], ['bear', .10], ['owl', .10], ['rabbit', .10], ['sheep', .05], ['pig', .02], ['cow', .01], ['chicken', .01]],
-    snow: [['wolf', .18], ['goat', .16], ['fox', .15], ['rabbit', .14], ['deer', .09], ['bear', .12], ['owl', .08], ['sheep', .04], ['pig', .02], ['cow', .01], ['chicken', .01]],
-    glacier: [['wolf', .19], ['goat', .19], ['fox', .16], ['rabbit', .15], ['deer', .08], ['bear', .10], ['owl', .08], ['sheep', .03], ['pig', .01], ['cow', .005], ['chicken', .005]],
+    snow: [['wolf', .12], ['goat', .10], ['fox', .09], ['rabbit', .11], ['deer', .12], ['bear', .07], ['owl', .06], ['penguin', .10], ['seal', .06], ['reindeer', .10], ['sheep', .04], ['pig', .01], ['cow', .005], ['chicken', .015]],
+    glacier: [['wolf', .15], ['goat', .09], ['fox', .08], ['rabbit', .09], ['deer', .08], ['bear', .06], ['owl', .05], ['penguin', .16], ['seal', .10], ['reindeer', .10], ['sheep', .02], ['pig', .005], ['cow', .005], ['chicken', .005]],
     meadow: [['deer', .25], ['rabbit', .19], ['sheep', .15], ['cow', .13], ['chicken', .09], ['pig', .075], ['duck', .045], ['fox', .05], ['wolf', .02]],
     flower_fields: [['deer', .25], ['rabbit', .20], ['sheep', .15], ['cow', .13], ['chicken', .12], ['pig', .08], ['fox', .05], ['wolf', .02]],
     plains: [['pig', .15], ['sheep', .15], ['cow', .13], ['chicken', .13], ['rabbit', .15], ['duck', .08], ['fox', .09], ['deer', .07], ['wolf', .05]],

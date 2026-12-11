@@ -134,6 +134,21 @@ export const BEAR_HIDE_ITEM = 179;
 export const OWL_FEATHER_ITEM = 180;
 export const BLUEBERRY_ITEM = 181;
 export const BLUEBERRY_BUSH_BLOCK = 182;
+export const SNOW_PINE_LEAVES_BLOCK = 183;
+export const ICE_BRICKS_BLOCK = 184;
+export const PACKED_SNOW_BLOCK = 185;
+export const COPPER_LANTERN_BLOCK = 186;
+export const FROZEN_DIRT_BLOCK = 187;
+export const COPPER_PICKAXE_ITEM = 188;
+export const COPPER_AXE_ITEM = 189;
+export const FISHING_ROD_ITEM = 190;
+export const BERRY_SYRUP_ITEM = 191;
+export const PENGUIN_FEATHER_ITEM = 192;
+export const SNOWBALL_ITEM = 193;
+export const SNOW_BRICKS_BLOCK = 194;
+export const SNOW_SHOVEL_ITEM = 195;
+export const SEAL_PELT_ITEM = 196;
+export const REINDEER_ANTLER_ITEM = 197;
 export const CALCITE_BLOCK = 117;
 export const DEEPSLATE_BLOCK = 118;
 export const DEEPSLATE_BRICKS_BLOCK = 119;
@@ -762,17 +777,22 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
       if (spawnDistance < 9) continue;
       if (terrainWaterLevel(seed, x, z, h) > h + 1) continue;
       const roll = hash01(seed, x, 0, z, 73);
-      // Broad density noise forms connected groves, meadow clearings and more natural forest edges.
+      // Two deterministic noise scales make forests form contiguous groves with broad, organic
+      // clearings instead of isolated uniformly scattered trees. Absolute coordinates guarantee
+      // that tree selection stays identical across adjacent chunk generation boundaries.
       const treePatch = smooth((valueNoise2D(seed, x, z, 27, 961) + 0.18) / 0.78);
+      const groveField = smooth((valueNoise2D(seed, x, z, 17, 983) + 0.10) / 0.74);
+      const clearingField = smooth((valueNoise2D(seed, x, z, 45, 984) + 0.10) / 0.66);
       // Dry deserts/badlands have cacti; biome-specific groves receive denser or distinct tree silhouettes.
       if (biome === 'desert' || biome === 'badlands' || biome === 'beach' || biome === 'volcanic' || biome === 'salt_flats') continue;
       const baseChance = biome === 'redwood_forest' ? 0.085 : biome === 'tropical_forest' ? 0.115 : biome === 'forest' ? 0.075 : biome === 'birch_forest' ? 0.062 : biome === 'taiga' ? 0.048 : biome === 'swamp' ? 0.035 : biome === 'cherry_grove' ? 0.036 : biome === 'mushroom_fields' ? 0.020 : biome === 'savanna' ? 0.009 : biome === 'meadow' ? 0.008 : biome === 'snow' || biome === 'alpine' ? 0.010 : 0.014;
-      const treeDensity = 0.34 + treePatch * 1.65;
+      const treeDensity = Math.max(0.10, (0.18 + treePatch * 1.12 + groveField * 0.82) * (1 - clearingField * 0.72));
       const chance = Math.min(0.19, baseChance * treeDensity);
       if (roll >= chance) continue;
       const darkOak = biome === 'forest' && hash01(seed, x, 0, z, 778) < 0.26;
-      const treeLog = darkOak ? DARK_OAK_LOG_BLOCK : biome === 'redwood_forest' ? REDWOOD_LOG_BLOCK : biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LOG_BLOCK : biome === 'swamp' ? MANGROVE_LOG_BLOCK : biome === 'savanna' ? ACACIA_LOG_BLOCK : biome === 'cherry_grove' ? CHERRY_LOG_BLOCK : LOG_BLOCK;
-      const treeLeaves = darkOak ? DARK_OAK_LEAVES_BLOCK : biome === 'redwood_forest' ? REDWOOD_LEAVES_BLOCK : biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LEAVES_BLOCK : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK : biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
+      const treeLog = darkOak ? DARK_OAK_LOG_BLOCK : biome === 'redwood_forest' ? REDWOOD_LOG_BLOCK : biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' || biome === 'glacier' || biome === 'snow' ? PINE_LOG_BLOCK : biome === 'swamp' ? MANGROVE_LOG_BLOCK : biome === 'savanna' ? ACACIA_LOG_BLOCK : biome === 'cherry_grove' ? CHERRY_LOG_BLOCK : LOG_BLOCK;
+      const pineSnowy = (biome === 'snow' || biome === 'glacier' || biome === 'taiga') && hash01(seed, x, 0, z, 631) < (biome === 'taiga' ? 0.24 : 0.68);
+      const treeLeaves = darkOak ? DARK_OAK_LEAVES_BLOCK : biome === 'redwood_forest' ? REDWOOD_LEAVES_BLOCK : biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' || biome === 'glacier' || biome === 'snow' ? (pineSnowy ? SNOW_PINE_LEAVES_BLOCK : PINE_LEAVES_BLOCK) : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK : biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
       const trunkHeight = 4 + Math.floor(hash01(seed, x, 0, z, 74) * (biome === 'redwood_forest' ? 13 : biome === 'tropical_forest' || biome === 'bamboo_jungle' ? 8 : biome === 'snow' || biome === 'taiga' || biome === 'alpine' || biome === 'glacier' ? 5 : biome === 'cherry_grove' ? 3 : 4));
       for (let dy = 1; dy <= trunkHeight; dy++) {
         const y = h + dy;
@@ -967,7 +987,7 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
     block === WHITE_DAISY_BLOCK || block === PURPLE_WILDFLOWER_BLOCK || block === GLOWCAP_BLOCK || block === BLUEBERRY_BUSH_BLOCK ||
     block === BLUE_ORCHID_BLOCK || block === FERN_BLOCK || block === BROWN_MUSHROOM_BLOCK || block === RED_MUSHROOM_BLOCK ||
     block === REDWOOD_LEAVES_BLOCK || block === DARK_OAK_LEAVES_BLOCK || block === MANGROVE_LEAVES_BLOCK ||
-    block === BIRCH_LEAVES_BLOCK || block === PINE_LEAVES_BLOCK || block === ACACIA_LEAVES_BLOCK || block === CHERRY_LEAVES_BLOCK || block === LEAVES_BLOCK;
+    block === BIRCH_LEAVES_BLOCK || block === PINE_LEAVES_BLOCK || block === SNOW_PINE_LEAVES_BLOCK || block === ACACIA_LEAVES_BLOCK || block === CHERRY_LEAVES_BLOCK || block === LEAVES_BLOCK;
   const isLog = (block: number): boolean =>
     block === LOG_BLOCK || block === REDWOOD_LOG_BLOCK || block === BIRCH_LOG_BLOCK || block === PINE_LOG_BLOCK ||
     block === MANGROVE_LOG_BLOCK || block === ACACIA_LOG_BLOCK || block === CHERRY_LOG_BLOCK || block === DARK_OAK_LOG_BLOCK || block === BAMBOO_BLOCK;
