@@ -16,7 +16,7 @@ type PlayerView = {
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; breakEvents?: BreakEventView[]; time: number };
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -307,13 +307,13 @@ function restoreSavedGraphicsSettings(): void {
     if (typeof saved.shadows === 'boolean') shadowsControl.checked = saved.shadows;
     if (typeof saved.reflections === 'boolean') reflectionsControl.checked = saved.reflections;
     if (typeof saved.postProcessing === 'boolean') postFxControl.checked = saved.postProcessing;
-    if (saved.renderer === 'threejs' || saved.renderer === 'threejs-webgpu' || saved.renderer === 'voxolith') rendererControl.value = saved.renderer;
+    if (saved.renderer === 'threejs' || saved.renderer === 'threejs-webgpu' || saved.renderer === 'voxolith' || saved.renderer === 'playcanvas') rendererControl.value = saved.renderer;
   } catch { /* Browser storage may be unavailable; use the visible default Settings. */ }
 }
-type RendererPreference = 'threejs' | 'threejs-webgpu' | 'voxolith';
+type RendererPreference = 'threejs' | 'threejs-webgpu' | 'voxolith' | 'playcanvas';
 let appliedRendererPreference: RendererPreference = 'threejs';
 function applyRendererPreference(force = false): void {
-  const selected: RendererPreference = rendererControl.value === 'voxolith' ? 'voxolith' : rendererControl.value === 'threejs-webgpu' ? 'threejs-webgpu' : 'threejs';
+  const selected: RendererPreference = rendererControl.value === 'voxolith' ? 'voxolith' : rendererControl.value === 'threejs-webgpu' ? 'threejs-webgpu' : rendererControl.value === 'playcanvas' ? 'playcanvas' : 'threejs';
   const changed = selected !== appliedRendererPreference;
   if (changed || force) {
     appliedRendererPreference = selected;

@@ -133,6 +133,9 @@ export const ITEMS: Record<number, ItemInfo> = {
   171: { id: 171, name: 'Iron Pickaxe', short: 'IP', color: '#c4ccd0', placeable: false },
   172: { id: 172, name: 'Goat Horn', short: 'GH', color: '#cbb68f', placeable: false },
   173: { id: 173, name: 'Frog Slime', short: 'FS', color: '#80c65d', placeable: false },
+  174: { id: 174, name: 'Turtle Shell', short: 'TS', color: '#73934c', placeable: false },
+  175: { id: 175, name: 'Duck Feather', short: 'DF', color: '#eee3c7', placeable: false },
+  176: { id: 176, name: 'Reed Seeds', short: 'RS', color: '#9cb65b', placeable: false },
 };
 
 export function itemInfo(id: number): ItemInfo {

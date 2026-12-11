@@ -1,5 +1,6 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
+import { PlayCanvasRenderer, type PlayCanvasSceneSource } from './playcanvas-renderer.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
 import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, NormalPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
@@ -56,7 +57,7 @@ type PlayerView = {
   slots?: number[]; counts?: number[]; selected?: number; hunger?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type AnimalDeathView = { eventId: number; animalId: number; kind: AnimalView['kind']; x: number; y: number; z: number; yaw: number; time: number };
 type CriticalHitView = { eventId: number; x: number; y: number; z: number; time: number };
 type FallingSandView = { x: number; y: number; z: number; progress: number; block?: number };
@@ -64,7 +65,7 @@ type BreakEventView = { id: number; x: number; y: number; z: number; block: numb
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; animalDeathEvents?: AnimalDeathView[]; criticalHitEvents?: CriticalHitView[]; fallingSand?: FallingSandView[]; chunkVersions: Record<string, number>; breakEvents?: BreakEventView[]; time: number };
 type LookAngles = { yaw: number; pitch: number; thirdPerson?: boolean };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial> | null; version: number; signature: string };
-type RendererMode = 'threejs' | 'threejs-webgpu' | 'voxolith';
+type RendererMode = 'threejs' | 'threejs-webgpu' | 'voxolith' | 'playcanvas';
 type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
 type Point = [number, number, number];
 type Color = [number, number, number];
@@ -875,6 +876,33 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let threeWebGpuFirstFrame = false;
   let threeWebGpuCanvasDisplayState: string | null = null;
   let baseCanvasOpacityState: string | null = null;
+  let playCanvasRenderer: PlayCanvasRenderer | null = null;
+  let playCanvasInitializationStarted = false;
+  let playCanvasUnavailable = false;
+  const ensurePlayCanvasRenderer = (): void => {
+    if (playCanvasRenderer || playCanvasInitializationStarted || playCanvasUnavailable) return;
+    playCanvasInitializationStarted = true;
+    try {
+      playCanvasRenderer = new PlayCanvasRenderer(canvas);
+      void playCanvasRenderer.initialize().then((ok) => {
+        if (!ok) {
+          playCanvasUnavailable = true;
+          playCanvasRenderer?.setEnabled(false);
+          setThreeWebGpuCanvasVisible(false, false);
+          console.warn('Moddcraft: PlayCanvas is unavailable on this device; Three.js remains active.');
+          return;
+        }
+        if (rendererMode === 'playcanvas') playCanvasRenderer?.setEnabled(true);
+      }).catch((error) => {
+        playCanvasUnavailable = true;
+        playCanvasRenderer?.setEnabled(false);
+        console.warn('Moddcraft: PlayCanvas initialization failed; Three.js remains active.', error);
+      });
+    } catch (error) {
+      playCanvasUnavailable = true;
+      console.warn('Moddcraft: PlayCanvas could not be created; Three.js remains active.', error);
+    }
+  };
   const setThreeWebGpuCanvasVisible = (visible: boolean, hideBaseCanvas = visible): void => {
     const display = visible ? 'block' : 'none';
     const baseOpacity = hideBaseCanvas ? '0' : '1';
@@ -894,7 +922,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function setRendererMode(mode: RendererMode): void {
     rendererMode = mode;
     setThreeWebGpuCanvasVisible(false, false);
+    playCanvasRenderer?.setEnabled(mode === 'playcanvas');
     setThreeWebGPUFallbackAllowed(mode === 'threejs-webgpu');
+    if (mode === 'playcanvas') ensurePlayCanvasRenderer();
   }
 
   // Real directional shadows are updated in small time/position batches below instead of
@@ -2820,6 +2850,29 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.035, 0.045, 0.035, 0x202b20, 0.14, 0.70, -0.39);
       addPart(0.25, 0.035, 0.06, 0x315b2b, 0, 0.47, -0.44);
       legsFor(0x438a3a, 0.16, 0.13, -0.18, 0.20);
+    } else if (kind === 'duck') {
+      addPart(0.43, 0.35, 0.60, 0xe7d6a6, 0, 0.45, 0.04);
+      addPart(0.25, 0.25, 0.25, 0xf0e7c9, 0, 0.69, -0.28);
+      addPart(0.17, 0.08, 0.16, 0xd78b31, 0, 0.64, -0.48);
+      addPart(0.045, 0.055, 0.035, 0x22211d, -0.075, 0.72, -0.385);
+      addPart(0.045, 0.055, 0.035, 0x22211d, 0.075, 0.72, -0.385);
+      addPart(0.12, 0.19, 0.36, 0xd6c18f, -0.23, 0.48, 0.08);
+      addPart(0.12, 0.19, 0.36, 0xd6c18f, 0.23, 0.48, 0.08);
+      addPart(0.08, 0.20, 0.07, 0xd17d28, -0.10, 0.14, -0.07);
+      addPart(0.08, 0.20, 0.07, 0xd17d28, 0.10, 0.14, 0.18);
+    } else if (kind === 'turtle') {
+      addPart(0.62, 0.18, 0.72, 0x6c9a56, 0, 0.27, 0.04);
+      addPart(0.61, 0.28, 0.65, 0x496b38, 0, 0.43, 0.05);
+      addPart(0.49, 0.09, 0.52, 0x7c984b, 0, 0.58, 0.04);
+      addPart(0.22, 0.19, 0.23, 0x78a45a, 0, 0.35, -0.47);
+      addPart(0.05, 0.06, 0.035, 0xf3f1ce, -0.075, 0.39, -0.57);
+      addPart(0.05, 0.06, 0.035, 0xf3f1ce, 0.075, 0.39, -0.57);
+      addPart(0.026, 0.034, 0.022, 0x24291d, -0.075, 0.39, -0.593);
+      addPart(0.026, 0.034, 0.022, 0x24291d, 0.075, 0.39, -0.593);
+      addPart(0.19, 0.09, 0.24, 0x5f8746, -0.34, 0.18, -0.20);
+      addPart(0.19, 0.09, 0.24, 0x5f8746, 0.34, 0.18, -0.20);
+      addPart(0.19, 0.09, 0.24, 0x5f8746, -0.34, 0.18, 0.25);
+      addPart(0.19, 0.09, 0.24, 0x5f8746, 0.34, 0.18, 0.25);
     } else {
       addPart(0.46, 0.44, 0.49, 0xf0eee5, 0, 0.52, 0.02);
       addPart(0.25, 0.25, 0.25, 0xf3f0e8, 0, 0.83, -0.23);
@@ -3118,6 +3171,71 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       console.warn('Moddcraft: adaptive post-processing failed; drawing the Three.js scene directly.', error);
       renderer.render(scene, camera);
     }
+  }
+
+  const playCanvasCameraPosition = new THREE.Vector3();
+  const playCanvasCameraQuaternion = new THREE.Quaternion();
+  const playCanvasMeshPosition = new THREE.Vector3();
+  const playCanvasMeshQuaternion = new THREE.Quaternion();
+  const playCanvasMeshScale = new THREE.Vector3();
+  const playCanvasSunPosition = new THREE.Vector3();
+  const playCanvasSunTarget = new THREE.Vector3();
+  function buildPlayCanvasSnapshot(state: RenderState): PlayCanvasSceneSource {
+    scene.updateMatrixWorld(true);
+    camera.getWorldPosition(playCanvasCameraPosition);
+    camera.getWorldQuaternion(playCanvasCameraQuaternion);
+    const meshes: PlayCanvasSceneSource['meshes'] = [];
+    scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry || !mesh.material) return;
+      let visible = mesh.visible;
+      for (let parent = mesh.parent; parent && visible; parent = parent.parent) visible = parent.visible;
+      if (!visible) return;
+      mesh.getWorldPosition(playCanvasMeshPosition);
+      mesh.getWorldQuaternion(playCanvasMeshQuaternion);
+      mesh.getWorldScale(playCanvasMeshScale);
+      meshes.push({
+        id: mesh.uuid,
+        geometry: mesh.geometry,
+        material: mesh.material,
+        position: [playCanvasMeshPosition.x, playCanvasMeshPosition.y, playCanvasMeshPosition.z],
+        quaternion: [playCanvasMeshQuaternion.x, playCanvasMeshQuaternion.y, playCanvasMeshQuaternion.z, playCanvasMeshQuaternion.w],
+        scale: [playCanvasMeshScale.x, playCanvasMeshScale.y, playCanvasMeshScale.z],
+        visible,
+        castShadow: mesh.castShadow,
+        receiveShadow: mesh.receiveShadow,
+        renderOrder: mesh.renderOrder,
+      });
+    });
+    const background = scene.background && (scene.background as THREE.Color).isColor ? scene.background as THREE.Color : skyColor;
+    const fog = scene.fog && 'near' in scene.fog && 'far' in scene.fog
+      ? { color: [scene.fog.color.r, scene.fog.color.g, scene.fog.color.b] as [number, number, number], near: scene.fog.near, far: scene.fog.far }
+      : null;
+    sun.getWorldPosition(playCanvasSunPosition);
+    sun.target.getWorldPosition(playCanvasSunTarget);
+    return {
+      meshes,
+      camera: {
+        position: [playCanvasCameraPosition.x, playCanvasCameraPosition.y, playCanvasCameraPosition.z],
+        quaternion: [playCanvasCameraQuaternion.x, playCanvasCameraQuaternion.y, playCanvasCameraQuaternion.z, playCanvasCameraQuaternion.w],
+        fov: camera instanceof THREE.PerspectiveCamera ? camera.fov : 74,
+        near: camera instanceof THREE.PerspectiveCamera ? camera.near : 0.05,
+        far: camera instanceof THREE.PerspectiveCamera ? camera.far : 180,
+        aspect: camera instanceof THREE.PerspectiveCamera ? camera.aspect : Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
+      },
+      background: [background.r, background.g, background.b],
+      fog,
+      sun: {
+        position: [playCanvasSunPosition.x, playCanvasSunPosition.y, playCanvasSunPosition.z],
+        target: [playCanvasSunTarget.x, playCanvasSunTarget.y, playCanvasSunTarget.z],
+        color: [sun.color.r, sun.color.g, sun.color.b],
+        intensity: sun.intensity,
+      },
+      time: state.time,
+      qualityTier: activeQualityTier,
+      shadowsEnabled: manualShadowsEnabled,
+      postProcessingEnabled: manualPostProcessingEnabled,
+    };
   }
 
   function draw(state: RenderState, localPlayerId: string, localLook?: LookAngles) {
@@ -3677,11 +3795,31 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
     }
     const voxolithOwnsFrame = voxolithFullScenePrimary || isVoxolithPrimaryRenderer();
-    if (voxolithOwnsFrame) {
+    if (rendererMode === 'playcanvas' && !voxolithOwnsFrame) {
+      ensurePlayCanvasRenderer();
+      if (playCanvasRenderer?.isReady && !playCanvasRenderer.isFailed) {
+        try {
+          playCanvasRenderer.setEnabled(true);
+          playCanvasRenderer.sync(buildPlayCanvasSnapshot(state));
+          setThreeWebGpuCanvasVisible(false, true);
+        } catch (error) {
+          console.warn('Moddcraft: PlayCanvas frame failed; returning to Three.js for this frame.', error);
+          playCanvasRenderer.setEnabled(false);
+          setThreeWebGpuCanvasVisible(false, false);
+          renderAdaptiveFallbackFrame(dt);
+        }
+      } else {
+        playCanvasRenderer?.setEnabled(false);
+        setThreeWebGpuCanvasVisible(false, false);
+        renderAdaptiveFallbackFrame(dt);
+      }
+    } else if (voxolithOwnsFrame) {
+      playCanvasRenderer?.setEnabled(false);
       // Voxolith owns the foreground canvas after validated promotion. Never draw a second
       // scene on top of it or run the Three.js WebGPU fallback in parallel.
       setThreeWebGpuCanvasVisible(false, true);
     } else if (threeWebGpuFallbackAllowed && threeWebGpuReady && threeWebGpuRenderer) {
+      playCanvasRenderer?.setEnabled(false);
       try {
         renderThreeWebGpuFrame();
         threeWebGpuFirstFrame = true;
@@ -3696,6 +3834,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         renderAdaptiveFallbackFrame(dt);
       }
     } else {
+      playCanvasRenderer?.setEnabled(false);
       setThreeWebGpuCanvasVisible(false);
       renderAdaptiveFallbackFrame(dt);
     }
@@ -3703,6 +3842,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   function destroy() {
     rendererDestroyed = true;
+    playCanvasRenderer?.destroy();
+    playCanvasRenderer = null;
     for (const chunk of chunks.values()) {
       if (chunk.mesh) {
         scene.remove(chunk.mesh);
