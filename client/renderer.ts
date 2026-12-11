@@ -872,7 +872,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let manualResolutionScale = 1.0;
   let manualReflectionsEnabled = true;
   let manualPostProcessingEnabled = true;
-  let manualGlobalIlluminationEnabled = true;
+  let manualGlobalIlluminationEnabled = false;
   let manualVolumetricCloudsEnabled = true;
   const lowPowerDevice = false;
   const renderer = new THREE.WebGLRenderer({
@@ -939,6 +939,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (mode !== 'threejs') releaseWaterReflectionProbe();
     syncWaterReflectionMaterial();
   }
+
+  // Voxolith can only hide the Three.js scene when it is the player's explicitly selected
+  // renderer. A stale or late WebGPU host must never make the terrain canvas transparent.
+  const isVoxolithActivePrimary = (): boolean => rendererMode === 'voxolith' && isVoxolithPrimaryRenderer();
 
   // Real directional shadows are updated in small time/position batches below instead of
   // every RAF; this preserves their depth cues without forcing an expensive shadow pass per frame.
@@ -1252,7 +1256,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   async function initializeThreeWebGpuFallback(): Promise<void> {
-    if (!threeWebGpuFallbackAllowed || threeWebGpuInitStarted || threeWebGpuReady || threeWebGpuFailed || isVoxolithPrimaryRenderer()) return;
+    if (!threeWebGpuFallbackAllowed || threeWebGpuInitStarted || threeWebGpuReady || threeWebGpuFailed || isVoxolithActivePrimary()) return;
     threeWebGpuInitStarted = true;
     let candidate: any = null;
     try {
@@ -1283,7 +1287,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
       await candidate.init();
       if (typeof candidate.compileAsync === 'function') await candidate.compileAsync(scene, camera);
-      if (!threeWebGpuFallbackAllowed || isVoxolithPrimaryRenderer()) {
+      if (!threeWebGpuFallbackAllowed || isVoxolithActivePrimary()) {
         candidate.dispose?.();
         threeWebGpuInitStarted = false;
         return;
@@ -1724,7 +1728,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   flatBlockAtlasTexture.needsUpdate = true;
   const dropTextures = new Map<number, THREE.CanvasTexture>();
   const flatDropTextures = new Map<number, THREE.CanvasTexture>();
-  const blockMaterial = new THREE.MeshStandardMaterial({ map: blockAtlasTexture, normalMap: blockNormalTexture, roughnessMap: blockRoughnessTexture, metalnessMap: blockMetalnessTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide, roughness: 1.0, metalness: 1.0 });
+  const blockMaterial = new THREE.MeshStandardMaterial({ map: blockAtlasTexture, normalMap: blockNormalTexture, roughnessMap: blockRoughnessTexture, metalnessMap: blockMetalnessTexture, vertexColors: true, alphaTest: 0.12, side: THREE.DoubleSide, roughness: 1.0, metalness: 0.02 });
   blockMaterial.normalScale.set(0.12, 0.12);
   blockMaterial.envMapIntensity = 0.9;
   // Keep foliage alive with a very small vertex-only breeze. Atlas IDs target leaf, flower,
@@ -3670,7 +3674,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   function updateTargetOutline(state: RenderState, self: PlayerView, now: number): void {
-    if (isVoxolithPrimaryRenderer()) {
+    if (isVoxolithActivePrimary()) {
       targetOutline.visible = false;
       return;
     }
@@ -3736,7 +3740,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // Do not initialize the extra WebGPU context in the background. It starts only after the
     // player explicitly selects Three.js WebGPU in Settings; Voxolith is a separate manual mode.
     if (threeWebGpuFallbackAllowed && !threeWebGpuInitStarted && !threeWebGpuReady && !threeWebGpuFailed &&
-        !isVoxolithPrimaryRenderer() && now - threeWebGpuEligibleSince > 10500) {
+        !isVoxolithActivePrimary() && now - threeWebGpuEligibleSince > 10500) {
       void initializeThreeWebGpuFallback();
     }
     const snapshotConsumerReady = wantsVoxolithSnapshots();
@@ -3750,7 +3754,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const snapshotChunks: VoxolithSnapshot['chunks'] = [];
       // Broaden the host window so an experimental WebGPU/Voxolith renderer has sufficient
       // terrain around the camera. This is only copied when a host advertises support.
-      const snapshotRadius = isVoxolithPrimaryRenderer() ? (activeQualityTier === 0 ? 1 : activeQualityTier === 1 ? 2 : 3) : 1;
+      const snapshotRadius = isVoxolithActivePrimary() ? (activeQualityTier === 0 ? 1 : activeQualityTier === 1 ? 2 : 3) : 1;
       const addSnapshotChunk = (key: string, cx: number, cz: number, base: Uint8Array): void => {
         if (Math.abs(cx - centerCx) > snapshotRadius || Math.abs(cz - centerCz) > snapshotRadius) return;
         const version = Math.round(state.chunkVersions?.[key] || 0);
@@ -4042,7 +4046,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     // Promotion is atomic: the WebGL scene is hidden only when the WebGPU host has a current,
     // validated full-scene frame. A merely initialized device, stale frame, or partial host must
     // never leave a transparent/black canvas behind.
-    let voxolithFullScenePrimary = isVoxolithPrimaryRenderer();
+    let voxolithFullScenePrimary = isVoxolithActivePrimary();
     scene.background = voxolithFullScenePrimary ? null : skyColor;
     renderer.setClearColor(0x000000, voxolithFullScenePrimary ? 0 : 1);
     blockMaterial.colorWrite = !voxolithFullScenePrimary;
@@ -4308,7 +4312,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       setVoxolithCameraFrame(voxolithFrame);
       // setVoxolithCameraFrame() renders synchronously. Re-check AFTER it: if the fresh GPU
       // submission failed, restore WebGL's opaque sky and block writes in this very frame.
-      const nowPrimary = isVoxolithPrimaryRenderer();
+      const nowPrimary = isVoxolithActivePrimary();
       if (nowPrimary !== voxolithFullScenePrimary) {
         voxolithFullScenePrimary = nowPrimary;
         scene.background = voxolithFullScenePrimary ? null : skyColor;
@@ -4335,7 +4339,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     volumetricCloudDome.visible = volumetricCloudsActive;
     cloudRoot.visible = !voxolithFullScenePrimary && !volumetricCloudsActive;
     updateWaterReflectionProbe(now, voxolithFullScenePrimary);
-    const voxolithOwnsFrame = voxolithFullScenePrimary || isVoxolithPrimaryRenderer();
+    const voxolithOwnsFrame = voxolithFullScenePrimary || isVoxolithActivePrimary();
     if (voxolithOwnsFrame) {
       // Voxolith owns the foreground canvas after validated promotion. Never draw a second
       // scene on top of it or run the Three.js WebGPU fallback in parallel.
@@ -4511,7 +4515,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       blockMaterial.roughnessMap = manualTexturesEnabled ? blockRoughnessTexture : null;
       blockMaterial.metalnessMap = manualTexturesEnabled ? blockMetalnessTexture : null;
       blockMaterial.roughness = manualTexturesEnabled ? (currentSurfaceWetness ? 0.76 : 1.0) : 0.9;
-      blockMaterial.metalness = manualTexturesEnabled ? 1.0 : 0.015;
+      blockMaterial.metalness = manualTexturesEnabled ? 0.02 : 0.015;
       blockMaterial.normalScale.setScalar(manualTexturesEnabled ? 0.12 : 0.0);
       blockMaterial.needsUpdate = true;
       waterMaterial.map = manualTexturesEnabled ? waterTexture : null;

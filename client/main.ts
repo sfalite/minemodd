@@ -295,7 +295,7 @@ const volumetricCloudsControl = document.getElementById('graphics-volumetric-clo
 // Start this graphics-stack revision with the stable Three.js/WebGL renderer. Previous builds
 // could persist experimental Voxolith/WebGPU selections that are unrelated to the new Three.js
 // shader pipeline and could leave a black canvas after an upgrade. User choices are saved anew.
-const GRAPHICS_STORAGE_KEY = 'moddcraft.graphics-settings.v2';
+const GRAPHICS_STORAGE_KEY = 'moddcraft.graphics-settings.v3';
 function restoreSavedGraphicsSettings(): void {
   try {
     const raw = localStorage.getItem(GRAPHICS_STORAGE_KEY);
@@ -325,8 +325,7 @@ function applyRendererPreference(force = false): void {
   if (changed || force) {
     appliedRendererPreference = selected;
     renderer.setRendererMode(selected);
-    if (selected !== 'voxolith') setVoxolithEnabled(false);
-    else setVoxolithEnabled(true);
+    setVoxolithEnabled(selected === 'voxolith');
   }
   webGpuTerrainRequested = selected === 'voxolith';
   if (selected === 'voxolith') {
