@@ -1,9 +1,8 @@
 /** Three.js renderer for the voxel world. PixiJS 3D is used by pixi-preview.ts for the selected-block preview. */
 import * as THREE from 'three';
-import { PlayCanvasRenderer, type PlayCanvasSceneSource } from './playcanvas-renderer.js';
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { ArriveBehavior, Vector3 as YukaVector3, Vehicle } from 'yuka';
-import { BloomEffect, BrightnessContrastEffect, EffectComposer, EffectPass, RenderPass, NormalPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
+import { BloomEffect, BrightnessContrastEffect, Effect, EffectAttribute, EffectComposer, EffectPass, RenderPass, NormalPass, VignetteEffect, SSAOEffect, SMAAEffect } from 'postprocessing';
 import { setAmbientSound } from './audio.js';
 import { disposeLocalNavigation, navigationHeading, rebuildLocalNavMesh } from './navigation.js';
 import { createBlockAtlasCanvas, createItemIconCanvas } from './textures.js';
@@ -45,8 +44,8 @@ const KEEP_CHUNK_RADIUS = 9;
 const MAX_CHUNK_BUILDS_PER_FRAME = 3;
 const MAX_CHUNK_MESH_JOBS_LOW = 1;
 const MAX_CHUNK_MESH_JOBS_HIGH = 2;
-const FOG_NEAR = 30;
-const FOG_FAR = 62;
+const FOG_NEAR = 58;
+const FOG_FAR = 118;
 const DAY_TICKS = 24_000; // matches the 20 Hz, 20-minute server day
 const VISUAL_CORRECTION_RATE = 22; // visual-only ease; physics and input stay unchanged
 
@@ -65,7 +64,7 @@ type BreakEventView = { id: number; x: number; y: number; z: number; block: numb
 type RenderState = { worldSeed: number; modifiedChunks: TerrainModifications; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; animalDeathEvents?: AnimalDeathView[]; criticalHitEvents?: CriticalHitView[]; fallingSand?: FallingSandView[]; chunkVersions: Record<string, number>; breakEvents?: BreakEventView[]; time: number };
 type LookAngles = { yaw: number; pitch: number; thirdPerson?: boolean };
 type ChunkCache = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null; waterMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial> | null; version: number; signature: string };
-type RendererMode = 'threejs' | 'threejs-webgpu' | 'voxolith' | 'playcanvas';
+type RendererMode = 'threejs' | 'threejs-webgpu' | 'voxolith';
 type ChunkDataCache = { blocks: Uint8Array; version: number; signature: string };
 type Point = [number, number, number];
 type Color = [number, number, number];
@@ -426,6 +425,47 @@ function createWaterTexture(): THREE.CanvasTexture {
   texture.generateMipmaps = false;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createWaterNormalTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size; canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D is unavailable for the water normal map.');
+  const image = ctx.createImageData(size, size);
+  const heightAt = (x: number, y: number): number => {
+    const px = x * Math.PI * 2 / size, py = y * Math.PI * 2 / size;
+    // Two crossing, tileable wave fields give water a moving specular ripple rather than
+    // changing the original pixel-art diffuse texture.
+    return Math.sin(px * 3 + Math.sin(py * 2) * 0.72) * 0.48
+      + Math.sin(py * 4 - px * 1.7) * 0.31
+      + Math.sin((px + py) * 5.0) * 0.12;
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (heightAt(x + 1, y) - heightAt(x - 1, y)) * 1.8;
+      const dy = (heightAt(x, y + 1) - heightAt(x, y - 1)) * 1.8;
+      const nx = -dx, ny = -dy, nz = 1.0;
+      const length = Math.hypot(nx, ny, nz) || 1;
+      const i = (y * size + x) * 4;
+      image.data[i] = Math.round((nx / length * 0.5 + 0.5) * 255);
+      image.data[i + 1] = Math.round((ny / length * 0.5 + 0.5) * 255);
+      image.data[i + 2] = Math.round((nz / length * 0.5 + 0.5) * 255);
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.name = 'Moddcraft Procedural Water Ripples';
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
   texture.needsUpdate = true;
   return texture;
 }
@@ -821,8 +861,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const pixelRatioCapForTier = (tier: number): number => tier <= 0 ? 1.0 : tier === 1 ? 1.25 : 1.5;
   const pixelBudgetForTier = (tier: number): number => tier <= 0 ? 1_400_000 : tier === 1 ? 2_700_000 : 4_800_000;
   const cameraFarForTier = (tier: number): number => tier <= 0 ? 112 : tier === 1 ? 152 : 190;
-  const fogNearForTier = (tier: number): number => tier <= 0 ? 18 : tier === 1 ? 24 : FOG_NEAR;
-  const fogFarForTier = (tier: number): number => tier <= 0 ? 43 : tier === 1 ? 53 : FOG_FAR;
+  const fogNearForTier = (tier: number): number => tier <= 0 ? 20 : tier === 1 ? 36 : FOG_NEAR;
+  const fogFarForTier = (tier: number): number => tier <= 0 ? 48 : tier === 1 ? 82 : FOG_FAR;
   const renderPixelRatioForTier = (tier: number, width: number, height: number): number => {
     const safeWidth = Math.max(1, width), safeHeight = Math.max(1, height);
     const deviceRatio = Math.max(0.5, Math.min(2, window.devicePixelRatio || 1));
@@ -876,33 +916,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let threeWebGpuFirstFrame = false;
   let threeWebGpuCanvasDisplayState: string | null = null;
   let baseCanvasOpacityState: string | null = null;
-  let playCanvasRenderer: PlayCanvasRenderer | null = null;
-  let playCanvasInitializationStarted = false;
-  let playCanvasUnavailable = false;
-  const ensurePlayCanvasRenderer = (): void => {
-    if (playCanvasRenderer || playCanvasInitializationStarted || playCanvasUnavailable) return;
-    playCanvasInitializationStarted = true;
-    try {
-      playCanvasRenderer = new PlayCanvasRenderer(canvas);
-      void playCanvasRenderer.initialize().then((ok) => {
-        if (!ok) {
-          playCanvasUnavailable = true;
-          playCanvasRenderer?.setEnabled(false);
-          setThreeWebGpuCanvasVisible(false, false);
-          console.warn('Moddcraft: PlayCanvas is unavailable on this device; Three.js remains active.');
-          return;
-        }
-        if (rendererMode === 'playcanvas') playCanvasRenderer?.setEnabled(true);
-      }).catch((error) => {
-        playCanvasUnavailable = true;
-        playCanvasRenderer?.setEnabled(false);
-        console.warn('Moddcraft: PlayCanvas initialization failed; Three.js remains active.', error);
-      });
-    } catch (error) {
-      playCanvasUnavailable = true;
-      console.warn('Moddcraft: PlayCanvas could not be created; Three.js remains active.', error);
-    }
-  };
   const setThreeWebGpuCanvasVisible = (visible: boolean, hideBaseCanvas = visible): void => {
     const display = visible ? 'block' : 'none';
     const baseOpacity = hideBaseCanvas ? '0' : '1';
@@ -922,9 +935,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function setRendererMode(mode: RendererMode): void {
     rendererMode = mode;
     setThreeWebGpuCanvasVisible(false, false);
-    playCanvasRenderer?.setEnabled(mode === 'playcanvas');
     setThreeWebGPUFallbackAllowed(mode === 'threejs-webgpu');
-    if (mode === 'playcanvas') ensurePlayCanvasRenderer();
   }
 
   // Real directional shadows are updated in small time/position batches below instead of
@@ -960,15 +971,100 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   scene.add(camera);
   // A stable first-person Euler order avoids the old lookAt/up-vector instability.
   camera.rotation.order = 'YXZ';
+  // Atmospheric dome: local shader-based sky gradient, horizon haze, a soft sun halo and
+  // sparse night stars. It avoids external sky assets and is centered on the camera, so the
+  // infinite voxel world never exposes a hard skybox edge.
+  const atmosphereMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      uZenithColor: { value: new THREE.Color(0x397fc1) },
+      uHorizonColor: { value: new THREE.Color(0x9bc9e9) },
+      uSunDirection: { value: new THREE.Vector3(0.2, 0.6, -0.7) },
+      uNightStrength: { value: 0.0 },
+      uSunGlow: { value: 0.22 },
+      uClock: { value: 0.0 },
+    },
+    vertexShader: `
+      varying vec3 vAtmosphereDirection;
+      void main() {
+        vAtmosphereDirection = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uZenithColor;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uSunDirection;
+      uniform float uNightStrength;
+      uniform float uSunGlow;
+      uniform float uClock;
+      varying vec3 vAtmosphereDirection;
+      float starHash(vec3 p) {
+        return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
+      }
+      void main() {
+        vec3 direction = normalize(vAtmosphereDirection);
+        float vertical = direction.y;
+        float gradient = pow(clamp((vertical + 0.075) / 1.075, 0.0, 1.0), 0.72);
+        vec3 sky = mix(uHorizonColor, uZenithColor, gradient);
+        float horizonBand = exp(-pow((vertical + 0.012) * 8.8, 2.0));
+        sky = mix(sky, mix(uHorizonColor, vec3(0.80, 0.86, 0.91), 0.24), horizonBand * 0.34);
+        float sunDot = max(dot(direction, normalize(uSunDirection)), 0.0);
+        float halo = pow(sunDot, 12.0) * uSunGlow;
+        float innerHalo = pow(sunDot, 72.0) * uSunGlow;
+        sky += vec3(1.0, 0.57, 0.31) * halo * 0.10;
+        sky += vec3(1.0, 0.84, 0.61) * innerHalo * 0.22;
+        vec3 starCell = floor((direction + 1.0) * 520.0);
+        float starVisibility = uNightStrength * smoothstep(0.07, 0.34, vertical);
+        sky = mix(sky, vec3(0.006, 0.012, 0.035), uNightStrength * 0.34);
+        if (uNightStrength > 0.2) {
+          vec3 starCell = floor((direction + 1.0) * 520.0);
+          float star = step(0.99885, starHash(starCell));
+          sky += star * starVisibility * vec3(0.58, 0.70, 0.92) * (0.45 + 0.15 * sin(uClock * 0.7 + starCell.x));
+        }
+        gl_FragColor = vec4(max(sky, vec3(0.0)), 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+    side: THREE.BackSide,
+    depthTest: true,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+  });
+  const atmosphereDome = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 20), atmosphereMaterial);
+  atmosphereDome.name = 'Moddcraft Procedural Atmosphere';
+  atmosphereDome.frustumCulled = false;
+  atmosphereDome.renderOrder = -1000;
+  atmosphereDome.scale.setScalar(Math.max(80, camera.far * 0.94));
+  scene.add(atmosphereDome);
 
   // SSAOEffect's API is (camera, normalTexture, options), not (scene, camera, options).
   // Passing the Scene as its camera left projectionMatrix undefined and crashed in Matrix4/Matrix3
   // setup while the client was starting. Create a real normal pass first and feed its texture in.
   // If SSAO initialization fails on a browser/GPU, retain the lighter postprocessing chain instead
   // of preventing the entire 3D renderer from starting.
-  const bloom = () => new BloomEffect({ intensity: 0.27, luminanceThreshold: 0.91, luminanceSmoothing: 0.28, mipmapBlur: true });
-  const brightness = () => new BrightnessContrastEffect({ brightness: 0.003, contrast: 0.065 });
-  const vignette = () => new VignetteEffect({ offset: 0.52, darkness: 0.13 });
+  const bloom = () => new BloomEffect({ intensity: 0.20, luminanceThreshold: 0.96, luminanceSmoothing: 0.24, mipmapBlur: true });
+  const brightness = () => new BrightnessContrastEffect({ brightness: 0.002, contrast: 0.055 });
+  const vignette = () => new VignetteEffect({ offset: 0.56, darkness: 0.075 });
+  let sharpnessStrengthUniform: THREE.Uniform<number> | null = null;
+  const makeSharpnessEffect = (): Effect => {
+    const strengthUniform = new THREE.Uniform<number>(activeQualityTier === 2 ? 0.095 : 0.068);
+    sharpnessStrengthUniform = strengthUniform;
+    return new Effect('ModdcraftVoxelSharpness', `
+      uniform float strength;
+      void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+        vec3 north = texture2D(inputBuffer, uv + vec2(0.0, texelSize.y)).rgb;
+        vec3 south = texture2D(inputBuffer, uv - vec2(0.0, texelSize.y)).rgb;
+        vec3 east = texture2D(inputBuffer, uv + vec2(texelSize.x, 0.0)).rgb;
+        vec3 west = texture2D(inputBuffer, uv - vec2(texelSize.x, 0.0)).rgb;
+        vec3 sharpened = inputColor.rgb * (1.0 + 4.0 * strength) - (north + south + east + west) * strength;
+        outputColor = vec4(clamp(sharpened, vec3(0.0), vec3(1.0)), inputColor.a);
+      }
+    `, {
+      attributes: EffectAttribute.CONVOLUTION,
+      uniforms: new Map([['strength', strengthUniform]]),
+    });
+  };
   const buildComposer = (withSsao: boolean): EffectComposer => {
     const value = new EffectComposer(renderer);
     value.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
@@ -977,7 +1073,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const normalPass = new NormalPass(scene, camera, { resolutionScale: 0.5 });
       value.addPass(normalPass);
       const ssao = new SSAOEffect(camera, normalPass.texture, {
-        samples: 12, rings: 4, radius: 2.45, intensity: 1.28, luminanceInfluence: 0.64,
+        samples: 12, rings: 4, radius: 2.85, intensity: 1.38, luminanceInfluence: 0.58,
         resolutionScale: 0.5,
       });
       value.addPass(new EffectPass(camera, ssao, bloom(), brightness(), vignette()));
@@ -985,6 +1081,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       value.addPass(new EffectPass(camera, bloom(), brightness(), vignette()));
     }
     value.addPass(new EffectPass(camera, new SMAAEffect()));
+    // Run the small convolution pass separately after SMAA so it restores block-edge clarity
+    // without introducing temporal ghosting or the blurry look of high-strength TAA.
+    value.addPass(new EffectPass(camera, makeSharpnessEffect()));
     return value;
   };
   let composer: EffectComposer;
@@ -1143,7 +1242,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.00018;
   sun.shadow.normalBias = activeQualityTier === 0 ? 0.021 : activeQualityTier === 1 ? 0.011 : 0.0065;
-  sun.shadow.radius = activeQualityTier === 0 ? 1.45 : activeQualityTier === 1 ? 2.0 : 2.6;
+  sun.shadow.radius = activeQualityTier === 0 ? 1.1 : activeQualityTier === 1 ? 1.85 : 2.35;
   scene.add(sun, sun.target);
   let lastShadowUpdateBucket = -1;
   let lastShadowAnchorX = Number.NaN;
@@ -1174,8 +1273,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   // Batch all cloud puffs into one InstancedMesh to avoid a large draw-call increase per chunk/scene.
   const cloudRoot = new THREE.Group();
-  const cloudGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const cloudMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: false, opacity: 1, depthTest: true, depthWrite: true, fog: false });
+  const cloudGeometry = new THREE.SphereGeometry(1, 10, 7);
+  const cloudMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.98, metalness: 0.0, fog: true });
   const cloudBaseSeeds: [number, number, number, number, number][] = [
     [-76, 28, -61, 1.00, 0], [-50, 32, -26, 1.35, 1], [-24, 29, 45, 0.78, 2],
     [3, 34, -68, 1.5, 3], [31, 30, 18, 0.88, 4], [64, 35, 58, 1.25, 5],
@@ -1383,7 +1482,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     avatar.heldRoot.visible = true;
   }
   const waterTexture = createWaterTexture();
-  const waterMaterial = new THREE.MeshPhysicalMaterial({ map: waterTexture, vertexColors: true, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, roughness: 0.18, metalness: 0.0, clearcoat: 0.48, clearcoatRoughness: 0.12, ior: 1.333 });
+  const waterNormalTexture = createWaterNormalTexture();
+  const waterMaterial = new THREE.MeshPhysicalMaterial({
+    map: waterTexture, normalMap: waterNormalTexture, vertexColors: true, transparent: true,
+    opacity: 0.84, depthWrite: false, side: THREE.DoubleSide, roughness: 0.23, metalness: 0.0,
+    clearcoat: 0.66, clearcoatRoughness: 0.085, ior: 1.333, reflectivity: 0.72, envMapIntensity: 0.82,
+  });
+  waterMaterial.normalScale.set(0.34, 0.34);
   const crackTexture = createCrackTexture();
   setVoxolithMiningTexture(crackTexture.image as CanvasImageSource);
   const crackMaterial = new THREE.MeshBasicMaterial({ map: crackTexture, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false });
@@ -1859,6 +1964,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const tier = Math.max(0, Math.min(maxQualityTier, Math.trunc(nextTier)));
     if (tier === activeQualityTier) return;
     activeQualityTier = tier;
+    if (sharpnessStrengthUniform) sharpnessStrengthUniform.value = tier === 0 ? 0.045 : tier === 1 ? 0.068 : 0.095;
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
     const height = Math.max(1, Math.floor(canvas.clientHeight || window.innerHeight));
     const adaptivePixelRatio = Math.max(0.5, Math.min(2, renderPixelRatioForTier(tier, width, height) * manualResolutionScale));
@@ -1890,7 +1996,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       sun.shadow.camera.updateProjectionMatrix();
     }
     sun.shadow.normalBias = tier === 0 ? 0.021 : tier === 1 ? 0.011 : 0.0065;
-    sun.shadow.radius = tier === 0 ? 1.45 : tier === 1 ? 2.0 : 2.6;
+    sun.shadow.radius = tier === 0 ? 1.1 : tier === 1 ? 1.85 : 2.35;
     requestShadowRefresh();
     lastShadowUpdateBucket = -1;
     lastShadowAnchorX = Number.NaN;
@@ -3160,7 +3266,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   function renderAdaptiveFallbackFrame(dt: number): void {
     // Eco mode skips full-screen post-processing rather than reducing source texture detail.
     // The balanced/high tiers retain the bloom, vignette and anti-aliasing chain.
-    if (!manualPostProcessingEnabled || composerFailed) {
+    if (!manualPostProcessingEnabled || composerFailed || activeQualityTier === 0) {
       renderer.render(scene, camera);
       return;
     }
@@ -3171,71 +3277,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       console.warn('Moddcraft: adaptive post-processing failed; drawing the Three.js scene directly.', error);
       renderer.render(scene, camera);
     }
-  }
-
-  const playCanvasCameraPosition = new THREE.Vector3();
-  const playCanvasCameraQuaternion = new THREE.Quaternion();
-  const playCanvasMeshPosition = new THREE.Vector3();
-  const playCanvasMeshQuaternion = new THREE.Quaternion();
-  const playCanvasMeshScale = new THREE.Vector3();
-  const playCanvasSunPosition = new THREE.Vector3();
-  const playCanvasSunTarget = new THREE.Vector3();
-  function buildPlayCanvasSnapshot(state: RenderState): PlayCanvasSceneSource {
-    scene.updateMatrixWorld(true);
-    camera.getWorldPosition(playCanvasCameraPosition);
-    camera.getWorldQuaternion(playCanvasCameraQuaternion);
-    const meshes: PlayCanvasSceneSource['meshes'] = [];
-    scene.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.geometry || !mesh.material) return;
-      let visible = mesh.visible;
-      for (let parent = mesh.parent; parent && visible; parent = parent.parent) visible = parent.visible;
-      if (!visible) return;
-      mesh.getWorldPosition(playCanvasMeshPosition);
-      mesh.getWorldQuaternion(playCanvasMeshQuaternion);
-      mesh.getWorldScale(playCanvasMeshScale);
-      meshes.push({
-        id: mesh.uuid,
-        geometry: mesh.geometry,
-        material: mesh.material,
-        position: [playCanvasMeshPosition.x, playCanvasMeshPosition.y, playCanvasMeshPosition.z],
-        quaternion: [playCanvasMeshQuaternion.x, playCanvasMeshQuaternion.y, playCanvasMeshQuaternion.z, playCanvasMeshQuaternion.w],
-        scale: [playCanvasMeshScale.x, playCanvasMeshScale.y, playCanvasMeshScale.z],
-        visible,
-        castShadow: mesh.castShadow,
-        receiveShadow: mesh.receiveShadow,
-        renderOrder: mesh.renderOrder,
-      });
-    });
-    const background = scene.background && (scene.background as THREE.Color).isColor ? scene.background as THREE.Color : skyColor;
-    const fog = scene.fog && 'near' in scene.fog && 'far' in scene.fog
-      ? { color: [scene.fog.color.r, scene.fog.color.g, scene.fog.color.b] as [number, number, number], near: scene.fog.near, far: scene.fog.far }
-      : null;
-    sun.getWorldPosition(playCanvasSunPosition);
-    sun.target.getWorldPosition(playCanvasSunTarget);
-    return {
-      meshes,
-      camera: {
-        position: [playCanvasCameraPosition.x, playCanvasCameraPosition.y, playCanvasCameraPosition.z],
-        quaternion: [playCanvasCameraQuaternion.x, playCanvasCameraQuaternion.y, playCanvasCameraQuaternion.z, playCanvasCameraQuaternion.w],
-        fov: camera instanceof THREE.PerspectiveCamera ? camera.fov : 74,
-        near: camera instanceof THREE.PerspectiveCamera ? camera.near : 0.05,
-        far: camera instanceof THREE.PerspectiveCamera ? camera.far : 180,
-        aspect: camera instanceof THREE.PerspectiveCamera ? camera.aspect : Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
-      },
-      background: [background.r, background.g, background.b],
-      fog,
-      sun: {
-        position: [playCanvasSunPosition.x, playCanvasSunPosition.y, playCanvasSunPosition.z],
-        target: [playCanvasSunTarget.x, playCanvasSunTarget.y, playCanvasSunTarget.z],
-        color: [sun.color.r, sun.color.g, sun.color.b],
-        intensity: sun.intensity,
-      },
-      time: state.time,
-      qualityTier: activeQualityTier,
-      shadowsEnabled: manualShadowsEnabled,
-      postProcessingEnabled: manualPostProcessingEnabled,
-    };
   }
 
   function draw(state: RenderState, localPlayerId: string, localLook?: LookAngles) {
@@ -3561,7 +3602,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     blockMaterial.depthTest = true;
     blockMaterial.depthWrite = true;
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(skyColor);
-    cloudMaterial.color.setHex(storm ? 0x48535f : raining ? 0x74818e : daylight < 0.2 ? 0x687487 : 0xffffff);
+    const zenithTarget = new THREE.Color(0x16345f).lerp(new THREE.Color(0x3c83c4), daylight);
+    const horizonTarget = skyColor.clone().lerp(new THREE.Color(0xb8d7ed), daylight * 0.28);
+    if (raining) {
+      horizonTarget.lerp(new THREE.Color(0x6b8298), storm ? 0.42 : 0.24);
+      zenithTarget.lerp(new THREE.Color(0x4f6076), storm ? 0.46 : 0.28);
+    }
+    atmosphereMaterial.uniforms.uZenithColor.value.copy(zenithTarget);
+    atmosphereMaterial.uniforms.uHorizonColor.value.copy(horizonTarget);
+    atmosphereMaterial.uniforms.uNightStrength.value = Math.max(0, 1 - daylight);
+    atmosphereMaterial.uniforms.uSunGlow.value = sunHeight > -0.10 ? Math.max(0.0, 1 - Math.abs(sunHeight) * 1.8) * (raining ? 0.06 : 0.24) : 0.0;
+    atmosphereMaterial.uniforms.uClock.value = state.time * 0.002;
+    atmosphereDome.position.copy(camera.position);
+    const atmosphereRadius = Math.max(80, camera.far * 0.94);
+    if (Math.abs(atmosphereDome.scale.x - atmosphereRadius) > 0.01) atmosphereDome.scale.setScalar(atmosphereRadius);
+    atmosphereDome.visible = !voxolithFullScenePrimary;
+    cloudMaterial.color.setHex(storm ? 0x64707e : raining ? 0x8b9cab : daylight < 0.2 ? 0x969eaf : 0xffffff);
     hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
     // Rotate the procedural half-float environment with the world clock and lower IBL during
     // night/storms. This is generated locally, so it works offline and leaves all original art intact.
@@ -3639,6 +3695,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     );
     sunDisc.visible = sunHeight > -0.06;
     sunDisc.scale.setScalar(0.88 + Math.max(0, sunHeight) * 0.22);
+    atmosphereMaterial.uniforms.uSunDirection.value.copy(sunDisc.position).sub(camera.position).normalize();
     const moonAngle = orbitAngle + Math.PI;
     moonRoot.position.set(
       camera.position.x + Math.cos(moonAngle) * 76,
@@ -3662,8 +3719,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       lastShadowAnchorX = camera.position.x;
       lastShadowAnchorZ = camera.position.z;
     }
-    waterTexture.offset.x = (state.time * 0.0035) % 1;
-    waterTexture.offset.y = (state.time * 0.005) % 1;
+    waterTexture.offset.x = (state.time * 0.0028) % 1;
+    waterTexture.offset.y = (state.time * 0.0042) % 1;
+    waterNormalTexture.offset.x = (state.time * -0.0048) % 1;
+    waterNormalTexture.offset.y = (state.time * 0.0033) % 1;
     // Stream deterministic cloud cells around the current world region without moving the cloud objects.
     // The grid keys are absolute world coordinates, so clouds stay put as the player walks past them.
     rebuildCloudField(Math.floor(camera.position.x / CLOUD_CELL_SIZE), Math.floor(camera.position.z / CLOUD_CELL_SIZE));
@@ -3795,31 +3854,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       }
     }
     const voxolithOwnsFrame = voxolithFullScenePrimary || isVoxolithPrimaryRenderer();
-    if (rendererMode === 'playcanvas' && !voxolithOwnsFrame) {
-      ensurePlayCanvasRenderer();
-      if (playCanvasRenderer?.isReady && !playCanvasRenderer.isFailed) {
-        try {
-          playCanvasRenderer.setEnabled(true);
-          playCanvasRenderer.sync(buildPlayCanvasSnapshot(state));
-          setThreeWebGpuCanvasVisible(false, true);
-        } catch (error) {
-          console.warn('Moddcraft: PlayCanvas frame failed; returning to Three.js for this frame.', error);
-          playCanvasRenderer.setEnabled(false);
-          setThreeWebGpuCanvasVisible(false, false);
-          renderAdaptiveFallbackFrame(dt);
-        }
-      } else {
-        playCanvasRenderer?.setEnabled(false);
-        setThreeWebGpuCanvasVisible(false, false);
-        renderAdaptiveFallbackFrame(dt);
-      }
-    } else if (voxolithOwnsFrame) {
-      playCanvasRenderer?.setEnabled(false);
+    if (voxolithOwnsFrame) {
       // Voxolith owns the foreground canvas after validated promotion. Never draw a second
       // scene on top of it or run the Three.js WebGPU fallback in parallel.
       setThreeWebGpuCanvasVisible(false, true);
     } else if (threeWebGpuFallbackAllowed && threeWebGpuReady && threeWebGpuRenderer) {
-      playCanvasRenderer?.setEnabled(false);
       try {
         renderThreeWebGpuFrame();
         threeWebGpuFirstFrame = true;
@@ -3834,7 +3873,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         renderAdaptiveFallbackFrame(dt);
       }
     } else {
-      playCanvasRenderer?.setEnabled(false);
       setThreeWebGpuCanvasVisible(false);
       renderAdaptiveFallbackFrame(dt);
     }
@@ -3842,8 +3880,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   function destroy() {
     rendererDestroyed = true;
-    playCanvasRenderer?.destroy();
-    playCanvasRenderer = null;
     for (const chunk of chunks.values()) {
       if (chunk.mesh) {
         scene.remove(chunk.mesh);
@@ -3902,6 +3938,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     blockMaterial.dispose();
     waterMaterial.dispose();
     waterTexture.dispose();
+    waterNormalTexture.dispose();
+    atmosphereDome.geometry.dispose();
+    atmosphereMaterial.dispose();
     blockAtlasTexture.dispose();
     flatBlockAtlasTexture.dispose();
     blockNormalTexture.dispose();
@@ -3952,8 +3991,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
     if (typeof settings.reflections === 'boolean' && settings.reflections !== manualReflectionsEnabled) {
       manualReflectionsEnabled = settings.reflections;
-      waterMaterial.clearcoat = manualReflectionsEnabled ? 0.48 : 0.0;
-      waterMaterial.roughness = manualReflectionsEnabled ? 0.18 : 0.66;
+      waterMaterial.clearcoat = manualReflectionsEnabled ? 0.66 : 0.04;
+      waterMaterial.roughness = manualReflectionsEnabled ? 0.23 : 0.66;
+      waterMaterial.reflectivity = manualReflectionsEnabled ? 0.72 : 0.16;
+      waterMaterial.envMapIntensity = manualReflectionsEnabled ? 0.82 : 0.18;
+      waterMaterial.normalScale.setScalar(manualReflectionsEnabled ? 0.34 : 0.12);
       waterMaterial.needsUpdate = true;
     }
     if (typeof settings.postProcessing === 'boolean' && settings.postProcessing !== manualPostProcessingEnabled) manualPostProcessingEnabled = settings.postProcessing;
@@ -3968,6 +4010,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       blockMaterial.normalScale.setScalar(manualTexturesEnabled ? 0.12 : 0.0);
       blockMaterial.needsUpdate = true;
       waterMaterial.map = manualTexturesEnabled ? waterTexture : null;
+      waterMaterial.normalMap = manualTexturesEnabled ? waterNormalTexture : null;
       waterMaterial.color.setHex(manualTexturesEnabled ? 0xffffff : 0x5c9bc5);
       waterMaterial.needsUpdate = true;
       scene.traverse((object) => {
