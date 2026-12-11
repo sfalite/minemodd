@@ -16,7 +16,7 @@ export type VoxolithChunkSnapshot = {
   editSignature: string;
 };
 export type VoxolithEntitySnapshot = {
-  players: Array<{ id: string; x: number; y: number; z: number; yaw: number; pitch?: number; vx?: number; vy?: number; vz?: number; health: number; hunger?: number; dead: boolean; heldItem: number; heldCount?: number; hurtTicks?: number; isLocal?: boolean }>;
+  players: Array<{ id: string; name?: string; x: number; y: number; z: number; yaw: number; pitch?: number; vx?: number; vy?: number; vz?: number; health: number; hunger?: number; dead: boolean; heldItem: number; heldCount?: number; hurtTicks?: number; isLocal?: boolean }>;
   animals: Array<{ id: number; kind: string; x: number; y: number; z: number; yaw: number; dirX?: number; dirZ?: number; speed?: number; hurtTicks: number }>;
   drops: Array<{ id: number; item: number; count: number; x: number; y: number; z: number; age?: number }>;
   deaths?: Array<{ eventId: number; entityId: number; kind: string; x: number; y: number; z: number; yaw?: number; time: number }>;
@@ -87,11 +87,13 @@ export type VoxolithCameraFrame = {
   timeOfDay?: number;
   tick?: number;
   raining?: boolean;
+  snowing?: boolean;
   storm?: boolean;
   thirdPerson?: boolean;
   /** Camera-frame-interpolated local player pose; prevents third-person avatar jitter. */
   localPlayerPosition?: [number, number, number];
   localPlayerYaw?: number;
+  localPlayerBodyYaw?: number;
   cameraForward?: [number, number, number];
   cameraRight?: [number, number, number];
   cameraUp?: [number, number, number];

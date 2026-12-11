@@ -1,7 +1,7 @@
 import { ITEMS, itemInfo } from './items.js';
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 23;
+const ATLAS_ROWS = 25;
 const TILE_SIZE = 64;
 const BLOCK_ATLAS_OVERRIDES: Record<number, string> = {
   33: '#765037', // grass block side (top border painted green)
@@ -34,13 +34,13 @@ function pixelNoise(ctx: CanvasRenderingContext2D, id: number, base: [number, nu
   }
 }
 
-const TRANSPARENT_BLOCK_TEXTURES = new Set([19, 20, 29, 30, 45, 81, 83, 84, 85, 151, 162, 163, 164, 165]);
+const TRANSPARENT_BLOCK_TEXTURES = new Set([19, 20, 29, 30, 45, 81, 83, 84, 85, 151, 162, 163, 164, 165, 183]);
 const SOLID_BLOCK_TEXTURES = new Set([
   1,2,3,4,5,6,7,8,9,10,11,17,18,21,33,34,35,40,41,42,43,44,46,47,
   50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,88,89,
   90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111,144,145,146,
   147,148,149,150,152,153,154,155,156,159,162,166,167,
-  117,118,119,120,121,122,123,124,125,126,127,128,129,131,134,135,136,137,139
+  117,118,119,120,121,122,123,124,125,126,127,128,129,131,134,135,136,137,139,184,185,186,187,194
 ]);
 function textureHash(id: number, x: number, y: number): number {
   let n = Math.imul((id + 1) | 0, 0x9e3779b1) ^ Math.imul((x + 17) | 0, 0x85ebca6b) ^ Math.imul((y + 29) | 0, 0xc2b2ae35);
@@ -56,7 +56,7 @@ function paintFineMaterialDetails(ctx: CanvasRenderingContext2D, id: number, siz
   const wood = [4,35,68,70,90,92,94,126,9,100,101,102,103,104,105,128,147].includes(id);
   const stone = [3,7,11,17,41,43,44,46,47,50,51,52,53,59,63,75,76,78,97,110,117,118,119,120,123,124,129,131,134,135,136,137,144,145,148,149,152,153,155,156,159].includes(id);
   const sand = [6,40,61,121,122,154].includes(id);
-  const foliage = [5,69,71,91,93,95,60,127,150,151,162].includes(id);
+  const foliage = [5,69,71,91,93,95,60,127,150,151,162,183].includes(id);
   for (let y = step; y < size - step; y += step) {
     for (let x = step; x < size - step; x += step) {
       const h = textureHash(id, x, y) % 1000;
@@ -149,10 +149,12 @@ function paintCutoutSprite(ctx: CanvasRenderingContext2D, id: number, size: numb
       px(x,y,1+(i%4===0?1:0),1,'#43bca1');
       if (i%5===0) px(x,y+1,1,1,'#b4ffe0');
     }
-  } else if (id === 162) {
+  } else if (id === 162 || id === 183) {
+    if (id === 183) { px(0,0,16,5,'#eaf7ff'); px(1,1,14,2,'#ffffff'); }
     for (let y=1;y<16;y+=3) for (let x=1+(y%2);x<16;x+=3) if (((x*7+y*13)%5)!==0) {
       px(x,y,2,2,((x+y)%3===0)?'#204e30':'#3e844d');
     }
+    if (id === 183) { px(1,0,14,2,'#f5fbff'); px(3,5,10,2,'#d8edfa'); }
   }
 }
 
@@ -497,7 +499,7 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
     ctx.fillStyle='#8b714b'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+41,parseHex('#8b714b'),size,Math.max(2,Math.floor(s))); ctx.strokeStyle='#6b5538'; ctx.lineWidth=Math.max(1,s); ctx.strokeRect(s*2,s*2,size-s*4,size-s*4);
   } else if (id === 68 || id === 70) {
     const wood=id===68?'#d7c79a':'#62432b'; ctx.fillStyle=wood; ctx.fillRect(0,0,size,size); for(let x=0;x<size;x+=s*3){ctx.fillStyle=id===68?'#eee1b5':'#4a3222';ctx.fillRect(x,0,s,size);} ctx.fillStyle=id===68?'#a89465':'#38271c';ctx.fillRect(s*7,0,s,size);
-  } else if (id === 69 || id === 71 || id === 127) {
+  } else if (id === 69 || id === 71 || id === 183 || id === 127) {
     const leaf=id===69?'#64a95b':id===127?'#274c34':'#255c39'; ctx.fillStyle=leaf; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+47,parseHex(leaf),size,Math.max(2,Math.floor(s))); ctx.fillStyle=id===69?'#83c56a':id===127?'#182f24':'#17472e'; for(let i=0;i<10;i++) ctx.fillRect(((i*5+2)%15)*s,((i*11+1)%15)*s,s*2,s*2);
   } else if (id === 117) {
     ctx.fillStyle='#dedbd0'; ctx.fillRect(0,0,size,size); pixelNoise(ctx,id+741,parseHex('#dedbd0'),size,Math.max(2,Math.floor(s)));
@@ -538,13 +540,36 @@ function paintBlockTexture(ctx: CanvasRenderingContext2D, id: number, size: numb
   } else if (id === 139) {
     ctx.fillStyle='#ce9d43';ctx.fillRect(0,0,size,size);ctx.fillStyle='#855c2d';ctx.strokeStyle='#855c2d';ctx.lineWidth=Math.max(1,s*0.9);for(let row=0;row<4;row++)for(let col=0;col<4;col++){const x=col*4*s+(row%2)*2*s;ctx.strokeRect(x+s,row*4*s+s,3*s,3*s);}ctx.fillStyle='#f3cf74';ctx.fillRect(3*s,2*s,3*s,s);ctx.fillRect(10*s,9*s,4*s,s);
   }
+  if (id === 184 || id === 194) {
+    const ice = id === 184;
+    ctx.fillStyle = ice ? '#a7d9f3' : '#d4e4ee'; ctx.fillRect(0, 0, size, size);
+    pixelNoise(ctx, id + 901, parseHex(ice ? '#a7d9f3' : '#d4e4ee'), size, Math.max(2, Math.floor(s)));
+    ctx.strokeStyle = ice ? '#6db5d8' : '#a5bfce'; ctx.lineWidth = Math.max(1, s * 0.8);
+    for (let y = 0; y < size; y += s * 4) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke(); }
+    for (let row = 0; row < 4; row++) { const x = (row % 2) * s * 4; ctx.beginPath(); ctx.moveTo(x, row * s * 4); ctx.lineTo(x, row * s * 4 + s * 4); ctx.stroke(); }
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(s * 2, s * 2, s * 3, s); ctx.fillRect(s * 10, s * 9, s * 4, s);
+  } else if (id === 185) {
+    ctx.fillStyle = '#e4f0f7'; ctx.fillRect(0, 0, size, size); pixelNoise(ctx, id + 903, parseHex('#e4f0f7'), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, s * 3, size, s); ctx.fillRect(s * 2, s * 8, size - s * 4, s * 2);
+    ctx.fillStyle = '#bfd7e6'; ctx.fillRect(s, s * 13, size - s * 2, s);
+  } else if (id === 186) {
+    ctx.fillStyle = '#664b32'; ctx.fillRect(s * 3, s * 2, s * 10, s * 12);
+    ctx.fillStyle = '#b67a43'; ctx.fillRect(s * 4, s * 3, s * 8, s * 10);
+    ctx.fillStyle = '#f6be5b'; ctx.fillRect(s * 5, s * 5, s * 6, s * 6);
+    ctx.fillStyle = '#fff1b8'; ctx.fillRect(s * 7, s * 6, s * 2, s * 4);
+    ctx.strokeStyle = '#d5a25a'; ctx.lineWidth = Math.max(1, s); ctx.strokeRect(s * 3, s * 2, s * 10, s * 12);
+  } else if (id === 187) {
+    ctx.fillStyle = '#8b674c'; ctx.fillRect(0, 0, size, size); pixelNoise(ctx, id + 905, parseHex('#8b674c'), size, Math.max(2, Math.floor(s)));
+    ctx.fillStyle = '#dce8ee'; for (let i = 0; i < 12; i++) ctx.fillRect(((i * 7 + 2) % 15) * s, ((i * 11 + 1) % 15) * s, s * (1 + i % 2), s);
+    ctx.fillStyle = '#b1c7d1'; ctx.fillRect(0, size * .12, size, size * .08);
+  }
   paintFineMaterialDetails(ctx, id, size);
 }
 
 function paintItemIconBase(ctx: CanvasRenderingContext2D, id: number, size: number): void {
   const info = itemInfo(id);
   // Block items keep their complete voxel tile. Hand-held/collected items have a transparent background.
-  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85,90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111,117,118,119,120,121,122,123,124,125,126,127,128,129,131,134,135,136,137,139,144,145,146,147,148,149,150,151,152,153,154,155,156,159,162,163,164,165,166,167,168,169,170,177,178,182]);
+  const blockItems = new Set([1,2,3,4,5,6,7,8,9,10,11,17,18,19,20,21,29,30,32,40,41,42,43,44,45,46,47,50,51,52,53,56,57,58,59,60,61,62,63,68,69,70,71,75,76,77,78,81,83,84,85,90,91,92,93,94,95,96,97,100,101,102,103,104,105,110,111,117,118,119,120,121,122,123,124,125,126,127,128,129,131,134,135,136,137,139,144,145,146,147,148,149,150,151,152,153,154,155,156,159,162,163,164,165,166,167,168,169,170,177,178,182,183,184,185,186,187,194]);
   if (id === 83 || id === 84) {
     ctx.clearRect(0, 0, size, size);
     const unit = size / 16;
@@ -579,10 +604,10 @@ function paintItemIconBase(ctx: CanvasRenderingContext2D, id: number, size: numb
   }
   ctx.clearRect(0, 0, size, size);
   const s = size / 32;
-  if (id === 14 || id === 15 || id === 171) {
+  if (id === 14 || id === 15 || id === 171 || id === 188 || id === 195) {
     ctx.fillStyle = '#754b29';
     for (let i = 0; i < 19; i++) ctx.fillRect((8 + i * 0.72) * s, (23 - i * 0.72) * s, 3 * s, 3 * s);
-    ctx.fillStyle = id === 14 ? '#bd8c4e' : id === 171 ? '#d9e0e2' : '#aab0b4';
+    ctx.fillStyle = id === 14 ? '#bd8c4e' : id === 188 ? '#c27b50' : id === 195 ? '#b7c6cd' : id === 171 ? '#d9e0e2' : '#aab0b4';
     ctx.fillRect(5 * s, 3 * s, 19 * s, 4 * s); ctx.fillRect(18 * s, 7 * s, 4 * s, 7 * s); ctx.fillRect(9 * s, 7 * s, 4 * s, 5 * s);
     ctx.fillStyle = '#3f4448'; ctx.fillRect(6 * s, 7 * s, 3 * s, 4 * s);
     return;
@@ -601,6 +626,11 @@ function paintItemIconBase(ctx: CanvasRenderingContext2D, id: number, size: numb
   if (id === 179) { ctx.clearRect(0,0,size,size); ctx.fillStyle='#62432d'; ctx.fillRect(6*s,7*s,20*s,18*s); ctx.fillStyle='#8b5a36'; ctx.fillRect(8*s,5*s,16*s,18*s); ctx.fillStyle='#b37a4c'; ctx.fillRect(10*s,8*s,7*s,5*s); ctx.fillRect(17*s,17*s,5*s,4*s); return; }
   if (id === 180) { ctx.clearRect(0,0,size,size); ctx.fillStyle='#bba987'; ctx.fillRect(13*s,3*s,6*s,6*s); ctx.fillRect(9*s,8*s,14*s,5*s); ctx.fillRect(6*s,13*s,20*s,5*s); ctx.fillRect(9*s,18*s,14*s,5*s); ctx.fillRect(12*s,23*s,8*s,4*s); ctx.fillStyle='#f1e6c9'; ctx.fillRect(14*s,5*s,3*s,19*s); return; }
   if (id === 181) { ctx.clearRect(0,0,size,size); ctx.fillStyle='#3e4e9a'; [[7,8],[15,5],[20,12],[9,17],[17,21],[24,18]].forEach(([x,y])=>{ctx.fillRect(x*s,y*s,6*s,6*s);}); ctx.fillStyle='#879be9'; ctx.fillRect(8*s,9*s,2*s,2*s); ctx.fillRect(16*s,6*s,2*s,2*s); ctx.fillRect(21*s,13*s,2*s,2*s); ctx.fillStyle='#456d38'; ctx.fillRect(13*s,3*s,8*s,3*s); return; }
+  if (id === 189) { ctx.clearRect(0,0,size,size); ctx.fillStyle='#815a36'; ctx.fillRect(14*s,15*s,4*s,14*s); ctx.fillStyle='#bd7850'; ctx.fillRect(6*s,5*s,16*s,10*s); ctx.fillRect(3*s,8*s,7*s,7*s); ctx.fillStyle='#f0ba8c'; ctx.fillRect(8*s,6*s,7*s,3*s); return; }
+  if (id === 190) { ctx.clearRect(0,0,size,size); ctx.strokeStyle='#9a6939'; ctx.lineWidth=2.6*s; ctx.beginPath(); ctx.moveTo(5*s,28*s); ctx.lineTo(24*s,5*s); ctx.stroke(); ctx.strokeStyle='#d4c5a0'; ctx.lineWidth=s; ctx.beginPath(); ctx.moveTo(24*s,5*s); ctx.lineTo(26*s,21*s); ctx.stroke(); ctx.strokeStyle='#c8d9e0'; ctx.beginPath(); ctx.moveTo(26*s,21*s); ctx.lineTo(23*s,25*s); ctx.stroke(); return; }
+  if (id === 191) { ctx.clearRect(0,0,size,size); ctx.fillStyle='#704c62'; ctx.fillRect(9*s,7*s,14*s,20*s); ctx.fillStyle='#b34283'; ctx.fillRect(11*s,10*s,10*s,15*s); ctx.fillStyle='#e68ac1'; ctx.fillRect(12*s,11*s,3*s,7*s); ctx.fillStyle='#9c7950'; ctx.fillRect(10*s,4*s,12*s,3*s); return; }
+  if (id === 192) { ctx.clearRect(0,0,size,size); ctx.fillStyle='#202b36'; ctx.fillRect(14*s,4*s,5*s,6*s); ctx.fillRect(9*s,9*s,14*s,5*s); ctx.fillRect(7*s,14*s,18*s,5*s); ctx.fillRect(10*s,19*s,12*s,5*s); ctx.fillRect(13*s,24*s,6*s,4*s); ctx.fillStyle='#ffffff'; ctx.fillRect(15*s,6*s,2*s,16*s); return; }
+  if (id === 193) { ctx.clearRect(0,0,size,size); ctx.fillStyle='#d9eaf4'; ctx.fillRect(8*s,8*s,16*s,16*s); ctx.fillStyle='#ffffff'; ctx.fillRect(11*s,6*s,10*s,4*s); ctx.fillRect(6*s,12*s,4*s,9*s); ctx.fillRect(12*s,12*s,6*s,5*s); return; }
   if (id === 130 || id === 132 || id === 133 || id === 138 || id === 140 || id === 141 || id === 142 || id === 143) {
     ctx.clearRect(0,0,size,size);
     if (id === 130) { ctx.fillStyle='#c5d8dc'; [[10,3,8,8],[6,10,7,9],[15,13,8,10],[11,20,7,7]].forEach(([x,y,w,h])=>ctx.fillRect(x*s,y*s,w*s,h*s)); ctx.fillStyle='#ffffff';ctx.fillRect(12*s,5*s,3*s,5*s); }

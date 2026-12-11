@@ -13,7 +13,7 @@ import { createMobBehaviorController, type MobBehaviorController } from './mob-b
 import { getVoxolithBridgeStatus, wantsVoxolithSnapshots, forwardVoxolithSnapshot, setVoxolithVisible, setVoxolithCameraFrame, setVoxolithGraphicsSettings, setVoxolithEntities, disposeVoxolithBridge, type VoxolithCameraFrame, type VoxolithSnapshot, setVoxolithTextureAtlas, setVoxolithMiningTexture, setVoxolithClouds, isVoxolithPrimaryRenderer } from './voxolith-bridge.js';
 import { getCachedTerrainChunk, putCachedTerrainChunk } from './chunk-cache.js';
 import { itemInfo } from './items.js';
-import { applyTerrainModifications, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, type TerrainModifications } from '../worldgen.js';
+import { applyTerrainModifications, terrainChunkKey, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, isWaterBlockType, waterFillForBlock, terrainBiome, terrainHeight, type TerrainBiome, SNOW_PINE_LEAVES_BLOCK, ICE_BRICKS_BLOCK, PACKED_SNOW_BLOCK, COPPER_LANTERN_BLOCK, FROZEN_DIRT_BLOCK, COPPER_PICKAXE_ITEM, COPPER_AXE_ITEM, FISHING_ROD_ITEM, BERRY_SYRUP_ITEM, PENGUIN_FEATHER_ITEM, SNOWBALL_ITEM, SNOW_BRICKS_BLOCK, SNOW_SHOVEL_ITEM, SEAL_PELT_ITEM, REINDEER_ANTLER_ITEM, type TerrainModifications } from '../worldgen.js';
 
 // three-mesh-bvh accelerates Three.js raycasts over voxel chunk meshes. The server's
 // authoritative block targeting remains a voxel DDA, so client raycasts cannot desync edits.
@@ -55,7 +55,7 @@ type PlayerView = {
   slots?: number[]; counts?: number[]; selected?: number; hunger?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl' | 'penguin' | 'seal' | 'reindeer'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type AnimalDeathView = { eventId: number; animalId: number; kind: AnimalView['kind']; x: number; y: number; z: number; yaw: number; time: number };
 type CriticalHitView = { eventId: number; x: number; y: number; z: number; time: number };
 type FallingSandView = { x: number; y: number; z: number; progress: number; block?: number };
@@ -153,6 +153,8 @@ const BLOCK_COLORS: Record<number, Color> = {
   168: [0.88, 0.85, 0.80], 169: [0.67, 0.37, 0.23], 170: [0.56, 0.82, 0.94],
   171: [0.76, 0.80, 0.82], 172: [0.72, 0.63, 0.42], 173: [0.32, 0.61, 0.24],
   177: [0.31, 0.36, 0.22], 178: [0.34, 0.38, 0.43], 182: [0.30, 0.44, 0.22], 179: [0.47, 0.28, 0.15], 180: [0.79, 0.72, 0.58], 181: [0.24, 0.32, 0.70],
+  183: [0.42, 0.58, 0.49], 184: [0.65, 0.82, 0.93], 185: [0.88, 0.94, 0.98],
+  186: [0.87, 0.52, 0.24], 187: [0.52, 0.44, 0.35], 194: [0.82, 0.89, 0.94],
 };
 
 const FACE_NORMALS: Point[] = [
@@ -182,7 +184,7 @@ function facePoints(x: number, y: number, z: number, face: number): Point[] {
 }
 
 const ATLAS_COLUMNS = 8;
-const ATLAS_ROWS = 23;
+const ATLAS_ROWS = 25;
 const ATLAS_TILE_SIZE = 64;
 const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_TILE_SIZE;
 const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_TILE_SIZE;
@@ -496,6 +498,28 @@ function createCrackTexture(): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false; texture.needsUpdate = true;
+  return texture;
+}
+
+function createSnowflakeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 24; canvas.height = 24;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D is unavailable for snowflakes.');
+  ctx.clearRect(0, 0, 24, 24);
+  ctx.translate(12, 12);
+  ctx.strokeStyle = '#f4fbff'; ctx.fillStyle = '#ffffff'; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
+  for (let arm = 0; arm < 6; arm++) {
+    ctx.save(); ctx.rotate(arm * Math.PI / 3);
+    ctx.beginPath(); ctx.moveTo(0, -1); ctx.lineTo(0, -10); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(-3, -8); ctx.moveTo(0, -6); ctx.lineTo(3, -8); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.beginPath(); ctx.arc(0, 0, 1.7, 0, Math.PI * 2); ctx.fill();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearFilter;
   texture.generateMipmaps = false; texture.needsUpdate = true;
   return texture;
 }
@@ -821,10 +845,15 @@ function playerTint(id: string): number {
 
 function createAvatar(id: string): Avatar {
   const root = new THREE.Group();
-  const shirt = new THREE.MeshStandardMaterial({ color: playerTint(id), roughness: 0.82, metalness: 0.0 });
-  const skin = new THREE.MeshStandardMaterial({ color: 0xc99a70, roughness: 0.74, metalness: 0.0 });
-  const pants = new THREE.MeshStandardMaterial({ color: 0x303d55, roughness: 0.9, metalness: 0.0 });
-  const materials: THREE.Material[] = [shirt, skin, pants];
+  // The temporary Jack skin is the only selectable skin. Apply it consistently to every avatar.
+  const shirt = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.82, metalness: 0.0 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xb77f59, roughness: 0.74, metalness: 0.0 });
+  const pants = new THREE.MeshStandardMaterial({ color: 0x142544, roughness: 0.9, metalness: 0.0 });
+  const hair = new THREE.MeshStandardMaterial({ color: 0x101013, roughness: 0.92, metalness: 0.0 });
+  const beard = new THREE.MeshStandardMaterial({ color: 0x593722, roughness: 0.94, metalness: 0.0 });
+  const boots = new THREE.MeshStandardMaterial({ color: 0x34383f, roughness: 0.95, metalness: 0.0 });
+  const eyes = new THREE.MeshStandardMaterial({ color: 0x2b1f17, roughness: 0.8, metalness: 0.0 });
+  const materials: THREE.Material[] = [shirt, skin, pants, hair, beard, boots, eyes];
   const geometries: THREE.BufferGeometry[] = [];
   const addPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
     const mesh = new THREE.Mesh(geometry, material);
@@ -837,10 +866,25 @@ function createAvatar(id: string): Avatar {
   };
   addPart(new THREE.BoxGeometry(0.48, 0.78, 0.30), shirt, 0, 1.03, 0);
   const head = addPart(new THREE.BoxGeometry(0.40, 0.40, 0.40), skin, 0, 1.64, 0);
+  const addHeadPart = (geometry: THREE.BoxGeometry, material: THREE.Material, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(geometry, material); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true;
+    head.add(mesh); geometries.push(geometry); return mesh;
+  };
+  // Black voxel hair, side locks and brown beard are child meshes so they follow head look animation.
+  addHeadPart(new THREE.BoxGeometry(0.42, 0.12, 0.42), hair, 0, 0.155, 0.005);
+  addHeadPart(new THREE.BoxGeometry(0.34, 0.075, 0.055), hair, 0, 0.105, -0.191);
+  addHeadPart(new THREE.BoxGeometry(0.075, 0.16, 0.30), hair, -0.174, 0.015, 0.005);
+  addHeadPart(new THREE.BoxGeometry(0.075, 0.16, 0.30), hair, 0.174, 0.015, 0.005);
+  addHeadPart(new THREE.BoxGeometry(0.255, 0.105, 0.045), beard, 0, -0.112, -0.205);
+  addHeadPart(new THREE.BoxGeometry(0.17, 0.055, 0.06), beard, 0, -0.171, -0.178);
+  addHeadPart(new THREE.BoxGeometry(0.045, 0.045, 0.022), eyes, -0.085, 0.022, -0.207);
+  addHeadPart(new THREE.BoxGeometry(0.045, 0.045, 0.022), eyes, 0.085, 0.022, -0.207);
   const leftArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, -0.325, 1.04, 0);
   const rightArm = addPart(new THREE.BoxGeometry(0.17, 0.62, 0.20), shirt, 0.325, 1.04, 0);
   const leftLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, -0.135, 0.31, 0);
   const rightLeg = addPart(new THREE.BoxGeometry(0.19, 0.58, 0.22), pants, 0.135, 0.31, 0);
+  addPart(new THREE.BoxGeometry(0.205, 0.14, 0.285), boots, -0.135, 0.075, -0.035);
+  addPart(new THREE.BoxGeometry(0.205, 0.14, 0.285), boots, 0.135, 0.075, -0.035);
   const heldRoot = new THREE.Group();
   heldRoot.position.set(0.39, 0.83, -0.17);
   heldRoot.rotation.set(0.15, 0.18, -0.2);
@@ -853,12 +897,12 @@ function createAvatar(id: string): Avatar {
   nameContext.fillStyle = '#ffffff'; nameContext.strokeStyle = 'rgba(0,0,0,.85)'; nameContext.lineWidth = 4;
   nameContext.strokeText(id.slice(0, 20), 256, 49, 460); nameContext.fillText(id.slice(0, 20), 256, 49, 460);
   const nameTexture = new THREE.CanvasTexture(nameCanvas); nameTexture.colorSpace = THREE.SRGBColorSpace;
-  const nameMaterial = new THREE.SpriteMaterial({ map: nameTexture, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: true });
-  const nameSprite = new THREE.Sprite(nameMaterial); nameSprite.position.set(0, 2.35, 0); nameSprite.scale.set(1.55, 0.30, 1); root.add(nameSprite);
+  const nameMaterial = new THREE.SpriteMaterial({ map: nameTexture, color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: true, toneMapped: false });
+  const nameSprite = new THREE.Sprite(nameMaterial); nameSprite.position.set(0, 2.35, 0); nameSprite.scale.set(1.55, 0.30, 1); nameSprite.renderOrder = 999; root.add(nameSprite);
   materials.push(nameMaterial);
   return {
     root, materials, geometries, leftArm, rightArm, leftLeg, rightLeg, head, nameSprite, nameTexture, nameText: id, punchTimer: 0, lastAttackCooldown: 0, walkPhase: 0,
-    baseColors: [shirt.color.getHex(), skin.color.getHex(), pants.color.getHex()],
+    baseColors: [shirt.color.getHex(), skin.color.getHex(), pants.color.getHex(), hair.color.getHex(), beard.color.getHex(), boots.color.getHex(), eyes.color.getHex(), 0xffffff],
     lastTarget: new THREE.Vector3(), visualOffset: new THREE.Vector3(), hasTarget: false, lastNotice: '',
     heldRoot, heldObject: null, heldItemId: 0,
     deathStartedAt: -1, deathWasDead: false, deathSequenceActive: false, deathEffectSpawned: false,
@@ -1434,9 +1478,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   // A compact, articulated voxel hand anchored in the lower-right of the view.
   // The cuff separates the sleeve from the skin and small fingers make the silhouette readable.
   const handRoot = new THREE.Group();
-  const sleeveMaterial = new THREE.MeshStandardMaterial({ color: 0x3b76a7, roughness: 0.82, metalness: 0.0 });
-  const skinMaterial = new THREE.MeshStandardMaterial({ color: 0xc9946a, roughness: 0.73, metalness: 0.0 });
-  const cuffMaterial = new THREE.MeshStandardMaterial({ color: 0x284f70, roughness: 0.78, metalness: 0.0 });
+  const sleeveMaterial = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.82, metalness: 0.0 });
+  const skinMaterial = new THREE.MeshStandardMaterial({ color: 0xb77f59, roughness: 0.73, metalness: 0.0 });
+  const cuffMaterial = new THREE.MeshStandardMaterial({ color: 0x202024, roughness: 0.78, metalness: 0.0 });
   const handMaterials: THREE.Material[] = [sleeveMaterial, skinMaterial, cuffMaterial];
   const handBaseColors = handMaterials.map((material) => (material as THREE.MeshStandardMaterial).color.getHex());
   const handGeometries: THREE.BufferGeometry[] = [];
@@ -1465,6 +1509,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const hemisphere = new THREE.HemisphereLight(0xc8e5ff, 0x53412d, 1.25);
   scene.add(hemisphere);
+  const giBounceLight = new THREE.HemisphereLight(0xa7d5ff, 0x7a5a3c, 0);
+  giBounceLight.name = 'Moddcraft Hybrid GI Bounce Fill';
+  giBounceLight.position.set(0, 10, 0);
+  scene.add(giBounceLight);
   // Dynamic spherical-harmonic irradiance gives PBR materials a broad diffuse environment
   // response. The scene HDR environment supplies specular IBL; this probe approximates sky/ground
   // bounce lighting without pretending to be a path tracer or requiring a server-side bake.
@@ -1503,8 +1551,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     globalIrradianceProbe.intensity = manualGlobalIlluminationEnabled
       ? [0.32, 0.44, 0.58, 0.72, 0.82][activeQualityTier] * (raining ? 0.90 : 1.0)
       : 0;
-    // The indirect diffuse fill is intentionally visible when the checkbox is toggled.
-    hemisphere.intensity = manualGlobalIlluminationEnabled ? 1.48 : 1.08;
+    // A dedicated bounce light stays independent from the daylight hemisphere below;
+    // the GI checkbox therefore changes the visible fill instead of being overwritten later.
+    giBounceLight.intensity = manualGlobalIlluminationEnabled
+      ? [0.10, 0.14, 0.19, 0.25, 0.31][activeQualityTier] * (0.45 + daylight * 0.55) * (raining ? 0.78 : 1.0)
+      : 0;
   };
   const sun = new THREE.DirectionalLight(0xfff0d2, 1.6);
   sun.position.set(0, 34, -26);
@@ -1842,7 +1893,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       '#include <begin_vertex>',
       `#include <begin_vertex>
         float foliageAtlasCol = floor(uv.x * 8.0);
-        float foliageAtlasRow = floor((1.0 - uv.y) * 22.0);
+        float foliageAtlasRow = floor((1.0 - uv.y) * 25.0);
         float foliageAtlasTile = foliageAtlasRow * 8.0 + foliageAtlasCol;
         float foliageMask = 0.0;
         if (abs(foliageAtlasTile - 5.0) < 0.5 || abs(foliageAtlasTile - 19.0) < 0.5 ||
@@ -1854,13 +1905,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
             abs(foliageAtlasTile - 95.0) < 0.5 || abs(foliageAtlasTile - 150.0) < 0.5 ||
             abs(foliageAtlasTile - 151.0) < 0.5 || abs(foliageAtlasTile - 162.0) < 0.5 ||
             abs(foliageAtlasTile - 163.0) < 0.5 || abs(foliageAtlasTile - 164.0) < 0.5 ||
-            abs(foliageAtlasTile - 165.0) < 0.5) foliageMask = 1.0;
+            abs(foliageAtlasTile - 165.0) < 0.5 || abs(foliageAtlasTile - 183.0) < 0.5) foliageMask = 1.0;
         float foliageWave = uModdcraftFoliageWind + position.x * 0.19 + position.z * 0.17;
         transformed.x += sin(foliageWave) * 0.028 * foliageMask;
         transformed.z += cos(foliageWave * 0.87) * 0.021 * foliageMask;`
     );
   };
-  blockMaterial.customProgramCacheKey = () => 'moddcraft-pbr-foliage-wind-v1';
+  blockMaterial.customProgramCacheKey = () => 'moddcraft-pbr-foliage-wind-v2-atlas25';
   let currentSurfaceWetness = false;
   function updateWeatherSurfaceResponse(wet: boolean): void {
     if (currentSurfaceWetness === wet) return;
@@ -1951,6 +2002,45 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const rainMaterial = new THREE.PointsMaterial({ map: rainDropletTexture, color: 0xd9efff, size: 0.26, sizeAttenuation: true, transparent: true, opacity: 0.56, alphaTest: 0.04, depthWrite: false });
   const rainDrops = new THREE.Points(rainGeometry, rainMaterial);
   rainDrops.frustumCulled = false; rainDrops.visible = false; rainDrops.renderOrder = 5; scene.add(rainDrops);
+  // Low-cost snow volume (single draw call) that follows the camera and is enabled in cold biomes.
+  const SNOW_COUNT = window.matchMedia?.('(pointer: coarse)').matches ? 420 : 1050;
+  const snowPositions = new Float32Array(SNOW_COUNT * 3);
+  const snowGeometry = new THREE.BufferGeometry();
+  snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+  const snowflakeTexture = createSnowflakeTexture();
+  const snowMaterial = new THREE.PointsMaterial({ map: snowflakeTexture, color: 0xeaf7ff, size: 0.19, sizeAttenuation: true, transparent: true, opacity: 0.82, alphaTest: 0.04, depthWrite: false });
+  const snowFlakes = new THREE.Points(snowGeometry, snowMaterial);
+  snowFlakes.frustumCulled = false; snowFlakes.visible = false; snowFlakes.renderOrder = 5; scene.add(snowFlakes);
+  const snowOffsetX = new Float32Array(SNOW_COUNT), snowOffsetZ = new Float32Array(SNOW_COUNT);
+  const snowSpeed = new Float32Array(SNOW_COUNT), snowPhase = new Float32Array(SNOW_COUNT);
+  let snowOffsetSeed = Number.NaN;
+  let snowClock = 0;
+  function prepareSnowOffsets(worldSeed: number): void {
+    const seed = worldSeed >>> 0;
+    if (snowOffsetSeed === seed) return;
+    const seedPhase = (seed % 65521) * 0.00017;
+    const goldenAngle = 2.399963229728653;
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      const radius = Math.sqrt((i + 0.5) / SNOW_COUNT) * 18;
+      const angle = i * goldenAngle + seedPhase * 6.283185307179586;
+      snowOffsetX[i] = Math.cos(angle) * radius;
+      snowOffsetZ[i] = Math.sin(angle) * radius;
+      snowSpeed[i] = 0.75 + ((Math.imul(i + 1, 2654435761) >>> 0) % 1000) / 1800;
+      snowPhase[i] = ((Math.imul(i + 7, 2246822519) >>> 0) % 10000) / 10000 * 16;
+    }
+    snowOffsetSeed = seed;
+  }
+  function updateSnowParticles(dt: number, worldSeed: number): void {
+    prepareSnowOffsets(worldSeed); snowClock += dt;
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      const offset = i * 3;
+      const fall = (snowClock * snowSpeed[i] + snowPhase[i]) % 16;
+      snowPositions[offset] = camera.position.x + snowOffsetX[i] + Math.sin(snowClock * 0.38 + snowPhase[i]) * 0.42;
+      snowPositions[offset + 1] = camera.position.y + 12 - fall;
+      snowPositions[offset + 2] = camera.position.z + snowOffsetZ[i] + Math.cos(snowClock * 0.31 + snowPhase[i]) * 0.42;
+    }
+    (snowGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+  }
   const rainCycleIndex = new Int32Array(RAIN_COUNT); rainCycleIndex.fill(-1);
   const rainImpact = new Uint8Array(RAIN_COUNT);
   const rainLastY = new Float32Array(RAIN_COUNT); rainLastY.fill(Number.NaN);
@@ -2469,7 +2559,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   let lastLocalHurtTicks = 0;
   let cameraShakeUntil = 0;
   let previousSelfDead = false;
+  let lastWeatherBiomeCellKey = '';
+  let lastWeatherBiome: TerrainBiome = 'plains';
   let lastThirdPerson = false;
+  let thirdPersonBodyYaw = 0;
+  let thirdPersonBodyYawReady = false;
 
   function resize() {
     const width = Math.max(1, Math.floor(canvas.clientWidth || window.innerWidth));
@@ -3281,7 +3375,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     return texture;
   }
 
-  const solidDropBlockIds = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17, 18, 21, 40, 41, 42, 43, 44, 45, 46, 47, 50, 51, 52, 53, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71, 75, 76, 77, 78, 168, 169, 170]);
+  const solidDropBlockIds = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17, 18, 21, 40, 41, 42, 43, 44, 45, 46, 47, 50, 51, 52, 53, 56, 57, 58, 59, 60, 61, 62, 63, 68, 69, 70, 71, 75, 76, 77, 78, 168, 169, 170, 183, 184, 185, 186, 187, 194]);
   function makeDropObject(itemId: number): THREE.Group {
     const root = new THREE.Group();
     const map = manualTexturesEnabled ? textureForDrop(itemId) : flatTextureForDrop(itemId);
@@ -3299,12 +3393,24 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     };
     if (solidDropBlockIds.has(itemId)) {
       add(new THREE.BoxGeometry(0.28, 0.28, 0.28), iconMaterial);
-    } else if (itemId === 14 || itemId === 15 || itemId === 171) {
+    } else if (itemId === 14 || itemId === 15 || itemId === IRON_PICKAXE_ITEM || itemId === COPPER_PICKAXE_ITEM) {
       add(new THREE.CylinderGeometry(0.018, 0.024, 0.27, 5), brownMaterial, 0, 0, 0, 0.12, 0, -0.25);
-      const pickHead = itemId === 171 ? new THREE.MeshLambertMaterial({ color: 0xd5dce0 }) : darkMaterial;
-      if (itemId === 171) materials.push(pickHead);
+      const pickHead = itemId === IRON_PICKAXE_ITEM ? new THREE.MeshLambertMaterial({ color: 0xd5dce0 }) : itemId === COPPER_PICKAXE_ITEM ? new THREE.MeshLambertMaterial({ color: 0xc77e52 }) : darkMaterial;
+      if (itemId === IRON_PICKAXE_ITEM || itemId === COPPER_PICKAXE_ITEM) materials.push(pickHead);
       add(new THREE.BoxGeometry(0.24, 0.06, 0.075), pickHead, 0.035, 0.095, 0, 0, 0, -0.3);
       add(new THREE.BoxGeometry(0.065, 0.11, 0.075), pickHead, 0.12, 0.05, 0, 0, 0, -0.3);
+    } else if (itemId === COPPER_AXE_ITEM || itemId === SNOW_SHOVEL_ITEM) {
+      const toolMetal = new THREE.MeshLambertMaterial({ color: itemId === COPPER_AXE_ITEM ? 0xc77e52 : 0xb8c7d2 }); materials.push(toolMetal);
+      add(new THREE.CylinderGeometry(0.018, 0.024, 0.29, 5), brownMaterial, 0, 0, 0, 0.08, 0, -0.2);
+      if (itemId === COPPER_AXE_ITEM) add(new THREE.BoxGeometry(0.15, 0.22, 0.065), toolMetal, 0.09, 0.085, 0, 0, 0, -0.28);
+      else add(new THREE.BoxGeometry(0.15, 0.19, 0.05), toolMetal, 0.08, 0.13, 0, 0, 0, -0.22);
+    } else if (itemId === FISHING_ROD_ITEM) {
+      add(new THREE.CylinderGeometry(0.012, 0.018, 0.34, 5), brownMaterial, 0, 0, 0, 0, 0, -0.24);
+      add(new THREE.BoxGeometry(0.02, 0.02, 0.19), darkMaterial, 0.045, 0.12, -0.08, 0, 0, -0.5);
+    } else if (itemId === 191 || itemId === SEAL_PELT_ITEM || itemId === REINDEER_ANTLER_ITEM || itemId === PENGUIN_FEATHER_ITEM || itemId === SNOWBALL_ITEM || itemId === 192 || itemId === 193) {
+      const gemColor = itemId === 191 ? 0x9d315d : itemId === SEAL_PELT_ITEM ? 0x777c83 : itemId === REINDEER_ANTLER_ITEM ? 0x9b7046 : itemId === SNOWBALL_ITEM ? 0xf6fbff : 0xe6eef4;
+      const gemMaterial = new THREE.MeshLambertMaterial({ color: gemColor }); materials.push(gemMaterial);
+      add(itemId === SNOWBALL_ITEM ? new THREE.IcosahedronGeometry(0.12, 1) : new THREE.DodecahedronGeometry(0.13, 0), gemMaterial, 0, 0, 0, 0.2, 0.35, 0.15);
     } else if (itemId === 172) {
       const hornMaterial = new THREE.MeshLambertMaterial({ color: 0xc8b184 });
       const hornTipMaterial = new THREE.MeshLambertMaterial({ color: 0xe4d6b7 });
@@ -3530,6 +3636,39 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       addPart(0.12, 0.19, 0.36, 0xd6c18f, 0.23, 0.48, 0.08);
       addPart(0.08, 0.20, 0.07, 0xd17d28, -0.10, 0.14, -0.07);
       addPart(0.08, 0.20, 0.07, 0xd17d28, 0.10, 0.14, 0.18);
+    } else if (kind === 'penguin') {
+      addPart(0.42, 0.60, 0.39, 0x20252c, 0, 0.54, 0.02);
+      addPart(0.29, 0.40, 0.055, 0xf3f2ec, 0, 0.47, -0.205);
+      addPart(0.29, 0.30, 0.29, 0x20252c, 0, 0.89, -0.12);
+      addPart(0.18, 0.085, 0.14, 0xe89a38, 0, 0.81, -0.31);
+      addPart(0.045, 0.05, 0.025, 0xf9f3d9, -0.075, 0.91, -0.266);
+      addPart(0.045, 0.05, 0.025, 0xf9f3d9, 0.075, 0.91, -0.266);
+      addPart(0.12, 0.23, 0.33, 0x333a44, -0.25, 0.53, 0.05);
+      addPart(0.12, 0.23, 0.33, 0x333a44, 0.25, 0.53, 0.05);
+      addPart(0.13, 0.07, 0.20, 0xe89a38, -0.10, 0.17, -0.02);
+      addPart(0.13, 0.07, 0.20, 0xe89a38, 0.10, 0.17, -0.02);
+    } else if (kind === 'seal') {
+      addPart(0.64, 0.34, 0.94, 0x727b83, 0, 0.37, 0.02);
+      addPart(0.37, 0.32, 0.36, 0x899198, 0, 0.53, -0.53);
+      addPart(0.22, 0.12, 0.15, 0x575f66, 0, 0.43, -0.76);
+      addPart(0.045, 0.045, 0.035, 0x1a1c1e, -0.08, 0.60, -0.68);
+      addPart(0.045, 0.045, 0.035, 0x1a1c1e, 0.08, 0.60, -0.68);
+      addPart(0.22, 0.08, 0.33, 0x68717a, -0.28, 0.25, 0.12);
+      addPart(0.22, 0.08, 0.33, 0x68717a, 0.28, 0.25, 0.12);
+      addPart(0.24, 0.08, 0.28, 0x646c73, -0.13, 0.23, 0.49);
+      addPart(0.24, 0.08, 0.28, 0x646c73, 0.13, 0.23, 0.49);
+    } else if (kind === 'reindeer') {
+      addPart(0.52, 0.68, 0.86, 0x8b5c35, 0, 0.83, 0.04);
+      addPart(0.24, 0.54, 0.24, 0x976741, 0, 1.25, -0.46);
+      addPart(0.29, 0.30, 0.29, 0x95623a, 0, 1.57, -0.53);
+      addPart(0.18, 0.12, 0.13, 0x5a3927, 0, 1.44, -0.73);
+      addPart(0.055, 0.42, 0.055, 0x9a754c, -0.14, 1.93, -0.50);
+      addPart(0.055, 0.42, 0.055, 0x9a754c, 0.14, 1.93, -0.50);
+      addPart(0.20, 0.055, 0.055, 0x9a754c, -0.21, 2.10, -0.50);
+      addPart(0.20, 0.055, 0.055, 0x9a754c, 0.21, 2.10, -0.50);
+      addPart(0.05, 0.07, 0.035, 0x241a14, -0.09, 1.61, -0.69);
+      addPart(0.05, 0.07, 0.035, 0x241a14, 0.09, 1.61, -0.69);
+      legsFor(0x684528, 0.48, 0.10, -0.30, 0.34);
     } else if (kind === 'bear') {
       addPart(0.92, 0.95, 1.10, 0x62452f, 0, 0.92, 0.03);
       addPart(0.56, 0.56, 0.55, 0x76553a, 0, 1.45, -0.50);
@@ -3743,7 +3882,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
-  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number, now: number, showLocal = false) {
+  function syncAvatars(players: Record<string, PlayerView>, localPlayerId: string, dt: number, now: number, showLocal = false, localBodyYaw = Number.NaN, localCameraYaw = Number.NaN) {
     for (const [id, avatar] of avatars) {
       if (id in players && (id !== localPlayerId || showLocal) && !(id === localPlayerId && players[id]?.dead)) continue;
       scene.remove(avatar.root);
@@ -3782,6 +3921,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       if (cooldownNow > avatar.lastAttackCooldown + 2) avatar.punchTimer = 0.24;
       avatar.lastAttackCooldown = cooldownNow; avatar.punchTimer = Math.max(0, avatar.punchTimer - dt);
       avatar.head.rotation.x = Math.max(-0.72, Math.min(0.72, -(p.pitch || 0) * 0.62));
+      let bodyYaw = p.yaw;
+      if (id === localPlayerId && showLocal && Number.isFinite(localBodyYaw) && Number.isFinite(localCameraYaw)) {
+        bodyYaw = localBodyYaw;
+        const relativeYaw = Math.atan2(Math.sin(localCameraYaw - localBodyYaw), Math.cos(localCameraYaw - localBodyYaw));
+        avatar.head.rotation.y = Math.max(-0.92, Math.min(0.92, -relativeYaw));
+      } else {
+        avatar.head.rotation.y = 0;
+      }
       avatar.root.rotation.x = 0;
       avatar.root.rotation.z = 0;
       avatar.lastTarget.copy(target);
@@ -3791,7 +3938,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       const hurt = (p.hurtTicks || 0) > 0;
       for (let i = 0; i < avatar.materials.length; i++) (avatar.materials[i] as THREE.MeshStandardMaterial).color.setHex(hurt ? 0xff2828 : avatar.baseColors[i]);
       // Keep the shortest angular path, but do not add a second exponential rotation delay.
-      const desiredYaw = -p.yaw;
+      const desiredYaw = -bodyYaw;
       const yawDelta = Math.atan2(Math.sin(desiredYaw - avatar.root.rotation.y), Math.cos(desiredYaw - avatar.root.rotation.y));
       avatar.root.rotation.y += yawDelta;
       const movement = p.move ? Math.min(1, Math.hypot(p.move[0], p.move[1])) : 0;
@@ -4026,7 +4173,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         environment: { daylight, raining, storm: raining && weatherRoll > 0.982, tick: state.time },
         entities: {
           players: Object.entries(state.players).map(([id, player]) => ({
-            id, x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
+            id, name: player.name || id, x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
             vx: player.vx, vy: player.vy, vz: player.vz, health: player.health,
             hunger: (player as PlayerView & { hunger?: number }).hunger,
             dead: !!player.dead, hurtTicks: player.hurtTicks || 0, isLocal: id === localPlayerId,
@@ -4065,7 +4212,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       hasVoxolithEntities = true;
       setVoxolithEntities({
       players: Object.entries(state.players).map(([id, player]) => ({
-        id, x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
+        id, name: player.name || id, x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
         vx: player.vx, vy: player.vy, vz: player.vz, health: player.health,
         hunger: player.hunger, dead: !!player.dead, hurtTicks: player.hurtTicks || 0,
         isLocal: id === localPlayerId,
@@ -4153,6 +4300,21 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       camera.translateY(Math.cos(now * 0.103) * shake * 0.72);
     }
     const thirdPerson = !!localLook?.thirdPerson;
+    if (thirdPerson && !self.dead) {
+      if (!lastThirdPerson || !thirdPersonBodyYawReady) {
+        thirdPersonBodyYaw = self.yaw;
+        thirdPersonBodyYawReady = true;
+      }
+      const relativeYaw = Math.atan2(Math.sin(yaw - thirdPersonBodyYaw), Math.cos(yaw - thirdPersonBodyYaw));
+      if (Math.abs(relativeYaw) > 0.92) {
+        const desiredBodyYaw = yaw - Math.sign(relativeYaw) * 0.78;
+        const delta = Math.atan2(Math.sin(desiredBodyYaw - thirdPersonBodyYaw), Math.cos(desiredBodyYaw - thirdPersonBodyYaw));
+        thirdPersonBodyYaw += delta * (1 - Math.exp(-dt * 8));
+      }
+    } else {
+      thirdPersonBodyYaw = self.yaw;
+      thirdPersonBodyYawReady = false;
+    }
     lastThirdPerson = thirdPerson;
     const deathCameraActive = !!localDeathAvatar && self.dead;
     if (deathCameraActive && localDeathAvatar) {
@@ -4207,7 +4369,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const weatherHash = (Math.imul((state.worldSeed ^ weatherCycle) | 0, 1664525) + 1013904223) >>> 0;
     const weatherRoll = weatherHash / 4294967296;
     const weatherPhase = state.time % 4800;
-    const raining = weatherRoll > 0.91 && weatherPhase >= 850 && weatherPhase <= 3850;
+    const biomeCellX = Math.floor(camera.position.x / 8);
+    const biomeCellZ = Math.floor(camera.position.z / 8);
+    const biomeCellKey = `${state.worldSeed}:${biomeCellX}:${biomeCellZ}`;
+    if (biomeCellKey !== lastWeatherBiomeCellKey) {
+      const sampleX = biomeCellX * 8 + 4, sampleZ = biomeCellZ * 8 + 4;
+      const sampleHeight = terrainHeight(state.worldSeed, sampleX, sampleZ);
+      lastWeatherBiome = terrainBiome(state.worldSeed, sampleX, sampleZ, sampleHeight);
+      lastWeatherBiomeCellKey = biomeCellKey;
+    }
+    const coldBiome = lastWeatherBiome === 'snow' || lastWeatherBiome === 'glacier' || lastWeatherBiome === 'taiga' || lastWeatherBiome === 'alpine';
+    const snowing = coldBiome && weatherRoll > 0.25 && weatherPhase >= 500 && weatherPhase <= 4300;
+    const raining = !coldBiome && weatherRoll > 0.91 && weatherPhase >= 850 && weatherPhase <= 3850;
     const storm = raining && weatherRoll > 0.982;
     foliageWindUniform.value = state.time * 0.0018 * (storm ? 1.55 : raining ? 1.18 : 1.0);
     updateWeatherSurfaceResponse(raining);
@@ -4218,6 +4391,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const horizonWarmth = Math.max(0, 1 - Math.abs(sunHeight) / 0.24);
     if (sunHeight > -0.04 && sunHeight < 0.25) skyColor.lerp(new THREE.Color(0xffa064), horizonWarmth * (1 - Math.max(0, sunHeight) * 0.5));
     if (raining) skyColor.lerp(stormSky, storm ? 0.48 : 0.26);
+    if (snowing) skyColor.lerp(new THREE.Color(0xb9d1e2), 0.14);
     if (lightning) skyColor.lerp(lightningSky, 0.76);
     // Promotion is atomic: the WebGL scene is hidden only when the WebGPU host has a current,
     // validated full-scene frame. A merely initialized device, stale frame, or partial host must
@@ -4235,7 +4409,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       horizonTarget.lerp(new THREE.Color(0x6b8298), storm ? 0.42 : 0.24);
       zenithTarget.lerp(new THREE.Color(0x4f6076), storm ? 0.46 : 0.28);
     }
-    updateGlobalIrradianceProbe(zenithTarget, horizonTarget, daylight, raining);
+    if (snowing) {
+      horizonTarget.lerp(new THREE.Color(0xd7e6ef), 0.24);
+      zenithTarget.lerp(new THREE.Color(0x839caf), 0.12);
+    }
+    updateGlobalIrradianceProbe(zenithTarget, horizonTarget, daylight, raining || snowing);
     atmosphereMaterial.uniforms.uZenithColor.value.copy(zenithTarget);
     atmosphereMaterial.uniforms.uHorizonColor.value.copy(horizonTarget);
     atmosphereMaterial.uniforms.uNightStrength.value = Math.max(0, 1 - daylight);
@@ -4245,18 +4423,24 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const atmosphereRadius = Math.max(80, camera.far * 0.94);
     if (Math.abs(atmosphereDome.scale.x - atmosphereRadius) > 0.01) atmosphereDome.scale.setScalar(atmosphereRadius);
     atmosphereDome.visible = !voxolithFullScenePrimary;
-    cloudMaterial.color.setHex(storm ? 0x64707e : raining ? 0x8b9cab : daylight < 0.2 ? 0x969eaf : 0xffffff);
-    hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : 1) + (lightning ? 1.2 : 0);
+    cloudMaterial.color.setHex(storm ? 0x64707e : raining ? 0x8b9cab : snowing ? 0xdde7ef : daylight < 0.2 ? 0x969eaf : 0xffffff);
+    hemisphere.intensity = (0.24 + 1.18 * daylight) * (raining ? (storm ? 0.48 : 0.72) : snowing ? 0.88 : 1) + (lightning ? 1.2 : 0);
     // Rotate the procedural half-float environment with the world clock and lower IBL during
     // night/storms. This is generated locally, so it works offline and leaves all original art intact.
     scene.environmentRotation.y = -phase * Math.PI * 2;
-    scene.environmentIntensity = (0.12 + 0.62 * daylight) * (raining ? (storm ? 0.54 : 0.76) : 1) + (lightning ? 0.22 : 0);
-    const shaderExposure = (0.92 + 0.16 * daylight) * (raining ? 0.96 : 1);
+    scene.environmentIntensity = (0.12 + 0.62 * daylight) * (raining ? (storm ? 0.54 : 0.76) : snowing ? 0.9 : 1) + (lightning ? 0.22 : 0);
+    const shaderExposure = (0.92 + 0.16 * daylight) * (raining ? 0.96 : snowing ? 0.99 : 1);
     renderer.toneMappingExposure = shaderExposure;
     if (threeWebGpuReady && threeWebGpuRenderer) threeWebGpuRenderer.toneMappingExposure = shaderExposure;
     sun.color.setRGB(1.0, 0.92 - horizonWarmth * 0.18, 0.80 - horizonWarmth * 0.30);
     sun.intensity = (0.04 + 1.95 * daylight) * (raining ? (storm ? 0.42 : 0.68) : 1) + (lightning ? 1.7 : 0);
     rainDrops.visible = raining && !voxolithFullScenePrimary;
+    snowFlakes.visible = snowing && !voxolithFullScenePrimary;
+    if (snowFlakes.visible) {
+      updateSnowParticles(dt, state.worldSeed);
+      snowMaterial.opacity = storm ? 0.94 : 0.82;
+      snowMaterial.size = activeQualityTier >= 3 ? 0.20 : 0.16;
+    }
     rainMaterial.opacity = storm ? 0.82 : 0.62;
     rainMaterial.size = storm ? 0.30 : 0.23;
     if (raining && !voxolithFullScenePrimary) {
@@ -4380,7 +4564,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       targetOutline.visible = false;
     } else {
       updateTargetOutline(state, self, now);
-      syncAvatars(state.players, localPlayerId, dt, now, thirdPerson);
+      syncAvatars(state.players, localPlayerId, dt, now, thirdPerson, thirdPersonBodyYaw, yaw);
       syncAnimals(state.animals || [], state.animalDeathEvents || [], camera.position.x, camera.position.z, dt);
       syncDrops(state.drops || [], now, dt);
       syncFallingSandVisuals(state.fallingSand || []);
@@ -4468,16 +4652,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         nightFactor: atmosphereNight,
         sunIntensity: atmosphereDay,
         moonIntensity: atmosphereNight * 0.7,
-        cloudCover: storm ? 0.96 : raining ? 0.78 : 0.26,
-        cloudColor: storm ? [0.38, 0.43, 0.51] : raining ? [0.56, 0.62, 0.70] : [0.82, 0.87, 0.94],
+        cloudCover: storm ? 0.96 : raining ? 0.78 : snowing ? 0.58 : 0.26,
+        cloudColor: storm ? [0.38, 0.43, 0.51] : raining ? [0.56, 0.62, 0.70] : snowing ? [0.79, 0.84, 0.89] : [0.82, 0.87, 0.94],
         cloudDrift: storm ? [0.55, 0.32] : raining ? [0.32, 0.16] : [0.10, -0.06],
         timeOfDay: voxolithTimeOfDay,
         tick: state.time,
         raining,
+        snowing,
         storm,
         thirdPerson,
         localPlayerPosition: [visualX, visualY, visualZ],
         localPlayerYaw: yaw,
+        localPlayerBodyYaw: thirdPersonBodyYaw,
         cameraForward: [voxolithCameraForward.x, voxolithCameraForward.y, voxolithCameraForward.z],
         cameraRight: [voxolithCameraRight.x, voxolithCameraRight.y, voxolithCameraRight.z],
         cameraUp: [voxolithCameraUp.x, voxolithCameraUp.y, voxolithCameraUp.z],
@@ -4503,7 +4689,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     volumeCloudUniforms.uCameraPosition.value.copy(camera.position);
     volumeCloudUniforms.uTime.value = state.time * 0.002;
     volumeCloudUniforms.uWind.value.set(state.time * (storm ? 0.00020 : 0.00011), state.time * (storm ? -0.00013 : -0.00006));
-    volumeCloudUniforms.uCoverage.value = storm ? 0.98 : raining ? 0.79 : 0.58;
+    volumeCloudUniforms.uCoverage.value = storm ? 0.98 : raining ? 0.79 : snowing ? 0.70 : 0.58;
     volumeCloudUniforms.uSteps.value = activeQualityTier >= 4 ? 18 : activeQualityTier >= 3 ? 12 : 0;
     volumeCloudUniforms.uDensity.value = activeQualityTier >= 4 ? 1.08 : 0.92;
     volumeCloudUniforms.uMaxDistance.value = camera.far * 0.82;
@@ -4511,7 +4697,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     volumeCloudUniforms.uSunDirection.value.copy(sun.position).sub(camera.position).normalize();
     volumeCloudUniforms.uSunColor.value.copy(sun.color);
     volumeCloudUniforms.uSunIntensity.value = Math.max(0, Math.min(0.9, sun.intensity * 0.34));
-    volumeCloudUniforms.uCloudTint.value.setHex(storm ? 0x697586 : raining ? 0x8c9aaa : daylight < 0.2 ? 0x9eaac3 : 0xf4f7fc);
+    volumeCloudUniforms.uCloudTint.value.setHex(storm ? 0x697586 : raining ? 0x8c9aaa : snowing ? 0xd7e3ec : daylight < 0.2 ? 0x9eaac3 : 0xf4f7fc);
     volumetricCloudDome.visible = volumetricCloudsActive;
     cloudRoot.visible = !voxolithFullScenePrimary && !volumetricCloudsActive;
     updateWaterReflectionProbe(now, voxolithFullScenePrimary);
@@ -4596,6 +4782,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     document.removeEventListener('visibilitychange', voxolithVisibilityListener);
     disposeVoxolithBridge();
     scene.remove(rainDrops); rainGeometry.dispose(); rainMaterial.dispose(); rainDropletTexture.dispose();
+    scene.remove(snowFlakes); snowGeometry.dispose(); snowMaterial.dispose(); snowflakeTexture.dispose();
     scene.remove(breakPoints); breakGeometry.dispose(); breakMaterial.dispose(); breakParticles.length = 0; seenBreakEvents.clear();
     scene.remove(crackMesh); crackMesh.geometry.dispose(); crackMaterial.dispose(); crackTexture.dispose();
     sunDisc.geometry.dispose();
@@ -4679,7 +4866,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     if (typeof settings.postProcessing === 'boolean' && settings.postProcessing !== manualPostProcessingEnabled) manualPostProcessingEnabled = settings.postProcessing;
     if (typeof settings.globalIllumination === 'boolean') {
       manualGlobalIlluminationEnabled = settings.globalIllumination;
-      if (!manualGlobalIlluminationEnabled) globalIrradianceProbe.intensity = 0;
+      if (!manualGlobalIlluminationEnabled) {
+        globalIrradianceProbe.intensity = 0;
+        giBounceLight.intensity = 0;
+      }
     }
     if (typeof settings.volumetricClouds === 'boolean') manualVolumetricCloudsEnabled = settings.volumetricClouds;
     syncAdvancedGraphicsPipeline();

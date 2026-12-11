@@ -2,7 +2,7 @@ import { itemInfo } from './items.js';
 import { itemIconDataUrl } from './textures.js';
 
 type PlayerView = {
-  x: number; y: number; z: number; health: number; hunger: number; xp: number;
+  x: number; y: number; z: number; health: number; hunger: number; thirst: number; xp: number;
   slots: number[]; counts: number[]; selected: number; craftSlots: number[]; craftCounts: number[]; craftingTableOpen?: boolean; air?: number;
   notice: string; noticeUntil: number; mineProgress: number; dead?: boolean;
 };
@@ -97,6 +97,8 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
   const hungerIcons = document.getElementById('hunger-icons') as HTMLDivElement;
   const healthValue = document.getElementById('health-value') as HTMLSpanElement;
   const hungerValue = document.getElementById('hunger-value') as HTMLSpanElement;
+  const thirstValue = document.getElementById('thirst-value') as HTMLSpanElement;
+  const thirstFill = document.getElementById('thirst-fill') as HTMLDivElement;
   const status = document.getElementById('status') as HTMLDivElement;
   const message = document.getElementById('message') as HTMLDivElement;
   const miningProgress = document.getElementById('mining-progress') as HTMLDivElement;
@@ -392,6 +394,10 @@ export function createUI(onSelect: (slot: number) => void, onCraft: (recipe: num
       hungerPoints[i].className = `survival-icon food ${points >= 2 ? 'full' : points === 1 ? 'half' : 'empty'}`;
     }
     healthValue.textContent = `${p.health}/20`; hungerValue.textContent = `${p.hunger}/20`;
+    const thirst = Math.max(0, Math.min(20, Math.floor(Number(p.thirst ?? 20))));
+    thirstValue.textContent = `${thirst}/20`;
+    thirstFill.style.width = `${thirst * 5}%`;
+    thirstFill.style.filter = thirst <= 4 ? 'saturate(.7) brightness(.82)' : 'none';
     const air = Math.max(0, Math.min(300, Math.floor(p.air ?? 300)));
     airHud.classList.toggle('hidden', air >= 300);
     const fullBubbles = Math.ceil(air / 30);

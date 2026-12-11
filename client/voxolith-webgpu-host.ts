@@ -1076,6 +1076,73 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     for (const corner of TRIANGLE_CORNERS) pushVertex(values, points[corner], uv, tint);
   }
 
+  // Small billboard pixel font for player names in the standalone Voxolith path. It uses the
+  // same solid-color vertex route as the voxel avatars, so labels remain readable without a
+  // second font texture or another GPU resource. Names are clipped to 14 characters for cost.
+  const NAME_GLYPHS: Record<string, readonly string[]> = {
+    A:['01110','10001','10001','11111','10001','10001','10001'], B:['11110','10001','10001','11110','10001','10001','11110'],
+    C:['01111','10000','10000','10000','10000','10000','01111'], D:['11110','10001','10001','10001','10001','10001','11110'],
+    E:['11111','10000','10000','11110','10000','10000','11111'], F:['11111','10000','10000','11110','10000','10000','10000'],
+    G:['01111','10000','10000','10111','10001','10001','01111'], H:['10001','10001','10001','11111','10001','10001','10001'],
+    I:['11111','00100','00100','00100','00100','00100','11111'], J:['00111','00010','00010','00010','10010','10010','01100'],
+    K:['10001','10010','10100','11000','10100','10010','10001'], L:['10000','10000','10000','10000','10000','10000','11111'],
+    M:['10001','11011','10101','10101','10001','10001','10001'], N:['10001','11001','10101','10011','10001','10001','10001'],
+    O:['01110','10001','10001','10001','10001','10001','01110'], P:['11110','10001','10001','11110','10000','10000','10000'],
+    Q:['01110','10001','10001','10001','10101','10010','01101'], R:['11110','10001','10001','11110','10100','10010','10001'],
+    S:['01111','10000','10000','01110','00001','00001','11110'], T:['11111','00100','00100','00100','00100','00100','00100'],
+    U:['10001','10001','10001','10001','10001','10001','01110'], V:['10001','10001','10001','10001','10001','01010','00100'],
+    W:['10001','10001','10001','10101','10101','10101','01010'], X:['10001','10001','01010','00100','01010','10001','10001'],
+    Y:['10001','10001','01010','00100','00100','00100','00100'], Z:['11111','00001','00010','00100','01000','10000','11111'],
+    '0':['01110','10001','10011','10101','11001','10001','01110'], '1':['00100','01100','00100','00100','00100','00100','01110'],
+    '2':['01110','10001','00001','00010','00100','01000','11111'], '3':['11110','00001','00001','01110','00001','00001','11110'],
+    '4':['00010','00110','01010','10010','11111','00010','00010'], '5':['11111','10000','10000','11110','00001','00001','11110'],
+    '6':['01110','10000','10000','11110','10001','10001','01110'], '7':['11111','00001','00010','00100','01000','01000','01000'],
+    '8':['01110','10001','10001','01110','10001','10001','01110'], '9':['01110','10001','10001','01111','00001','00001','01110'],
+    '-':['00000','00000','00000','11111','00000','00000','00000'], '_':['00000','00000','00000','00000','00000','00000','11111'],
+    '.':['00000','00000','00000','00000','00000','00110','00110'], ' ':['00000','00000','00000','00000','00000','00000','00000'],
+  };
+  function appendPlayerName(values: number[], nameValue: string, x: number, y: number, z: number,
+    right: readonly number[], up: readonly number[], forward: readonly number[]): void {
+    const text = (nameValue || 'PLAYER').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase().replace(/[^A-Z0-9 _.\-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 14);
+    if (!text) return;
+    const pitch = 0.018;
+    const pixel = 0.014;
+    const totalWidth = text.length * 6 * pitch - pitch;
+    const topY = y + 2.31;
+    const left = -totalWidth * 0.5;
+    // Add a tiny dark offset behind the white pixels for contrast against snow and bright sky.
+    const drawPass = (tint: readonly number[], dx: number, dy: number, towardCamera: number) => {
+      for (let ci = 0; ci < text.length; ci++) {
+        const glyph = NAME_GLYPHS[text[ci]] || NAME_GLYPHS[' '];
+        for (let row = 0; row < 7; row++) {
+          const bits = glyph[row];
+          let col = 0;
+          while (col < 5) {
+            while (col < 5 && bits[col] !== '1') col++;
+            const start = col;
+            while (col < 5 && bits[col] === '1') col++;
+            if (start === col) continue;
+            const x0 = left + ci * 6 * pitch + start * pitch + dx;
+            const x1 = left + ci * 6 * pitch + col * pitch - pitch * 0.08 + dx;
+            const y1 = -row * pitch - dy;
+            const y0 = y1 + pixel;
+            const at = (sx: number, sy: number) => [
+              x + right[0] * sx + up[0] * sy - forward[0] * towardCamera,
+              topY + right[1] * sx + up[1] * sy - forward[1] * towardCamera,
+              z + right[2] * sx + up[2] * sy - forward[2] * towardCamera,
+            ];
+            appendQuad(values, [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)], tint);
+          }
+        }
+      }
+    };
+    drawPass([0.015, 0.015, 0.02], pitch * 0.20, -pitch * 0.20, 0.006);
+    // The vertex shader uses the unlit solid-tint path with the current scene brightness.
+    // 1.9 keeps the labels perceptually white at night as well as by day.
+    drawPass([1.9, 1.9, 1.9], 0, 0, 0.010);
+  }
+
   /** A compact box builder used for GPU-rendered players, mobs, held items and drops. */
   function appendBox(
     values: number[], center: readonly [number, number, number], size: readonly [number, number, number],
@@ -1277,15 +1344,20 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         playerDeathStartTick.delete(player.id);
       }
       const hurt = (player.hurtTicks || 0) > 0;
-      const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.28, 0.52, 0.76];
-      const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.86, 0.67, 0.51];
-      const pants: [number, number, number] = hurt ? [0.9, 0.12, 0.12] : [0.19, 0.28, 0.42];
+      const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.055, 0.055, 0.065];
+      const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.72, 0.48, 0.33];
+      const pants: [number, number, number] = hurt ? [0.9, 0.12, 0.12] : [0.07, 0.12, 0.23];
       if (player.isLocal && !currentFrame.thirdPerson) continue;
       const x = player.x, y = player.y, z = player.z;
       // Player yaw in the simulation matches camera yaw. The model's forward axis is local -Z,
       // while Three/WebGPU box rotation uses the opposite sign; applying -yaw makes the body
       // face exactly where the camera/crosshair points rather than a diagonal 45-degree offset.
-      const bodyYaw = -(player.yaw || 0);
+      const yaw = player.isLocal && currentFrame.thirdPerson && Number.isFinite(currentFrame.localPlayerYaw)
+        ? currentFrame.localPlayerYaw as number : player.yaw || 0;
+      const bodyWorldYaw = player.isLocal && currentFrame.thirdPerson && Number.isFinite(currentFrame.localPlayerBodyYaw)
+        ? currentFrame.localPlayerBodyYaw as number : player.yaw || 0;
+      const bodyYaw = -bodyWorldYaw;
+      const headYaw = -yaw;
       const speed = Math.min(1, Math.hypot(player.vx || 0, player.vz || 0) * 2.4);
       const gait = Math.sin(renderTick * 0.52 + player.x * 0.7 + player.z * 0.4) * 0.12 * speed;
       const [leftArmX, leftArmZ] = rotateLocalOffset(x, z, -0.32, gait, bodyYaw);
@@ -1294,17 +1366,31 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const [rightLegX, rightLegZ] = rotateLocalOffset(x, z, 0.13, gait, bodyYaw);
       appendBox(values, [x, y + 1.00, z], [0.48, 0.76, 0.30], bodyYaw, shirt);
       const [headX, headZ] = rotateLocalOffset(x, z, 0, -0.035, bodyYaw);
-      appendBox(values, [headX, y + 1.55, headZ], [0.38, 0.38, 0.38], bodyYaw, skin);
+      appendBox(values, [headX, y + 1.55, headZ], [0.38, 0.38, 0.38], headYaw, skin);
+      // Jack: black hair, medium skin, brown beard, black shirt, navy trousers and dark-gray boots.
+      const hairTop = rotateLocalOffset(headX, headZ, 0, 0.012, headYaw);
+      appendBox(values, [hairTop[0], y + 1.755, hairTop[1]], [0.40, 0.115, 0.40], headYaw, [0.035, 0.032, 0.035]);
+      const fringe = rotateLocalOffset(headX, headZ, 0, -0.155, headYaw);
+      appendBox(values, [fringe[0], y + 1.675, fringe[1]], [0.37, 0.075, 0.105], headYaw, [0.035, 0.032, 0.035]);
+      const beardFront = rotateLocalOffset(headX, headZ, 0, -0.202, headYaw);
+      appendBox(values, [beardFront[0], y + 1.445, beardFront[1]], [0.245, 0.105, 0.045], headYaw, [0.23, 0.12, 0.065]);
+      const beardChin = rotateLocalOffset(headX, headZ, 0, -0.07, headYaw);
+      appendBox(values, [beardChin[0], y + 1.375, beardChin[1]], [0.18, 0.055, 0.08], headYaw, [0.23, 0.12, 0.065]);
       appendBox(values, [leftArmX, y + 1.00, leftArmZ], [0.17, 0.60, 0.19], bodyYaw, shirt, null, gait * 0.55);
       appendBox(values, [rightArmX, y + 1.00, rightArmZ], [0.17, 0.60, 0.19], bodyYaw, shirt, null, -gait * 0.55);
       appendBox(values, [leftLegX, y + 0.30, leftLegZ], [0.19, 0.58, 0.21], bodyYaw, pants, null, -gait * 0.35);
       appendBox(values, [rightLegX, y + 0.30, rightLegZ], [0.19, 0.58, 0.21], bodyYaw, pants, null, gait * 0.35);
+      const leftBoot = rotateLocalOffset(x, z, -0.13, 0.08, bodyYaw);
+      const rightBoot = rotateLocalOffset(x, z, 0.13, 0.08, bodyYaw);
+      appendBox(values, [leftBoot[0], y + 0.035, leftBoot[1]], [0.205, 0.12, 0.255], bodyYaw, [0.19, 0.20, 0.22]);
+      appendBox(values, [rightBoot[0], y + 0.035, rightBoot[1]], [0.205, 0.12, 0.255], bodyYaw, [0.19, 0.20, 0.22]);
       if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
         const [heldX, heldZ] = rotateLocalOffset(x, z, 0.30, -0.43, bodyYaw);
         const held: [number, number, number] = [heldX, y + 1.06, heldZ];
         if (player.heldItem <= 170) appendBox(values, held, [0.22, 0.22, 0.22], bodyYaw, [1, 1, 1], player.heldItem);
         else appendBox(values, held, [0.10, 0.43, 0.10], bodyYaw, [0.70, 0.72, 0.76]);
       }
+      appendPlayerName(values, player.name || player.id, player.x, player.y, player.z, right, up, forward);
     }
 
     // One-shot mob death sequence driven by authoritative kill events. The corpse tips over,
@@ -1322,6 +1408,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         pig: [0.91, 0.48, 0.55], sheep: [0.92, 0.89, 0.79], cow: [0.52, 0.34, 0.23],
         chicken: [0.96, 0.84, 0.51], rabbit: [0.74, 0.61, 0.50], fox: [0.95, 0.43, 0.14],
         wolf: [0.58, 0.56, 0.53], deer: [0.71, 0.48, 0.26], goat: [0.65, 0.48, 0.31], frog: [0.30, 0.70, 0.25],
+        penguin: [0.10, 0.14, 0.19], seal: [0.48, 0.52, 0.56], reindeer: [0.61, 0.39, 0.20],
       };
       const tint = species[death.kind] || [0.82, 0.78, 0.70];
       const fadeT = Math.max(0, Math.min(1, (age - 10) / 7));
@@ -1356,6 +1443,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       chicken: [0.92, 0.88, 0.69], rabbit: [0.66, 0.54, 0.43], fox: [0.85, 0.34, 0.10],
       wolf: [0.48, 0.46, 0.43], deer: [0.58, 0.38, 0.20],
       goat: [0.54, 0.39, 0.25], frog: [0.24, 0.57, 0.19],
+      penguin: [0.10, 0.14, 0.19], seal: [0.48, 0.52, 0.56], reindeer: [0.61, 0.39, 0.20],
     };
     for (const animal of entities.animals || []) {
       if (activeMobDeaths.has(animal.id)) continue;
@@ -1367,9 +1455,12 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const bodyColor: [number, number, number] = animal.hurtTicks > 0 ? [1.0, 0.12, 0.12] : base;
       const frog = animal.kind === 'frog';
       const goat = animal.kind === 'goat';
-      const small = animal.kind === 'chicken' || animal.kind === 'rabbit' || frog;
-      const bodySize: [number, number, number] = frog ? [0.56, 0.27, 0.58] : goat ? [0.66, 0.58, 0.86] : small ? [0.42, 0.34, 0.50] : [0.64, 0.52, 0.82];
-      const headSize: [number, number, number] = frog ? [0.43, 0.25, 0.38] : goat ? [0.35, 0.40, 0.36] : small ? [0.25, 0.24, 0.25] : [0.34, 0.34, 0.34];
+      const seal = animal.kind === 'seal';
+      const reindeer = animal.kind === 'reindeer';
+      const penguin = animal.kind === 'penguin';
+      const small = animal.kind === 'chicken' || animal.kind === 'rabbit' || frog || penguin;
+      const bodySize: [number, number, number] = seal ? [0.72, 0.38, 1.02] : reindeer ? [0.62, 0.70, 0.88] : penguin ? [0.42, 0.60, 0.48] : frog ? [0.56, 0.27, 0.58] : goat ? [0.66, 0.58, 0.86] : small ? [0.42, 0.34, 0.50] : [0.64, 0.52, 0.82];
+      const headSize: [number, number, number] = seal ? [0.30, 0.28, 0.34] : reindeer ? [0.30, 0.33, 0.34] : penguin ? [0.26, 0.25, 0.25] : frog ? [0.43, 0.25, 0.38] : goat ? [0.35, 0.40, 0.36] : small ? [0.25, 0.24, 0.25] : [0.34, 0.34, 0.34];
       // Derive the visual heading from the same authoritative movement vector as the simulation.
       // The head is attached ahead of the body; all face features below are relative to this point.
       const directionLength = Math.hypot(animal.dirX || 0, animal.dirZ || 0);
@@ -1377,14 +1468,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
       const speedFactor = Math.min(1, Math.max(0, Math.abs(animal.speed || 0) * 2.0));
       const stride = Math.sin(renderTick * 0.48 + animal.id * 1.73) * 0.13 * speedFactor;
       const front = rotateLocalOffset(animal.x, animal.z, 0, -bodySize[2] * 0.53, yaw);
-      const headY = animal.y + (frog ? 0.53 : goat ? 1.14 : bodySize[1] * 1.35);
+      const headY = animal.y + (frog ? 0.53 : goat ? 1.14 : seal ? 0.44 : reindeer ? 1.14 : bodySize[1] * 1.35);
       appendBox(values, [animal.x, animal.y + bodySize[1] * 0.70, animal.z], bodySize, yaw, bodyColor);
       appendBox(values, [front[0], headY, front[1]], headSize, yaw, bodyColor);
       // Muzzle and eyes face local -Z, transformed with exactly the same yaw as the body.
       const muzzleColor: [number, number, number] = animal.kind === 'pig' ? [0.72, 0.31, 0.35]
         : animal.kind === 'cow' ? [0.57, 0.42, 0.34] : animal.kind === 'chicken' ? [0.95, 0.59, 0.10]
         : animal.kind === 'wolf' ? [0.31, 0.29, 0.27] : animal.kind === 'fox' ? [0.91, 0.72, 0.49]
-        : animal.kind === 'deer' ? [0.45, 0.28, 0.15] : animal.kind === 'goat' ? [0.78, 0.61, 0.42] : animal.kind === 'frog' ? [0.36, 0.69, 0.25] : base;
+        : animal.kind === 'deer' ? [0.45, 0.28, 0.15] : animal.kind === 'reindeer' ? [0.37, 0.22, 0.11] : animal.kind === 'seal' ? [0.26, 0.29, 0.33] : animal.kind === 'penguin' ? [0.91, 0.93, 0.94] : animal.kind === 'goat' ? [0.78, 0.61, 0.42] : animal.kind === 'frog' ? [0.36, 0.69, 0.25] : base;
       const muzzleOffset = animal.kind === 'chicken' ? headSize[2] * 0.72 : headSize[2] * 0.68;
       const muzzle = rotateLocalOffset(front[0], front[1], 0, -muzzleOffset, yaw);
       appendBox(values, [muzzle[0], headY - (animal.kind === 'deer' ? 0.07 : 0.04), muzzle[1]],
@@ -1393,7 +1484,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const eye = rotateLocalOffset(front[0], front[1], eyeSide * (small ? 0.075 : 0.105), -muzzleOffset * 0.55, yaw);
         appendBox(values, [eye[0], headY + 0.035, eye[1]], [0.045, 0.045, 0.035], yaw, [0.035, 0.027, 0.022]);
       }
-      if (animal.kind === 'wolf' || animal.kind === 'fox' || animal.kind === 'rabbit' || animal.kind === 'deer' || animal.kind === 'goat') {
+      if (animal.kind === 'wolf' || animal.kind === 'fox' || animal.kind === 'rabbit' || animal.kind === 'deer' || animal.kind === 'reindeer' || animal.kind === 'goat') {
         const earHeight = animal.kind === 'deer' ? 0.24 : animal.kind === 'rabbit' ? 0.32 : animal.kind === 'goat' ? 0.13 : 0.18;
         const earY = headY + (animal.kind === 'deer' ? 0.23 : 0.20);
         for (const side of [-1, 1]) {
@@ -1410,6 +1501,25 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const rightAntler = rotateLocalOffset(animal.x, animal.z, 0.14, -bodySize[2] * 0.54, yaw);
         appendBox(values, [leftAntler[0], headY + 0.22, leftAntler[1]], [0.05, 0.28, 0.05], yaw, [0.71, 0.60, 0.39]);
         appendBox(values, [rightAntler[0], headY + 0.22, rightAntler[1]], [0.05, 0.28, 0.05], yaw, [0.71, 0.60, 0.39]);
+      } else if (animal.kind === 'reindeer') {
+        for (const side of [-1, 1]) {
+          const antler = rotateLocalOffset(front[0], front[1], side * 0.12, -headSize[2] * 0.36, yaw);
+          appendBox(values, [antler[0], headY + 0.22, antler[1]], [0.045, 0.25, 0.045], yaw, [0.72, 0.56, 0.34]);
+          const tine = rotateLocalOffset(front[0], front[1], side * 0.19, -headSize[2] * 0.35, yaw);
+          appendBox(values, [tine[0], headY + 0.28, tine[1]], [0.04, 0.13, 0.04], yaw, [0.72, 0.56, 0.34]);
+        }
+      } else if (animal.kind === 'seal') {
+        for (const side of [-1, 1]) {
+          const flipper = rotateLocalOffset(animal.x, animal.z, side * 0.25, -0.02, yaw);
+          appendBox(values, [flipper[0], animal.y + 0.20, flipper[1]], [0.14, 0.10, 0.44], yaw, [0.35, 0.39, 0.43], null, side * 0.15);
+        }
+      } else if (animal.kind === 'penguin') {
+        const belly = rotateLocalOffset(animal.x, animal.z, 0, -bodySize[2] * 0.18, yaw);
+        appendBox(values, [belly[0], animal.y + bodySize[1] * 0.58, belly[1]], [0.29, 0.39, 0.095], yaw, [0.89, 0.92, 0.93]);
+        for (const side of [-1, 1]) {
+          const flipper = rotateLocalOffset(animal.x, animal.z, side * 0.24, -0.02, yaw);
+          appendBox(values, [flipper[0], animal.y + bodySize[1] * 0.60, flipper[1]], [0.08, 0.34, 0.16], yaw, bodyColor, null, side * 0.16);
+        }
       } else if (animal.kind === 'goat') {
         for (const side of [-1, 1]) {
           const horn = rotateLocalOffset(front[0], front[1], side * 0.13, -bodySize[2] * 0.18, yaw);
@@ -1518,6 +1628,23 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
 
     // GPU rain uses deterministic world-space streaks and block-height checks, so the GPU
     // viewport still has precipitation when it covers the Three.js canvas.
+    if (currentFrame.snowing) {
+      // Snowflakes are camera-facing quads, seeded from shared game ticks for a stable look.
+      // Keep this intentionally light so winter weather does not dominate the voxel draw budget.
+      const particleCount = (currentFrame.qualityTier ?? 1) >= 3 ? 210 : 110;
+      const rightVec = right;
+      for (let i = 0; i < particleCount; i++) {
+        const seed = i * 89 + Math.floor(tick / 3) * 11;
+        const x = cam[0] + (hash01(seed + 5) - 0.5) * 34;
+        const z = cam[2] + (hash01(seed + 6) - 0.5) * 34;
+        const fall = (tick * 0.095 + i * 7.43) % 18;
+        const y = cam[1] + 9 - fall;
+        const driftX = Math.sin(tick * 0.012 + i * 0.71) * 0.18;
+        const driftZ = Math.cos(tick * 0.010 + i * 0.53) * 0.18;
+        appendBillboard(values, [x + driftX, y, z + driftZ], 0.032 + hash01(seed + 9) * 0.026, rightVec, up, [0.88, 0.95, 1.0]);
+      }
+    }
+
     if (currentFrame.raining) {
       const particleCount = currentFrame.storm ? 240 : 140;
       const rightVec = right;
@@ -1555,6 +1682,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const y = position?.[1] ?? player.y;
     const z = position?.[2] ?? player.z;
     const yaw = Number.isFinite(currentFrame.localPlayerYaw) ? (currentFrame.localPlayerYaw as number) : player.yaw || 0;
+    const bodyWorldYaw = Number.isFinite(currentFrame.localPlayerBodyYaw) ? (currentFrame.localPlayerBodyYaw as number) : yaw;
 
     if (player.dead) {
       let deathStart = playerDeathStartTick.get(player.id);
@@ -1595,10 +1723,11 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     playerDeathStartTick.delete(player.id);
     if (!currentFrame.thirdPerson) return new Float32Array(values);
     const hurt = (player.hurtTicks || 0) > 0;
-    const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.28, 0.52, 0.76];
-    const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.86, 0.67, 0.51];
-    const pants: [number, number, number] = hurt ? [0.9, 0.12, 0.12] : [0.19, 0.28, 0.42];
-    const bodyYaw = -yaw;
+    const shirt: [number, number, number] = hurt ? [1.0, 0.12, 0.12] : [0.055, 0.055, 0.065];
+    const skin: [number, number, number] = hurt ? [1.0, 0.20, 0.18] : [0.72, 0.48, 0.33];
+    const pants: [number, number, number] = hurt ? [0.9, 0.12, 0.12] : [0.07, 0.12, 0.23];
+    const bodyYaw = -bodyWorldYaw;
+    const headYaw = -yaw;
     const speed = Math.min(1, Math.hypot(player.vx || 0, player.vz || 0) * 2.4);
     const gait = Math.sin(renderTick * 0.52 + x * 0.7 + z * 0.4) * 0.12 * speed;
     const [leftArmX, leftArmZ] = rotateLocalOffset(x, z, -0.32, gait, bodyYaw);
@@ -1607,11 +1736,23 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
     const [rightLegX, rightLegZ] = rotateLocalOffset(x, z, 0.13, gait, bodyYaw);
     appendBox(values, [x, y + 1.00, z], [0.48, 0.76, 0.30], bodyYaw, shirt);
     const [headX, headZ] = rotateLocalOffset(x, z, 0, -0.035, bodyYaw);
-    appendBox(values, [headX, y + 1.55, headZ], [0.38, 0.38, 0.38], bodyYaw, skin);
+    appendBox(values, [headX, y + 1.55, headZ], [0.38, 0.38, 0.38], headYaw, skin);
+    const hairTop = rotateLocalOffset(headX, headZ, 0, 0.012, headYaw);
+    appendBox(values, [hairTop[0], y + 1.755, hairTop[1]], [0.40, 0.115, 0.40], headYaw, [0.035, 0.032, 0.035]);
+    const fringe = rotateLocalOffset(headX, headZ, 0, -0.155, headYaw);
+    appendBox(values, [fringe[0], y + 1.675, fringe[1]], [0.37, 0.075, 0.105], headYaw, [0.035, 0.032, 0.035]);
+    const beardFront = rotateLocalOffset(headX, headZ, 0, -0.202, headYaw);
+    appendBox(values, [beardFront[0], y + 1.445, beardFront[1]], [0.245, 0.105, 0.045], headYaw, [0.23, 0.12, 0.065]);
+    const beardChin = rotateLocalOffset(headX, headZ, 0, -0.07, headYaw);
+    appendBox(values, [beardChin[0], y + 1.375, beardChin[1]], [0.18, 0.055, 0.08], headYaw, [0.23, 0.12, 0.065]);
     appendBox(values, [leftArmX, y + 1.00, leftArmZ], [0.17, 0.60, 0.19], bodyYaw, shirt, null, gait * 0.55);
     appendBox(values, [rightArmX, y + 1.00, rightArmZ], [0.17, 0.60, 0.19], bodyYaw, shirt, null, -gait * 0.55);
     appendBox(values, [leftLegX, y + 0.30, leftLegZ], [0.19, 0.58, 0.21], bodyYaw, pants, null, -gait * 0.35);
     appendBox(values, [rightLegX, y + 0.30, rightLegZ], [0.19, 0.58, 0.21], bodyYaw, pants, null, gait * 0.35);
+    const leftBoot = rotateLocalOffset(x, z, -0.13, 0.08, bodyYaw);
+    const rightBoot = rotateLocalOffset(x, z, 0.13, 0.08, bodyYaw);
+    appendBox(values, [leftBoot[0], y + 0.035, leftBoot[1]], [0.205, 0.12, 0.255], bodyYaw, [0.19, 0.20, 0.22]);
+    appendBox(values, [rightBoot[0], y + 0.035, rightBoot[1]], [0.205, 0.12, 0.255], bodyYaw, [0.19, 0.20, 0.22]);
     if (player.heldItem > 0 && (player.heldCount || 0) > 0) {
       const [heldX, heldZ] = rotateLocalOffset(x, z, 0.30, -0.43, bodyYaw);
       const held: [number, number, number] = [heldX, y + 1.06, heldZ];
@@ -1649,7 +1790,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
             x: currentFrame.localPlayerPosition[0],
             y: currentFrame.localPlayerPosition[1],
             z: currentFrame.localPlayerPosition[2],
-            yaw: Number.isFinite(currentFrame.localPlayerYaw) ? currentFrame.localPlayerYaw! : sourcePlayer.yaw,
+            yaw: Number.isFinite(currentFrame.localPlayerBodyYaw) ? currentFrame.localPlayerBodyYaw! : sourcePlayer.yaw,
           }
         : sourcePlayer;
       if (player.dead) continue;
@@ -1686,14 +1827,14 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
         const swingEase = swing * swing * (3 - 2 * swing);
         const pull = swingEase * 0.19;
         const handLift = Math.sin(swingEase * Math.PI) * 0.075;
-        const handSkin: [number, number, number] = (currentFrame.handHurt || hurt) ? [1.0, 0.25, 0.21] : [0.82, 0.59, 0.43];
-        const sleeve: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.82, 0.20, 0.18] : [0.22, 0.43, 0.67];
-        const cuff: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.48, 0.12, 0.12] : [0.12, 0.25, 0.42];
+        const handSkin: [number, number, number] = (currentFrame.handHurt || hurt) ? [1.0, 0.25, 0.21] : [0.72, 0.48, 0.33];
+        const sleeve: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.82, 0.20, 0.18] : [0.055, 0.055, 0.065];
+        const cuff: [number, number, number] = (currentFrame.handHurt || hurt) ? [0.48, 0.12, 0.12] : [0.025, 0.026, 0.03];
         const hasHeldItem = player.heldItem > 0 && (player.heldCount || 0) > 0;
         if (!hasHeldItem) {
           appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.385 - pull * 0.55 + handLift, 0.76 - pull * 0.55], [0.285, 0.38, 0.27], sleeve);
           appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.575 - pull * 0.62 + handLift, 0.82 - pull * 0.55], [0.292, 0.085, 0.282], cuff);
-          appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.553 - pull * 0.62 + handLift, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.33, 0.55, 0.75]);
+          appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.553 - pull * 0.62 + handLift, 0.824 - pull * 0.55], [0.270, 0.018, 0.258], (currentFrame.handHurt || hurt) ? [0.95, 0.26, 0.22] : [0.13, 0.13, 0.14]);
           appendViewBox(values, currentFrame, [0.405 - swingEase * 0.045, -0.665 - pull * 0.72 + handLift, 0.91 - pull * 0.68], [0.215, 0.17, 0.19], handSkin);
           // Knuckle ridge and a clearer thumb pad give the blocky hand more shape without costly meshes.
           appendViewBox(values, currentFrame, [0.405, -0.626 - pull * 0.72, 0.958 - pull * 0.68], [0.175, 0.050, 0.035], [handSkin[0] * 0.92, handSkin[1] * 0.92, handSkin[2] * 0.92]);
@@ -1794,7 +1935,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   }
 
   function atlasUvForFace(tileId: number, point: readonly number[], faceIndex: number): [number, number] {
-    const columns = 8, rows = 23, tileSize = 64, inset = 1;
+    const columns = 8, rows = 25, tileSize = 64, inset = 1;
     let localU: number, localV: number;
     if (faceIndex === 2 || faceIndex === 3) { localU = point[0]; localV = point[2]; }
     else if (faceIndex === 0 || faceIndex === 1) { localU = point[2]; localV = 1 - point[1]; }
@@ -1834,7 +1975,7 @@ export function createVoxolithWebGpuHost(referenceCanvas: HTMLCanvasElement): Vo
   function appendSolidPlantBladeGpu(values: number[], points: readonly (readonly [number, number, number])[], tileId: number, tint: readonly [number, number, number]): void {
     // Opaque atlas-backed blade: the tile is fully opaque, so the silhouette comes from geometry,
     // not transparent pixels across a whole square sprite.
-    const columns = 8, rows = 23, tileSize = 64, inset = 1;
+    const columns = 8, rows = 25, tileSize = 64, inset = 1;
     const col = tileId % columns, row = Math.floor(tileId / columns);
     const u0 = (col * tileSize + inset) / (columns * tileSize);
     const u1 = ((col + 1) * tileSize - inset) / (columns * tileSize);

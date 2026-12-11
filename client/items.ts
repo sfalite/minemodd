@@ -169,6 +169,21 @@ export const ITEMS: Record<number, ItemInfo> = {
   180: { id: 180, name: 'Owl Feather', short: 'OF', color: '#d6c9a8', placeable: false },
   181: { id: 181, name: 'Blueberries', short: 'BY', color: '#5268b9', placeable: false },
   182: { id: 182, name: 'Blueberry Bush', short: 'BB', color: '#4d7138', placeable: true },
+  183: { id: 183, name: 'Snow-Covered Pine Leaves', short: 'SP', color: '#759b87', placeable: true },
+  184: { id: 184, name: 'Ice Bricks', short: 'IB', color: '#a7d9f3', placeable: true },
+  185: { id: 185, name: 'Packed Snow', short: 'PS', color: '#e4f0f7', placeable: true },
+  186: { id: 186, name: 'Copper Lantern', short: 'CL', color: '#d58e43', placeable: true },
+  187: { id: 187, name: 'Frozen Dirt', short: 'FD', color: '#9d9a8a', placeable: true },
+  188: { id: 188, name: 'Copper Pickaxe', short: 'CP', color: '#c27b50', placeable: false },
+  189: { id: 189, name: 'Copper Axe', short: 'CA', color: '#c27b50', placeable: false },
+  190: { id: 190, name: 'Fishing Rod', short: 'FR', color: '#8b663b', placeable: false },
+  191: { id: 191, name: 'Berry Syrup', short: 'SY', color: '#ac4c8b', placeable: false },
+  192: { id: 192, name: 'Penguin Feather', short: 'PF', color: '#e5eaf0', placeable: false },
+  193: { id: 193, name: 'Snowball', short: 'SB', color: '#f2f8ff', placeable: false },
+  194: { id: 194, name: 'Snow Bricks', short: 'NB', color: '#d4e4ee', placeable: true },
+  195: { id: 195, name: 'Snow Shovel', short: 'SH', color: '#b7c6cd', placeable: false },
+  196: { id: 196, name: 'Seal Pelt', short: 'SP', color: '#827f80', placeable: false },
+  197: { id: 197, name: 'Reindeer Antler', short: 'RA', color: '#9b7046', placeable: false },
 };
 
 export function itemInfo(id: number): ItemInfo {

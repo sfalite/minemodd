@@ -12,12 +12,12 @@ import { registerVoxolithHost, setVoxolithEnabled, getVoxolithHostStatus } from 
 
 type PlayerView = {
   x: number; y: number; z: number; yaw: number; pitch: number; name: string; health: number; hurtTicks: number; dead?: boolean;
-  slots: number[]; counts: number[]; selected: number; hunger: number; xp: number; jumpSerial?: number; attackCooldown?: number; sprinting?: boolean; crouching?: boolean;
+  slots: number[]; counts: number[]; selected: number; hunger: number; thirst: number; xp: number; jumpSerial?: number; attackCooldown?: number; sprinting?: boolean; crouching?: boolean;
   craftSlots: number[]; craftCounts: number[]; craftingTableOpen?: boolean; notice: string; noticeUntil: number;
   move: [number, number]; grounded: boolean; vx?: number; vy: number; vz?: number; mineProgress: number; mineX?: number; mineY?: number; mineZ?: number; mineBlock?: number; air?: number;
 };
 type DropView = { id: number; item: number; count?: number; x: number; y: number; z: number; age: number };
-type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
+type AnimalView = { id: number; kind: 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle' | 'bear' | 'owl' | 'penguin' | 'seal' | 'reindeer'; x: number; y: number; z: number; yaw: number; dirX: number; dirZ: number; speed: number; hurtTicks: number };
 type BreakEventView = { id: number; x: number; y: number; z: number; block: number; time: number };
 type RenderState = { worldSeed: number; modifiedChunks: Record<string, Record<string, number>>; chunkVersions: Record<string, number>; players: Record<string, PlayerView>; drops: DropView[]; animals: AnimalView[]; breakEvents?: BreakEventView[]; time: number };
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -134,6 +134,7 @@ let craftAction = 0;
 let inventoryActionSequence = 0;
 let placeActionSequence = 0;
 let dropActionSequence = 0;
+let drinkActionSequence = 0;
 let dropMode = 0; // 0 = drop one unit; 1 = drop the full selected stack (Shift+G).
 let lastPlaceActionActive = false;
 let lastSeenJumpSerial = -1;
@@ -314,9 +315,42 @@ const serverMenu = createServerMenu(
 // The title screen is a server browser, not a separate single-player or settings menu.
 serverMenu.open();
 
+const skinsToggle = document.getElementById('skins-toggle') as HTMLButtonElement;
+const skinsPanel = document.getElementById('skins-panel') as HTMLElement;
+const skinsClose = document.getElementById('skins-close') as HTMLButtonElement;
+const jackSkinButton = document.getElementById('skin-jack') as HTMLButtonElement;
 const settingsToggle = document.getElementById('settings-toggle') as HTMLButtonElement;
 const settingsPanel = document.getElementById('settings-panel') as HTMLElement;
 const settingsClose = document.getElementById('settings-close') as HTMLButtonElement;
+function closeSkins(): void {
+  skinsPanel.classList.add('hidden');
+  skinsToggle.classList.remove('active');
+  skinsToggle.setAttribute('aria-expanded', 'false');
+}
+function openSkins(): void {
+  skinsPanel.classList.remove('hidden');
+  skinsToggle.classList.add('active');
+  skinsToggle.setAttribute('aria-expanded', 'true');
+  settingsPanel.classList.add('hidden');
+  settingsToggle.classList.remove('active');
+  settingsToggle.setAttribute('aria-expanded', 'false');
+  ui.setCraftOpen(false);
+  canvas.blur();
+}
+skinsToggle.addEventListener('click', () => {
+  if (skinsPanel.classList.contains('hidden')) openSkins();
+  else closeSkins();
+});
+skinsClose.addEventListener('click', closeSkins);
+skinsPanel.addEventListener('click', (event) => event.stopPropagation());
+// Jack is deliberately the only selectable skin in this temporary skin roster.
+jackSkinButton.addEventListener('click', () => {
+  jackSkinButton.classList.add('selected');
+  jackSkinButton.setAttribute('aria-pressed', 'true');
+  const state = jackSkinButton.querySelector<HTMLElement>('.skin-card-state');
+  if (state) state.textContent = 'SELECTED';
+  closeSkins();
+});
 const qualityControl = document.getElementById('graphics-quality') as HTMLSelectElement;
 const rendererControl = document.getElementById('graphics-renderer') as HTMLSelectElement;
 const resolutionControl = document.getElementById('graphics-resolution') as HTMLInputElement;
@@ -516,6 +550,16 @@ document.addEventListener('keydown', (event) => {
     serverMenu.toggle();
     return;
   }
+  if ((event.key === 'Escape' || event.key === 'Esc') && !skinsPanel.classList.contains('hidden')) {
+    event.preventDefault();
+    closeSkins();
+    return;
+  }
+  if ((event.key === 'Escape' || event.key === 'Esc') && !settingsPanel.classList.contains('hidden')) {
+    event.preventDefault();
+    closeSettings();
+    return;
+  }
   if ((event.key === 'Escape' || event.key === 'Esc') && serverMenu.isOpen()) {
     event.preventDefault();
     sendScreenEvent('CLOSE_MENU');
@@ -527,6 +571,11 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     dropMode = event.shiftKey ? 1 : 0;
     dropActionSequence = (dropActionSequence + 1) & 0xff;
+    return;
+  }
+  if ((event.key === 'f' || event.key === 'F') && !isTyping && !panelHasFocus && !event.repeat) {
+    event.preventDefault();
+    drinkActionSequence = (drinkActionSequence + 1) & 0xff;
     return;
   }
   if ((event.key === 'e' || event.key === 'E') && !isTyping && !panelHasFocus) {
@@ -614,6 +663,7 @@ const game = await playInWorker({
         heartbeat: inputHeartbeat,
         placeAction: placeActionSequence,
         dropAction: dropActionSequence,
+        drinkAction: drinkActionSequence,
         dropMode,
         interact: interactSequence,
         closeCraft: closeCraftSequence,
@@ -639,6 +689,7 @@ const game = await playInWorker({
         heartbeat: inputHeartbeat,
         placeAction: placeActionSequence,
         dropAction: dropActionSequence,
+        drinkAction: drinkActionSequence,
         dropMode,
         interact: interactSequence,
         closeCraft: closeCraftSequence,
@@ -708,6 +759,7 @@ const game = await playInWorker({
       heartbeat: inputHeartbeat,
       placeAction: placeActionSequence,
       dropAction: dropActionSequence,
+      drinkAction: drinkActionSequence,
       dropMode,
       interact: interactSequence,
       closeCraft: closeCraftSequence,

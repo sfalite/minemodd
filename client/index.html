@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#16202a">
-  <title>Moddcraft V0.1 ALPHA.112</title>
+  <title>Moddcraft V0.1 ALPHA.115</title>
   <link rel="stylesheet" href="client/style.css">
 </head>
 <body>
@@ -35,10 +35,11 @@
   </section>
   <div id="overlay">
     <header id="topbar">
-      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.112</span></div>
+      <div class="brand"><span class="brand-cube"></span><span>MODDCRAFT</span><span class="version-label">V0.1 ALPHA.115</span></div>
       <div id="status">Generating your world…</div>
       <button id="server-menu-toggle" type="button" aria-expanded="false" aria-controls="server-panel" title="Press M while the mouse is captured to open servers">Servers <span>M</span></button>
       <button id="craft-toggle" type="button" aria-expanded="false">Inventory <span>E</span></button>
+      <button id="skins-toggle" type="button" aria-expanded="false" aria-controls="skins-panel">Skins</button>
       <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
     </header>
 
@@ -57,6 +58,9 @@
       </div>
       <div class="survival-row" aria-label="Hunger">
         <span class="meter-label food-label">🍗</span><div id="hunger-icons" class="meter-icons"></div><span id="hunger-value" class="meter-value">20/20</span>
+      </div>
+      <div class="survival-row" aria-label="Hydration; press F near water to drink">
+        <span class="meter-label thirst-label">💧</span><div id="thirst-track" class="thirst-track"><div id="thirst-fill"></div></div><span id="thirst-value" class="meter-value">20/20</span>
       </div>
     </div>
     <div id="xp-hud" aria-label="Experience">
@@ -87,7 +91,7 @@
           </div>
           <div class="character-card" aria-label="Player preview">
             <div class="pixel-avatar">
-              <div class="avatar-hair"></div><div class="avatar-head"></div><div class="avatar-eyes"></div>
+              <div class="avatar-hair"></div><div class="avatar-head"></div><div class="avatar-beard"></div><div class="avatar-eyes"></div>
               <div class="avatar-body"></div><div class="avatar-arm left"></div><div class="avatar-arm right"></div>
               <div class="avatar-leg left"></div><div class="avatar-leg right"></div>
             </div>
@@ -125,6 +129,17 @@
             <button class="recipe" data-craft="20" type="button"><span class="recipe-icon">TB</span><span><strong>Tin Block</strong><small>4 Tin Ingots</small></span></button>
             <button class="recipe" data-craft="21" type="button"><span class="recipe-icon">MO</span><span><strong>4 Mossy Oak Planks</strong><small>4 Oak Planks</small></span></button>
             <button class="recipe" data-craft="22" type="button"><span class="recipe-icon">SL</span><span><strong>4 Slate Tiles</strong><small>4 Deepslate</small></span></button>
+            <button class="recipe" data-craft="23" type="button"><span class="recipe-icon">SP</span><span><strong>4 Snow Pine Leaves</strong><small>4 Pine Leaves</small></span></button>
+            <button class="recipe" data-craft="24" type="button"><span class="recipe-icon">IB</span><span><strong>4 Ice Bricks</strong><small>4 Ice</small></span></button>
+            <button class="recipe" data-craft="25" type="button"><span class="recipe-icon">PS</span><span><strong>Packed Snow</strong><small>4 Snow Blocks</small></span></button>
+            <button class="recipe" data-craft="26" type="button"><span class="recipe-icon">CL</span><span><strong>Copper Lantern</strong><small>2 Copper Ingots + Coal</small></span></button>
+            <button class="recipe" data-craft="27" type="button"><span class="recipe-icon">FD</span><span><strong>2 Frozen Dirt</strong><small>2 Dirt + Snow</small></span></button>
+            <button class="recipe" data-craft="28" type="button"><span class="recipe-icon">CP</span><span><strong>Copper Pickaxe</strong><small>3 Copper Ingots + 2 Sticks</small></span></button>
+            <button class="recipe" data-craft="29" type="button"><span class="recipe-icon">CA</span><span><strong>Copper Axe</strong><small>3 Copper Ingots + 2 Sticks</small></span></button>
+            <button class="recipe" data-craft="30" type="button"><span class="recipe-icon">FR</span><span><strong>Fishing Rod</strong><small>3 Sticks + Tin Ingot</small></span></button>
+            <button class="recipe" data-craft="31" type="button"><span class="recipe-icon">SB</span><span><strong>4 Snow Bricks</strong><small>4 Packed Snow</small></span></button>
+            <button class="recipe" data-craft="32" type="button"><span class="recipe-icon">SH</span><span><strong>Snow Shovel</strong><small>2 Copper Ingots + 2 Sticks</small></span></button>
+            <button class="recipe" data-craft="33" type="button"><span class="recipe-icon">BS</span><span><strong>Berry Syrup</strong><small>2 Blueberries + Honey Bottle</small></span></button>
           </div>
         </div>
       </div>
@@ -133,6 +148,19 @@
       <div class="inventory-section-label hotbar-label">Hotbar</div>
       <div id="inventory-hotbar" class="inventory-grid inventory-hotbar" aria-label="Hotbar slots in inventory"></div>
       <div class="panel-footer">Click one slot, then another to move or swap items. Aim at a crafting table and press E for the 3×3 grid. Place ingredients and click the result. Quick recipes are available below Crafting.</div>
+    </section>
+
+    <section id="skins-panel" class="panel skins-panel hidden" aria-label="Player skins" aria-modal="true" role="dialog">
+      <div class="panel-heading"><div><small>PLAYER APPEARANCE</small><h2>Skins</h2></div><button id="skins-close" type="button" aria-label="Close skins">×</button></div>
+      <p class="panel-note">Only one skin is available temporarily. Jack is selected for everyone.</p>
+      <div class="skin-list">
+        <button id="skin-jack" class="skin-card selected" type="button" aria-pressed="true">
+          <div class="skin-preview" aria-hidden="true"><span class="skin-preview-hair"></span><span class="skin-preview-head"></span><span class="skin-preview-beard"></span><span class="skin-preview-body"></span><span class="skin-preview-arm left"></span><span class="skin-preview-arm right"></span><span class="skin-preview-leg left"></span><span class="skin-preview-leg right"></span><span class="skin-preview-boot left"></span><span class="skin-preview-boot right"></span></div>
+          <span class="skin-card-name">Jack</span><span class="skin-card-state">SELECTED</span>
+          <span class="skin-card-description">Black hair · black shirt · dark navy trousers · dark gray boots</span>
+        </button>
+      </div>
+      <div class="panel-footer">More skins may be added in future updates.</div>
     </section>
 
     <section id="settings-panel" class="panel settings-panel hidden" aria-label="Graphics settings" aria-modal="true" role="dialog">
