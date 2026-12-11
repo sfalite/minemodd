@@ -7,7 +7,7 @@ import { defineSim } from '@moddio/sim';
 import { addComponent, addEntity, createWorld, query, removeEntity } from 'bitecs';
 import { chooseBiomeCreature } from './worldgen-voxolith-props.js';
 import { bodyFingerprint, rapier } from '@moddio/sim/rapier';
-import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, TERRAIN_VERTICAL_OFFSET, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, CLAY_BALL_ITEM, AMETHYST_SHARD_ITEM, SWEET_BERRIES_ITEM, CACTUS_FRUIT_ITEM, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, LIMESTONE_BLOCK, MARBLE_BLOCK, GLOWSTONE_BLOCK, AMBER_ORE_BLOCK, AMBER_ITEM, GLOW_BERRIES_ITEM, BLUE_ORCHID_BLOCK, PINE_CONE_ITEM, BROWN_MUSHROOM_BLOCK, RED_MUSHROOM_BLOCK, FERN_BLOCK, COPPER_INGOT_ITEM, SULFUR_CRYSTAL_ITEM, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, RAW_RABBIT_ITEM, RABBIT_HIDE_ITEM, BIRCH_PLANKS_ITEM, PINE_PLANKS_ITEM, MANGROVE_PLANKS_ITEM, ACACIA_PLANKS_ITEM, CHERRY_PLANKS_ITEM, BAMBOO_PLANKS_ITEM, FOX_PELT_ITEM, CRYSTAL_ITEM, FROST_BERRY_ITEM, LAVA_GEM_ITEM, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, TUFF_BLOCK, TUFF_BRICKS_BLOCK, REDWOOD_LOG_BLOCK, REDWOOD_PLANKS_ITEM, DRIPSTONE_BLOCK, POINTED_DRIPSTONE_BLOCK, MANGROVE_ROOTS_BLOCK, GLOW_LICHEN_BLOCK, SCULK_BLOCK, SCULK_SENSOR_BLOCK, SUSPICIOUS_SAND_BLOCK, CHISELED_STONE_BLOCK, COPPER_GRATE_BLOCK, BEETROOT_ITEM, BEETROOT_SEEDS_ITEM, AMETHYST_CLUSTER_BLOCK, DEER_ANTLER_ITEM, WOLF_PELT_ITEM, REDWOOD_LEAVES_BLOCK, WHITE_DAISY_BLOCK, PURPLE_WILDFLOWER_BLOCK, GLOWCAP_BLOCK, MOSSY_BRICKS_BLOCK, CRACKED_STONE_BRICKS_BLOCK, QUARTZ_BLOCK, COPPER_BLOCK, BLUE_ICE_BLOCK, IRON_PICKAXE_ITEM, GOAT_HORN_ITEM, FROG_SLIME_ITEM, TURTLE_SHELL_ITEM, DUCK_FEATHER_ITEM, REED_SEEDS_ITEM, terrainBiome, terrainWaterLevel, isLavaBlockType, isWaterBlockType, type TerrainModifications } from './worldgen.js';
+import { generateTerrainChunk, terrainChunkIndex, terrainChunkKey, terrainHeight, TERRAIN_CHUNK_SIZE, TERRAIN_WORLD_HEIGHT, TERRAIN_VERTICAL_OFFSET, SHORT_GRASS_BLOCK, TALL_GRASS_BLOCK, WATER_BLOCK, FLOWING_WATER_75_BLOCK, FLOWING_WATER_50_BLOCK, FLOWING_WATER_25_BLOCK, CLAY_BLOCK, MUD_BLOCK, ICE_BLOCK, BASALT_BLOCK, MOSS_BLOCK, RED_SAND_BLOCK, PACKED_DIRT_BLOCK, AMETHYST_ORE_BLOCK, CLAY_BALL_ITEM, AMETHYST_SHARD_ITEM, SWEET_BERRIES_ITEM, CACTUS_FRUIT_ITEM, BIRCH_LOG_BLOCK, BIRCH_LEAVES_BLOCK, PINE_LOG_BLOCK, PINE_LEAVES_BLOCK, LIMESTONE_BLOCK, MARBLE_BLOCK, GLOWSTONE_BLOCK, AMBER_ORE_BLOCK, AMBER_ITEM, GLOW_BERRIES_ITEM, BLUE_ORCHID_BLOCK, PINE_CONE_ITEM, BROWN_MUSHROOM_BLOCK, RED_MUSHROOM_BLOCK, FERN_BLOCK, COPPER_INGOT_ITEM, SULFUR_CRYSTAL_ITEM, LAVA_BLOCK, MAGMA_BLOCK, MANGROVE_LOG_BLOCK, MANGROVE_LEAVES_BLOCK, ACACIA_LOG_BLOCK, ACACIA_LEAVES_BLOCK, CHERRY_LOG_BLOCK, CHERRY_LEAVES_BLOCK, BAMBOO_BLOCK, CRYSTAL_ORE_BLOCK, RAW_RABBIT_ITEM, RABBIT_HIDE_ITEM, BIRCH_PLANKS_ITEM, PINE_PLANKS_ITEM, MANGROVE_PLANKS_ITEM, ACACIA_PLANKS_ITEM, CHERRY_PLANKS_ITEM, BAMBOO_PLANKS_ITEM, FOX_PELT_ITEM, CRYSTAL_ITEM, FROST_BERRY_ITEM, LAVA_GEM_ITEM, MOSSY_MARBLE_BLOCK, DRIED_MUD_BLOCK, TUFF_BLOCK, TUFF_BRICKS_BLOCK, REDWOOD_LOG_BLOCK, REDWOOD_PLANKS_ITEM, DRIPSTONE_BLOCK, POINTED_DRIPSTONE_BLOCK, MANGROVE_ROOTS_BLOCK, GLOW_LICHEN_BLOCK, SCULK_BLOCK, SCULK_SENSOR_BLOCK, SUSPICIOUS_SAND_BLOCK, CHISELED_STONE_BLOCK, COPPER_GRATE_BLOCK, BEETROOT_ITEM, BEETROOT_SEEDS_ITEM, AMETHYST_CLUSTER_BLOCK, DEER_ANTLER_ITEM, WOLF_PELT_ITEM, REDWOOD_LEAVES_BLOCK, WHITE_DAISY_BLOCK, PURPLE_WILDFLOWER_BLOCK, GLOWCAP_BLOCK, MOSSY_BRICKS_BLOCK, CRACKED_STONE_BRICKS_BLOCK, QUARTZ_BLOCK, COPPER_BLOCK, BLUE_ICE_BLOCK, IRON_PICKAXE_ITEM, GOAT_HORN_ITEM, FROG_SLIME_ITEM, TURTLE_SHELL_ITEM, DUCK_FEATHER_ITEM, REED_SEEDS_ITEM, CALCITE_BLOCK, DEEPSLATE_BLOCK, DEEPSLATE_BRICKS_BLOCK, MOSSY_COBBLESTONE_BLOCK, SMOOTH_SANDSTONE_BLOCK, TERRACOTTA_BLOCK, PRISMARINE_BLOCK, SEA_LANTERN_BLOCK, PACKED_ICE_BLOCK, DARK_OAK_LOG_BLOCK, DARK_OAK_LEAVES_BLOCK, DARK_OAK_PLANKS_ITEM, SALT_ORE_BLOCK, SALT_CRYSTAL_ITEM, TIN_ORE_BLOCK, RAW_TIN_ITEM, TIN_INGOT_ITEM, TIN_BLOCK_BLOCK, MARBLE_BRICKS_BLOCK, POLISHED_BASALT_BLOCK, ROSE_QUARTZ_ORE_BLOCK, ROSE_QUARTZ_ITEM, BEEHIVE_BLOCK, HONEYCOMB_ITEM, HONEY_BOTTLE_ITEM, WOLF_FANG_ITEM, DOG_TREAT_ITEM, terrainBiome, terrainWaterLevel, isLavaBlockType, isWaterBlockType, type TerrainModifications } from './worldgen.js';
 
 const WORLD_H = TERRAIN_WORLD_HEIGHT;
 const CHUNK_SIZE = TERRAIN_CHUNK_SIZE;
@@ -15,7 +15,13 @@ const SPAWN_GROUND_Y = TERRAIN_VERTICAL_OFFSET + 10;
 const SPAWN_FEET_Y = SPAWN_GROUND_Y + 1;
 const TICK_RATE = 20;
 const DAY_TICKS = TICK_RATE * 60 * 20; // 20-minute day at the actual room tick rate
-const WALK_SPEED = 6.2;
+const WALK_SPEED = 4.25;
+const SPRINT_SPEED = 5.9;
+const CROUCH_SPEED = 2.1;
+const CROUCH_HEIGHT = 1.5;
+const STANDING_EYE_HEIGHT = 1.62;
+const CROUCH_EYE_HEIGHT = 1.22;
+const PLAYER_ATTACK_COOLDOWN_TICKS = Math.round(TICK_RATE * 0.6);
 const JUMP_SPEED = 9.2;
 const TERRAIN_GROUPS = 0x00010004; // terrain collides with dropped items; player motion uses voxel queries
 const DROP_GROUPS = 0x00040005; // drops collide with terrain and other drops
@@ -127,6 +133,15 @@ const MOSSY_BRICKS = MOSSY_BRICKS_BLOCK, CRACKED_STONE_BRICKS = CRACKED_STONE_BR
 const QUARTZ = QUARTZ_BLOCK, COPPER_BLOCK_TYPE = COPPER_BLOCK, BLUE_ICE = BLUE_ICE_BLOCK;
 const IRON_PICKAXE = IRON_PICKAXE_ITEM, GOAT_HORN = GOAT_HORN_ITEM, FROG_SLIME = FROG_SLIME_ITEM;
 const TURTLE_SHELL = TURTLE_SHELL_ITEM, DUCK_FEATHER = DUCK_FEATHER_ITEM, REED_SEEDS = REED_SEEDS_ITEM;
+const CALCITE = CALCITE_BLOCK, DEEPSLATE = DEEPSLATE_BLOCK, DEEPSLATE_BRICKS = DEEPSLATE_BRICKS_BLOCK;
+const MOSSY_COBBLESTONE = MOSSY_COBBLESTONE_BLOCK, SMOOTH_SANDSTONE = SMOOTH_SANDSTONE_BLOCK, TERRACOTTA = TERRACOTTA_BLOCK;
+const PRISMARINE = PRISMARINE_BLOCK, SEA_LANTERN = SEA_LANTERN_BLOCK, PACKED_ICE = PACKED_ICE_BLOCK;
+const DARK_OAK_LOG = DARK_OAK_LOG_BLOCK, DARK_OAK_LEAVES = DARK_OAK_LEAVES_BLOCK, DARK_OAK_PLANKS = DARK_OAK_PLANKS_ITEM;
+const SALT_ORE = SALT_ORE_BLOCK, SALT_CRYSTAL = SALT_CRYSTAL_ITEM, TIN_ORE = TIN_ORE_BLOCK;
+const RAW_TIN = RAW_TIN_ITEM, TIN_INGOT = TIN_INGOT_ITEM, TIN_BLOCK = TIN_BLOCK_BLOCK;
+const MARBLE_BRICKS = MARBLE_BRICKS_BLOCK, POLISHED_BASALT = POLISHED_BASALT_BLOCK, ROSE_QUARTZ_ORE = ROSE_QUARTZ_ORE_BLOCK;
+const ROSE_QUARTZ = ROSE_QUARTZ_ITEM, BEEHIVE = BEEHIVE_BLOCK, HONEYCOMB = HONEYCOMB_ITEM;
+const HONEY_BOTTLE = HONEY_BOTTLE_ITEM, WOLF_FANG = WOLF_FANG_ITEM, DOG_TREAT = DOG_TREAT_ITEM;
 
 type Player = {
   name: string;
@@ -149,6 +164,8 @@ type Player = {
   yaw: number;
   pitch: number;
   move: [number, number];
+  sprinting: boolean;
+  crouching: boolean;
   lastInputTick: number;
   jumpHeld: boolean;
   jumpRequested: boolean;
@@ -199,12 +216,15 @@ type Player = {
   mineProgress: number;
 };
 
+function playerHeight(player: Pick<Player, 'crouching'>): number { return player.crouching ? CROUCH_HEIGHT : PLAYER_HEIGHT; }
+function playerEyeHeight(player: Pick<Player, 'crouching'>): number { return player.crouching ? CROUCH_EYE_HEIGHT : STANDING_EYE_HEIGHT; }
+
 type DroppedItem = { id: number; item: number; count: number; body: number; x: number; y: number; z: number; age: number };
 type BlockBreakEvent = { id: number; x: number; y: number; z: number; block: number; time: number };
 type FallingSand = { x: number; y: number; z: number; progress: number; block: number; displacedWater?: number };
 type FlowingWater = { x: number; y: number; z: number; distance: number; level: number; falling?: boolean };
 type AnimalKind = 'pig' | 'sheep' | 'cow' | 'chicken' | 'rabbit' | 'fox' | 'wolf' | 'deer' | 'goat' | 'frog' | 'duck' | 'turtle';
-type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; dirX: number; dirZ: number; hp: number; hurtTicks: number; knockbackX: number; knockbackZ: number; nextWanderAt: number; speed: number };
+type Animal = { id: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; direction: number; dirX: number; dirZ: number; hp: number; hurtTicks: number; knockbackX: number; knockbackZ: number; nextWanderAt: number; speed: number; targetPlayerId?: string; angerUntil?: number; biteCooldown?: number };
 type AnimalDeathEvent = { eventId: number; animalId: number; kind: AnimalKind; x: number; y: number; z: number; yaw: number; time: number };
 type CriticalHitEvent = { eventId: number; x: number; y: number; z: number; time: number };
 type TerrainWorld = {
@@ -652,7 +672,7 @@ function trySpawnAnimal(state: ModdcraftState, kind: AnimalKind, x: number, z: n
     direction, yaw: ANIMAL_DIRECTIONS[direction].yaw,
     hp: animalHealth(kind), hurtTicks: 0, knockbackX: 0, knockbackZ: 0,
     dirX: ANIMAL_DIRECTIONS[direction].dx, dirZ: ANIMAL_DIRECTIONS[direction].dz,
-    nextWanderAt: state.time + 30 + Math.floor(rng() * 150), speed: animalSpeed(kind),
+    nextWanderAt: state.time + 30 + Math.floor(rng() * 150), speed: animalSpeed(kind), targetPlayerId: undefined, angerUntil: 0, biteCooldown: 0,
   });
   return true;
 }
@@ -744,13 +764,62 @@ function moveAnimalWithCollision(state: ModdcraftState, animal: Animal, dx: numb
 function simulateAnimals(state: ModdcraftState, rng: () => number): void {
   spawnWildlifeNearPlayers(state, rng);
   const dt = 1 / TICK_RATE;
-  const players = Object.keys(state.players).sort().map((id) => state.players[id]).filter(Boolean);
+  const players = Object.keys(state.players).sort().map((id) => ({ id, player: state.players[id] })).filter((entry) => !!entry.player);
   let writeIndex = 0;
   for (let animalIndex = 0; animalIndex < state.animals.length; animalIndex++) {
     const animal = state.animals[animalIndex];
     if (animal.hurtTicks > 0) animal.hurtTicks--;
-    // Keep only a fixed next-change time in replicated state; don't mutate countdowns every tick.
-    if (state.time >= animal.nextWanderAt) {
+    if ((animal.biteCooldown || 0) > 0) animal.biteCooldown = (animal.biteCooldown || 0) - 1;
+
+    let chasing = false;
+    let target: Player | undefined;
+    if (animal.kind === 'wolf' && animal.targetPlayerId && state.time < (animal.angerUntil || 0)) {
+      target = state.players[animal.targetPlayerId];
+      if (!target || target.dead || target.health <= 0 || (target.x - animal.x) ** 2 + (target.z - animal.z) ** 2 > 42 ** 2) {
+        animal.targetPlayerId = undefined;
+        animal.angerUntil = 0;
+        target = undefined;
+      }
+    } else if (animal.kind === 'wolf' && animal.targetPlayerId) {
+      animal.targetPlayerId = undefined;
+      animal.angerUntil = 0;
+    }
+
+    if (target && animal.kind === 'wolf') {
+      const dx = target.x - animal.x, dz = target.z - animal.z;
+      const distance = Math.hypot(dx, dz) || 1;
+      let chaseDirection = 0;
+      let bestDot = -Infinity;
+      for (let dir = 0; dir < ANIMAL_DIRECTIONS.length; dir++) {
+        const candidate = ANIMAL_DIRECTIONS[dir];
+        const dot = candidate.dx * dx + candidate.dz * dz;
+        if (dot > bestDot) { bestDot = dot; chaseDirection = dir; }
+      }
+      animal.direction = chaseDirection;
+      animal.yaw = ANIMAL_DIRECTIONS[chaseDirection].yaw;
+      animal.dirX = ANIMAL_DIRECTIONS[chaseDirection].dx;
+      animal.dirZ = ANIMAL_DIRECTIONS[chaseDirection].dz;
+      animal.speed = distance > 1.0 ? 6.5 : 0;
+      animal.nextWanderAt = state.time + 10;
+      chasing = true;
+
+      // Server-side bite: short reach, vertical check and cooldown. Player damage remains authoritative.
+      if (distance <= 1.12 && Math.abs(target.y - animal.y) <= 1.75 && (animal.biteCooldown || 0) <= 0 && target.hurtCooldown <= 0) {
+        target.health = Math.max(0, target.health - 2);
+        target.hurtTicks = Math.max(target.hurtTicks, 12);
+        target.hurtCooldown = Math.max(target.hurtCooldown, Math.round(TICK_RATE * 0.85));
+        target.knockbackX = Math.max(-20, Math.min(20, target.knockbackX + (dx / distance) * 7.5));
+        target.knockbackZ = Math.max(-20, Math.min(20, target.knockbackZ + (dz / distance) * 7.5));
+        target.vy = Math.max(target.vy, 2.2);
+        target.grounded = false;
+        target.fallTop = Math.max(target.fallTop, target.y);
+        animal.biteCooldown = Math.round(TICK_RATE * 1.05);
+        setNotice(target, 'A wolf bites you (-2 HP)!', state.time);
+      }
+    }
+
+    // Passive animals and wolves without an active target retain deterministic wandering.
+    if (!chasing && state.time >= animal.nextWanderAt) {
       animal.nextWanderAt = state.time + 50 + Math.floor(rng() * 130);
       animal.direction = Math.floor(rng() * ANIMAL_DIRECTIONS.length);
       animal.yaw = ANIMAL_DIRECTIONS[animal.direction].yaw;
@@ -763,35 +832,33 @@ function simulateAnimals(state: ModdcraftState, rng: () => number): void {
       const direction = ANIMAL_DIRECTIONS[animal.direction] || ANIMAL_DIRECTIONS[0];
       const step = animal.speed * dt * direction.scale;
       const supportType = blockAt(state.blocks, Math.floor(animal.x), Math.max(0, Math.floor(animal.y - 0.05)), Math.floor(animal.z));
-      const iceSlide = supportType === ICE ? 1.32 : 1;
+      const iceSlide = supportType === ICE || supportType === PACKED_ICE ? 1.32 : 1;
       const dx = direction.dx * step * iceSlide + animal.knockbackX * dt;
       const dz = direction.dz * step * iceSlide + animal.knockbackZ * dt;
       animal.knockbackX *= 0.72;
       animal.knockbackZ *= 0.72;
       const moved = moveAnimalWithCollision(state, animal, dx, dz);
       if (!moved) {
-        // Collision-aware substeps prevent mobs from being pushed through walls or left inside blocks.
-        animal.direction = (animal.direction + 2 + Math.floor(rng() * 5)) % ANIMAL_DIRECTIONS.length;
+        // Chasing wolves turn around obstacle edges; passive wildlife keeps randomized wandering.
+        animal.direction = chasing ? (animal.direction + 1) % ANIMAL_DIRECTIONS.length : (animal.direction + 2 + Math.floor(rng() * 5)) % ANIMAL_DIRECTIONS.length;
         animal.yaw = ANIMAL_DIRECTIONS[animal.direction].yaw;
         animal.dirX = ANIMAL_DIRECTIONS[animal.direction].dx;
         animal.dirZ = ANIMAL_DIRECTIONS[animal.direction].dz;
-        animal.nextWanderAt = state.time + 20 + Math.floor(rng() * 40);
+        if (!chasing) animal.nextWanderAt = state.time + 20 + Math.floor(rng() * 40);
       }
     }
-    // Remove wildlife that has been left far behind; nearby players always retain local fauna.
-    const nearby = players.length === 0 || players.some((player) => (player.x - animal.x) ** 2 + (player.z - animal.z) ** 2 <= 128 ** 2);
+    const nearby = players.length === 0 || players.some(({ player }) => (player.x - animal.x) ** 2 + (player.z - animal.z) ** 2 <= 128 ** 2);
     if (nearby) {
       if (writeIndex !== animalIndex) state.animals[writeIndex] = animal;
       writeIndex++;
     }
   }
-  // Preserve array/object identity on ordinary ticks; only mutate the collection when wildlife is removed.
   if (writeIndex !== state.animals.length) state.animals.length = writeIndex;
 }
 
 type AnimalRayHit = { animal: Animal; distance: number };
 function traceAnimal(state: ModdcraftState, p: Player): AnimalRayHit | null {
-  const ox = p.x, oy = p.y + 1.62, oz = p.z;
+  const ox = p.x, oy = p.y + playerEyeHeight(p), oz = p.z;
   const cp = Math.cos(p.pitch);
   const dx = Math.sin(p.yaw) * cp, dy = Math.sin(p.pitch), dz = -Math.cos(p.yaw) * cp;
   let closest: AnimalRayHit | null = null;
@@ -808,7 +875,7 @@ function traceAnimal(state: ModdcraftState, p: Player): AnimalRayHit | null {
 
 type PlayerRayHit = { playerId: string; player: Player; distance: number };
 function tracePlayer(state: ModdcraftState, playerId: string, p: Player): PlayerRayHit | null {
-  const ox = p.x, oy = p.y + 1.62, oz = p.z;
+  const ox = p.x, oy = p.y + playerEyeHeight(p), oz = p.z;
   const cp = Math.cos(p.pitch);
   const dx = Math.sin(p.yaw) * cp, dy = Math.sin(p.pitch), dz = -Math.cos(p.yaw) * cp;
   const horizontalSquared = dx * dx + dz * dz;
@@ -826,7 +893,7 @@ function tracePlayer(state: ModdcraftState, playerId: string, p: Player): Player
     const rz = oz + dz * along - other.z;
     if (rx * rx + rz * rz > 0.78 * 0.78) continue;
     const rayY = oy + dy * along;
-    if (rayY < other.y + 0.05 || rayY > other.y + PLAYER_HEIGHT + 0.05) continue;
+    if (rayY < other.y + 0.05 || rayY > other.y + playerHeight(other) + 0.05) continue;
     closest = { playerId: otherId, player: other, distance: along };
   }
   return closest;
@@ -840,7 +907,7 @@ function touchesCactus(blocks: TerrainWorld, p: Player): boolean {
   const minZ = Math.floor(p.z - PLAYER_RADIUS - 0.055);
   const maxZ = Math.floor(p.z + PLAYER_RADIUS + 0.055);
   const minY = Math.max(0, Math.floor(p.y + 0.08));
-  const maxY = Math.min(WORLD_H - 1, Math.floor(p.y + PLAYER_HEIGHT - 0.08));
+  const maxY = Math.min(WORLD_H - 1, Math.floor(p.y + playerHeight(p) - 0.08));
   for (let y = minY; y <= maxY; y++) {
     for (let z = minZ; z <= maxZ; z++) {
       for (let x = minX; x <= maxX; x++) {
@@ -867,6 +934,7 @@ function killAnimal(state: ModdcraftState, world: RapierWorld, animal: Animal, p
   } else if (animal.kind === 'wolf') {
     if (rng() < 0.8) spawnDrop(state, world, WOLF_PELT, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
     if (rng() < 0.45) spawnDrop(state, world, RAW_MUTTON, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
+    if (rng() < 0.36) spawnDrop(state, world, WOLF_FANG, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
   } else if (animal.kind === 'deer') {
     for (let i = 0; i < amount(1, 2); i++) spawnDrop(state, world, RAW_MUTTON, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
     if (rng() < 0.32) spawnDrop(state, world, DEER_ANTLER, Math.floor(animal.x), Math.floor(animal.y), Math.floor(animal.z), rng);
@@ -1151,13 +1219,13 @@ function solidAt(blocks: TerrainWorld, _x: number, y: number, _z: number): boole
   return !isNonSolidBlock(blockAt(blocks, _x, y, _z));
 }
 
-function canOccupy(blocks: TerrainWorld, x: number, y: number, z: number): boolean {
+function canOccupy(blocks: TerrainWorld, x: number, y: number, z: number, height = PLAYER_HEIGHT): boolean {
   const minX = Math.floor(x - PLAYER_RADIUS + 0.001);
   const maxX = Math.floor(x + PLAYER_RADIUS - 0.001);
   const minZ = Math.floor(z - PLAYER_RADIUS + 0.001);
   const maxZ = Math.floor(z + PLAYER_RADIUS - 0.001);
   const minY = Math.floor(y + 0.001);
-  const maxY = Math.floor(y + PLAYER_HEIGHT - 0.001);
+  const maxY = Math.floor(y + height - 0.001);
   for (let by = minY; by <= maxY; by++) {
     for (let bz = minZ; bz <= maxZ; bz++) {
       for (let bx = minX; bx <= maxX; bx++) {
@@ -1246,11 +1314,12 @@ function planksForLog(item: number): number {
   if (item === ACACIA_LOG) return ACACIA_PLANKS;
   if (item === CHERRY_LOG) return CHERRY_PLANKS;
   if (item === REDWOOD_LOG) return REDWOOD_PLANKS;
+  if (item === DARK_OAK_LOG) return DARK_OAK_PLANKS;
   if (item === BAMBOO) return BAMBOO_PLANKS;
   return PLANKS;
 }
-const WOOD_LOG_TYPES = [LOG, BIRCH_LOG, PINE_LOG, MANGROVE_LOG, ACACIA_LOG, CHERRY_LOG, REDWOOD_LOG, BAMBOO];
-const WOOD_PLANK_TYPES = [PLANKS, BIRCH_PLANKS, PINE_PLANKS, MANGROVE_PLANKS, ACACIA_PLANKS, CHERRY_PLANKS, BAMBOO_PLANKS, REDWOOD_PLANKS];
+const WOOD_LOG_TYPES = [LOG, BIRCH_LOG, PINE_LOG, MANGROVE_LOG, ACACIA_LOG, CHERRY_LOG, REDWOOD_LOG, DARK_OAK_LOG, BAMBOO];
+const WOOD_PLANK_TYPES = [PLANKS, BIRCH_PLANKS, PINE_PLANKS, MANGROVE_PLANKS, ACACIA_PLANKS, CHERRY_PLANKS, BAMBOO_PLANKS, REDWOOD_PLANKS, DARK_OAK_PLANKS];
 
 function selectedItem(p: Player): number {
   return p.slots[p.selected] || AIR;
@@ -1296,6 +1365,16 @@ function craft(p: Player, recipe: number, time: number): void {
       removeItem(p, ICE, 4); addItem(p, BLUE_ICE, 4); made = true;
     } else if (recipe === 15 && itemCount(p, RAW_IRON) >= 3 && itemCount(p, STICKS) >= 2 && hasOutputSpace(p, IRON_PICKAXE, 1, [{ item: RAW_IRON, count: 3 }, { item: STICKS, count: 2 }])) {
       removeItem(p, RAW_IRON, 3); removeItem(p, STICKS, 2); addItem(p, IRON_PICKAXE, 1); made = true;
+    } else if (recipe === 16 && itemCount(p, RAW_TIN) >= 2 && hasOutputSpace(p, TIN_INGOT, 1, [{ item: RAW_TIN, count: 2 }])) {
+      removeItem(p, RAW_TIN, 2); addItem(p, TIN_INGOT, 1); made = true;
+    } else if (recipe === 17 && itemCount(p, DEEPSLATE) >= 4 && hasOutputSpace(p, DEEPSLATE_BRICKS, 4, [{ item: DEEPSLATE, count: 4 }])) {
+      removeItem(p, DEEPSLATE, 4); addItem(p, DEEPSLATE_BRICKS, 4); made = true;
+    } else if (recipe === 18 && itemCount(p, HONEYCOMB) >= 3 && hasOutputSpace(p, HONEY_BOTTLE, 1, [{ item: HONEYCOMB, count: 3 }])) {
+      removeItem(p, HONEYCOMB, 3); addItem(p, HONEY_BOTTLE, 1); made = true;
+    } else if (recipe === 19 && itemCount(p, RAW_MUTTON) >= 1 && itemCount(p, HONEY_BOTTLE) >= 1 && hasOutputSpace(p, DOG_TREAT, 2, [{ item: RAW_MUTTON, count: 1 }, { item: HONEY_BOTTLE, count: 1 }])) {
+      removeItem(p, RAW_MUTTON, 1); removeItem(p, HONEY_BOTTLE, 1); addItem(p, DOG_TREAT, 2); made = true;
+    } else if (recipe === 20 && itemCount(p, TIN_INGOT) >= 4 && hasOutputSpace(p, TIN_BLOCK, 1, [{ item: TIN_INGOT, count: 4 }])) {
+      removeItem(p, TIN_INGOT, 4); addItem(p, TIN_BLOCK, 1); made = true;
     }
     if (!made) break;
     crafts++;
@@ -1358,8 +1437,34 @@ function getCraftGridRecipe(p: Player): CraftGridRecipe | null {
       if (indices.every((index) => grid[index] === CRYSTAL)) return { item: QUARTZ, amount: 4, consumed: indices };
       if (indices.every((index) => grid[index] === COPPER_INGOT_ITEM)) return { item: COPPER_BLOCK_TYPE, amount: 1, consumed: indices };
       if (indices.every((index) => grid[index] === ICE)) return { item: BLUE_ICE, amount: 4, consumed: indices };
+      if (indices.every((index) => grid[index] === DEEPSLATE)) return { item: DEEPSLATE_BRICKS, amount: 4, consumed: indices };
+      if (indices.every((index) => grid[index] === SANDSTONE)) return { item: SMOOTH_SANDSTONE, amount: 4, consumed: indices };
+      if (indices.every((index) => grid[index] === BASALT)) return { item: POLISHED_BASALT, amount: 4, consumed: indices };
+      if (indices.every((index) => grid[index] === MARBLE)) return { item: MARBLE_BRICKS, amount: 4, consumed: indices };
+      if (indices.every((index) => grid[index] === ICE)) return { item: PACKED_ICE, amount: 1, consumed: indices };
+      if (indices.every((index) => grid[index] === TIN_INGOT)) return { item: TIN_BLOCK, amount: 1, consumed: indices };
+      if (indices.every((index) => grid[index] === CLAY)) return { item: TERRACOTTA, amount: 4, consumed: indices };
+      if (indices.filter((index) => grid[index] === COBBLESTONE).length === 3 && indices.filter((index) => grid[index] === MOSS).length === 1) return { item: MOSSY_COBBLESTONE, amount: 4, consumed: indices };
+      if (indices.filter((index) => grid[index] === PRISMARINE).length === 3 && indices.filter((index) => grid[index] === SALT_CRYSTAL).length === 1) return { item: SEA_LANTERN, amount: 1, consumed: indices };
     }
   }
+
+  if (occupied.length === 3 && occupied.every((index) => grid[index] === HONEYCOMB)) {
+    const width = p.craftingTableOpen ? 3 : 2;
+    const row = occupied.map((index) => Math.floor(index / width));
+    const col = occupied.map((index) => index % width);
+    const horizontal = row.every((value) => value === row[0]) && Math.max(...col) - Math.min(...col) === 2;
+    const vertical = col.every((value) => value === col[0]) && Math.max(...row) - Math.min(...row) === 2;
+    if (horizontal || vertical) return { item: HONEY_BOTTLE, amount: 1, consumed: occupied };
+  }
+
+  if (occupied.length === 2 && occupied.some((index) => grid[index] === RAW_MUTTON) && occupied.some((index) => grid[index] === HONEY_BOTTLE)) {
+    const [a, b] = occupied; const width = p.craftingTableOpen ? 3 : 2;
+    const adjacent = (Math.floor(a / width) === Math.floor(b / width) && Math.abs(a - b) === 1) || Math.abs(a - b) === width;
+    if (adjacent) return { item: DOG_TREAT, amount: 2, consumed: occupied };
+  }
+
+  if (p.craftingTableOpen && occupied.length === 9 && grid.every((item) => item === ICE)) return { item: PACKED_ICE, amount: 1, consumed: occupied };
 
   if (p.craftingTableOpen && occupied.length === 5) {
     const brickCorners = [0, 2, 6, 8];
@@ -1495,7 +1600,7 @@ function applyInventoryAction(p: Player, from: number, to: number, mode: number,
 
 function traceBlock(state: ModdcraftState, p: Player): Hit | null {
   const ox = p.x;
-  const oy = p.y + 1.62;
+  const oy = p.y + playerEyeHeight(p);
   const oz = p.z;
   const cp = Math.cos(p.pitch);
   const dx = Math.sin(p.yaw) * cp;
@@ -1548,7 +1653,7 @@ function canPlaceAt(state: ModdcraftState, p: Player, x: number, y: number, z: n
   for (const id of Object.keys(state.players).sort()) {
     const other = state.players[id];
     const horizontal = Math.abs(x + 0.5 - other.x) < 0.78 && Math.abs(z + 0.5 - other.z) < 0.78;
-    const vertical = y < other.y + PLAYER_HEIGHT && y + 1 > other.y;
+    const vertical = y < other.y + playerHeight(other) && y + 1 > other.y;
     if (horizontal && vertical) return false;
   }
   return true;
@@ -1569,9 +1674,14 @@ function dropFor(block: number): number {
   if (block === AMETHYST_ORE) return AMETHYST_SHARD;
   if (block === AMBER_ORE) return AMBER;
   if (block === CRYSTAL_ORE) return CRYSTAL;
-  if (block === LAVA || block === MAGMA || block === MOSSY_MARBLE || block === DRIED_MUD || block === TUFF || block === TUFF_BRICKS || block === REDWOOD_LOG || block === REDWOOD_LEAVES || block === DRIPSTONE || block === POINTED_DRIPSTONE || block === MANGROVE_ROOTS || block === GLOW_LICHEN || block === SCULK || block === SCULK_SENSOR || block === SUSPICIOUS_SAND || block === CHISELED_STONE || block === COPPER_GRATE || block === AMETHYST_CLUSTER) return block;
+  if (block === SALT_ORE) return SALT_CRYSTAL;
+  if (block === TIN_ORE) return RAW_TIN;
+  if (block === ROSE_QUARTZ_ORE) return ROSE_QUARTZ;
+  if (block === DEEPSLATE) return DEEPSLATE;
+  if (block === BEEHIVE) return HONEYCOMB;
+  if (block === LAVA || block === MAGMA || block === MOSSY_MARBLE || block === DRIED_MUD || block === TUFF || block === TUFF_BRICKS || block === REDWOOD_LOG || block === REDWOOD_LEAVES || block === DRIPSTONE || block === POINTED_DRIPSTONE || block === MANGROVE_ROOTS || block === GLOW_LICHEN || block === SCULK || block === SCULK_SENSOR || block === SUSPICIOUS_SAND || block === CHISELED_STONE || block === COPPER_GRATE || block === AMETHYST_CLUSTER || block === CALCITE || block === DEEPSLATE_BRICKS || block === MOSSY_COBBLESTONE || block === SMOOTH_SANDSTONE || block === TERRACOTTA || block === PRISMARINE || block === SEA_LANTERN || block === PACKED_ICE || block === DARK_OAK_LOG || block === DARK_OAK_LEAVES || block === DARK_OAK_PLANKS || block === TIN_BLOCK || block === MARBLE_BRICKS || block === POLISHED_BASALT || block === BEEHIVE) return block;
   if (block === BROWN_MUSHROOM || block === RED_MUSHROOM) return block;
-  if (block === BLUE_ORCHID || block === FERN || block === GLOW_LICHEN || block === WHITE_DAISY || block === PURPLE_WILDFLOWER || block === GLOWCAP || block === MOSSY_BRICKS || block === CRACKED_STONE_BRICKS || block === QUARTZ || block === COPPER_BLOCK_TYPE || block === BLUE_ICE) return block;
+  if (block === BLUE_ORCHID || block === FERN || block === GLOW_LICHEN || block === WHITE_DAISY || block === PURPLE_WILDFLOWER || block === GLOWCAP || block === MOSSY_BRICKS || block === CRACKED_STONE_BRICKS || block === QUARTZ || block === COPPER_BLOCK_TYPE || block === BLUE_ICE || block === TIN_BLOCK || block === SEA_LANTERN || block === DEEPSLATE_BRICKS || block === MOSSY_COBBLESTONE || block === SMOOTH_SANDSTONE || block === TERRACOTTA || block === PRISMARINE || block === PACKED_ICE || block === DARK_OAK_LEAVES || block === DARK_OAK_PLANKS || block === MARBLE_BRICKS || block === POLISHED_BASALT) return block;
   if (block === BEDROCK) return AIR;
   if (block === BAMBOO) return BAMBOO;
   if ([MANGROVE_LOG, ACACIA_LOG, CHERRY_LOG].includes(block)) return block;
@@ -1910,15 +2020,15 @@ function resolvePlayerCollisions(state: ModdcraftState, playerIds: string[]): vo
     if (!a || a.dead) continue;
     for (let j = i + 1; j < playerIds.length; j++) {
       const b = state.players[playerIds[j]];
-      if (!b || b.dead || a.y >= b.y + PLAYER_HEIGHT || b.y >= a.y + PLAYER_HEIGHT) continue;
+      if (!b || b.dead || a.y >= b.y + playerHeight(b) || b.y >= a.y + playerHeight(a)) continue;
       let dx = b.x - a.x, dz = b.z - a.z;
       let distance = Math.sqrt(dx * dx + dz * dz);
       if (distance >= minimum) continue;
       if (distance < 0.0001) { dx = playerIds[i] < playerIds[j] ? -1 : 1; dz = 0; distance = 1; }
       const nx = dx / distance, nz = dz / distance;
       const separation = (minimum - distance + 0.006) * 0.5;
-      const aMove = movePlayerOnVoxels(state.blocks, a.x, a.y, a.z, -nx * separation, 0, -nz * separation, (x, y, z) => canOccupy(state.blocks, x, y, z), false);
-      const bMove = movePlayerOnVoxels(state.blocks, b.x, b.y, b.z, nx * separation, 0, nz * separation, (x, y, z) => canOccupy(state.blocks, x, y, z), false);
+      const aMove = movePlayerOnVoxels(state.blocks, a.x, a.y, a.z, -nx * separation, 0, -nz * separation, (x, y, z) => canOccupy(state.blocks, x, y, z, playerHeight(a)), false);
+      const bMove = movePlayerOnVoxels(state.blocks, b.x, b.y, b.z, nx * separation, 0, nz * separation, (x, y, z) => canOccupy(state.blocks, x, y, z, playerHeight(b)), false);
       a.x = aMove.x; a.z = aMove.z; b.x = bMove.x; b.z = bMove.z;
       // Separation is authoritative and deterministic. The small impulse makes touching
       // avatars push against each other rather than endlessly occupying the same cylinder.
@@ -1937,7 +2047,7 @@ function resolvePlayerAnimalCollisions(state: ModdcraftState, playerIds: string[
     if (!player || player.dead) continue;
     for (const animal of animals) {
       if (!state.animals.some((entry) => entry.id === animal.id)) continue;
-      if (player.y >= animal.y + animalHeight(animal.kind) || animal.y >= player.y + PLAYER_HEIGHT) continue;
+      if (player.y >= animal.y + animalHeight(animal.kind) || animal.y >= player.y + playerHeight(player)) continue;
       let dx = animal.x - player.x, dz = animal.z - player.z;
       let distance = Math.sqrt(dx * dx + dz * dz);
       const minimum = PLAYER_RADIUS + animalRadius(animal.kind);
@@ -1948,7 +2058,7 @@ function resolvePlayerAnimalCollisions(state: ModdcraftState, playerIds: string[
       const oldX = animal.x, oldZ = animal.z;
       moveAnimalWithCollision(state, animal, nx * push, nz * push);
       if (Math.hypot(animal.x - oldX, animal.z - oldZ) < push * 0.2) {
-        const moved = movePlayerOnVoxels(state.blocks, player.x, player.y, player.z, -nx * push * 0.7, 0, -nz * push * 0.7, (x, y, z) => canOccupy(state.blocks, x, y, z), false);
+        const moved = movePlayerOnVoxels(state.blocks, player.x, player.y, player.z, -nx * push * 0.7, 0, -nz * push * 0.7, (x, y, z) => canOccupy(state.blocks, x, y, z, playerHeight(player)), false);
         player.x = moved.x; player.z = moved.z;
       }
     }
@@ -1963,6 +2073,7 @@ function createPlayer(name: string, x: number, y: number, z: number): Player {
     vx: 0, vy: 0, vz: 0,
     yaw: 0, pitch: 0,
     move: [0, 0],
+    sprinting: false, crouching: false,
     dead: false, respawnRequested: false, lastRespawnAction: 0, respawnSeen: false,
     lastDropAction: 0, dropRequested: false, dropWholeStack: false,
     lastInputTick: 0,
@@ -2028,7 +2139,7 @@ function respawnPlayer(state: ModdcraftState, playerId: string, p: Player, world
   const spawn = findSpawnPosition(state, playerId, { x: p.x, z: p.z });
   p.x = spawn.x; p.y = spawn.y; p.z = spawn.z;
   p.spawnX = spawn.x; p.spawnY = spawn.y; p.spawnZ = spawn.z;
-  p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0];
+  p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0]; p.sprinting = false; p.crouching = false;
   p.jumpHeld = false; p.jumpRequested = false; p.jumpBuffer = 0; p.coyoteTicks = 0; p.fallThroughWater = false;
   p.mine = false; p.place = false; p.placePressed = false; p.craft = 0;
   p.health = 20; p.hunger = 20; p.air = 300; p.drownTicks = 0;
@@ -2046,7 +2157,7 @@ function respawnPlayer(state: ModdcraftState, playerId: string, p: Player, world
 
 export default defineSim({
   name: 'moddcraft',
-  version: '0.1-alpha.107',
+  version: '0.1-alpha.110',
   // Predict the shared world so remote-player motion starts from current inputs. Chunk terrain is
   // generated deterministically and distant simulation chunks are pruned to bound memory.
   predict: 'world',
@@ -2072,7 +2183,7 @@ export default defineSim({
     inventoryTo: 'u8',
     inventoryMode: 'u8',
     respawn: 'u8',
-    buttons: { flags: ['jump', 'mine', 'place'] },
+    buttons: { flags: ['jump', 'mine', 'place', 'sprint', 'crouch'] },
   },
 
   init(ctx): ModdcraftState {
@@ -2149,13 +2260,17 @@ export default defineSim({
     if (p.dead) {
       // A dead player can only request Respawn. Ignore stale movement, mining, placement,
       // inventory and crafting input until the authoritative respawn transition.
-      p.move = [0, 0]; p.jumpHeld = false; p.jumpRequested = false; p.jumpBuffer = 0;
+      p.move = [0, 0]; p.jumpHeld = false; p.jumpRequested = false; p.jumpBuffer = 0; p.sprinting = false; p.crouching = false;
       p.mine = false; p.place = false; p.placePressed = false; p.craft = 0; p.dropRequested = false; p.dropWholeStack = false;
       const deadEcs = playerEcsByState.get(state) || synchronizePlayerEcs(state);
       writePlayerToEcs(deadEcs, id, p);
       return;
     }
     p.move = [input.move[0] / 127, input.move[1] / 127];
+    p.sprinting = !!input.buttons.sprint && !input.buttons.crouch;
+    if (input.buttons.crouch) p.crouching = true;
+    else if (canOccupy(state.blocks, p.x, p.y, p.z, PLAYER_HEIGHT)) p.crouching = false;
+    if (p.crouching) p.sprinting = false;
     p.yaw = input.look[0] / 1000;
     p.pitch = Math.max(-1.45, Math.min(1.45, input.look[1] / 1000));
     p.selected = Math.max(0, Math.min(8, Math.trunc(input.selected)));
@@ -2226,7 +2341,7 @@ export default defineSim({
       }
       if (!body) continue;
       if (p.dead) {
-        p.move = [0, 0]; p.jumpHeld = false; p.jumpRequested = false; p.mine = false; p.place = false; p.placePressed = false;
+        p.move = [0, 0]; p.jumpHeld = false; p.jumpRequested = false; p.sprinting = false; p.crouching = false; p.mine = false; p.place = false; p.placePressed = false;
         if (p.respawnRequested) {
           respawnPlayer(state, id, p, ctx.physics);
           body = ctx.physics.getRigidBody(p.body) || body;
@@ -2307,6 +2422,8 @@ export default defineSim({
         p.jumpHeld = false;
         p.jumpRequested = false;
         p.jumpBuffer = 0;
+        p.sprinting = false;
+        if (canOccupy(state.blocks, p.x, p.y, p.z, PLAYER_HEIGHT)) p.crouching = false;
         p.mine = false;
         p.place = false;
         p.placePressed = false;
@@ -2365,8 +2482,9 @@ export default defineSim({
       p.grounded = groundedOnVoxel(state.blocks, p.x, p.y, p.z, p.vy);
       const waterX = Math.floor(p.x), waterZ = Math.floor(p.z);
       const feetInWater = isWaterBlockType(blockAt(state.blocks, waterX, Math.floor(p.y + 0.05), waterZ));
-      const torsoInWater = isWaterBlockType(blockAt(state.blocks, waterX, Math.floor(p.y + PLAYER_HEIGHT * 0.52), waterZ));
-      const headUnderwater = isWaterBlockType(blockAt(state.blocks, waterX, Math.floor(p.y + PLAYER_HEIGHT - 0.08), waterZ));
+      const currentPlayerHeight = playerHeight(p);
+      const torsoInWater = isWaterBlockType(blockAt(state.blocks, waterX, Math.floor(p.y + currentPlayerHeight * 0.52), waterZ));
+      const headUnderwater = isWaterBlockType(blockAt(state.blocks, waterX, Math.floor(p.y + currentPlayerHeight - 0.08), waterZ));
       const inWater = feetInWater || torsoInWater || headUnderwater;
       // Entering water after a fall absorbs the entire impact, including when the player
       // continues down to the lake bed while submerged.
@@ -2396,8 +2514,9 @@ export default defineSim({
       const moveLength = Math.sqrt(strafe * strafe + forward * forward);
       if (moveLength > 1) { strafe /= moveLength; forward /= moveLength; }
       const ecsYaw = ecsInput.yaw[eid];
-      const desiredVx = (Math.sin(ecsYaw) * forward + Math.cos(ecsYaw) * strafe) * WALK_SPEED;
-      const desiredVz = (-Math.cos(ecsYaw) * forward + Math.sin(ecsYaw) * strafe) * WALK_SPEED;
+      const movementSpeed = p.crouching ? CROUCH_SPEED : p.sprinting ? SPRINT_SPEED : WALK_SPEED;
+      const desiredVx = (Math.sin(ecsYaw) * forward + Math.cos(ecsYaw) * strafe) * movementSpeed;
+      const desiredVz = (-Math.cos(ecsYaw) * forward + Math.sin(ecsYaw) * strafe) * movementSpeed;
 
       // Jump is edge-triggered and buffered for a short window, so a quick SPACE
       // press is not lost between ticks. No automatic hopping on block faces.
@@ -2443,7 +2562,7 @@ export default defineSim({
       const moved = movePlayerOnVoxels(
         state.blocks, ecsPosition.x[eid], ecsPosition.y[eid], ecsPosition.z[eid],
         p.vx * dt, p.vy * dt, p.vz * dt,
-        (x, y, z) => canOccupy(state.blocks, x, y, z),
+        (x, y, z) => canOccupy(state.blocks, x, y, z, playerHeight(p)),
         p.grounded && p.vy <= 0 && moveLength > 0.01,
       );
       p.x = moved.x; p.y = moved.y; p.z = moved.z;
@@ -2500,7 +2619,7 @@ export default defineSim({
             target.grounded = false;
             target.fallTop = Math.max(target.fallTop, target.y);
             if (critical) emitCriticalHit(state, target.x, target.y + PLAYER_HEIGHT * 0.72, target.z);
-            p.attackCooldown = Math.round(TICK_RATE * 0.45);
+            p.attackCooldown = PLAYER_ATTACK_COOLDOWN_TICKS;
             setNotice(target, `${critical ? 'CRITICAL HIT! ' : ''}Punched by ${p.name} (-${damage} HP)`, state.time);
             setNotice(p, `${critical ? 'Critical hit! ' : ''}Hit ${target.name} (-${damage} HP)`, state.time);
           }
@@ -2512,7 +2631,7 @@ export default defineSim({
             const damage = critical ? 2 : 1;
             target.hp -= damage;
             if (critical) emitCriticalHit(state, target.x, target.y + (target.kind === 'chicken' ? 0.70 : 0.92), target.z);
-            p.attackCooldown = Math.round(TICK_RATE * 0.45);
+            p.attackCooldown = PLAYER_ATTACK_COOLDOWN_TICKS;
             if (target.hp <= 0) killAnimal(state, ctx.physics, target, p, () => ctx.rng());
             else {
               target.hurtTicks = Math.max(target.hurtTicks, critical ? 16 : 10);
@@ -2521,22 +2640,31 @@ export default defineSim({
               const animalImpulse = critical ? 16 : 10.5;
               target.knockbackX = Math.max(-14, Math.min(14, target.knockbackX + (dx / length) * animalImpulse));
               target.knockbackZ = Math.max(-14, Math.min(14, target.knockbackZ + (dz / length) * animalImpulse));
-              // Pick the fixed direction most aligned with the vector away from the attacker.
-              // Animals flee for three seconds using deterministic directions, then resume wandering.
-              let fleeDirection = 0;
-              let bestDot = -Infinity;
-              for (let dir = 0; dir < ANIMAL_DIRECTIONS.length; dir++) {
-                const candidate = ANIMAL_DIRECTIONS[dir];
-                const dot = candidate.dx * dx + candidate.dz * dz;
-                if (dot > bestDot) { bestDot = dot; fleeDirection = dir; }
+              if (target.kind === 'wolf') {
+                // A harmed wolf locks onto the player who attacked it and retaliates.
+                // The chase is authoritative/deterministic and expires if the wolf loses track.
+                target.targetPlayerId = id;
+                target.angerUntil = state.time + TICK_RATE * 25;
+                target.speed = 6.5;
+                target.nextWanderAt = state.time + TICK_RATE * 25;
+                setNotice(p, 'The wolf is angry and is chasing you!', state.time);
+              } else {
+                // Passive animals flee for three seconds using deterministic directions.
+                let fleeDirection = 0;
+                let bestDot = -Infinity;
+                for (let dir = 0; dir < ANIMAL_DIRECTIONS.length; dir++) {
+                  const candidate = ANIMAL_DIRECTIONS[dir];
+                  const dot = candidate.dx * dx + candidate.dz * dz;
+                  if (dot > bestDot) { bestDot = dot; fleeDirection = dir; }
+                }
+                target.direction = fleeDirection;
+                target.yaw = ANIMAL_DIRECTIONS[fleeDirection].yaw;
+                target.dirX = ANIMAL_DIRECTIONS[fleeDirection].dx;
+                target.dirZ = ANIMAL_DIRECTIONS[fleeDirection].dz;
+                target.speed = animalSpeed(target.kind) * 2.5;
+                target.nextWanderAt = state.time + TICK_RATE * 3;
+                setNotice(p, `${critical ? 'Critical hit! ' : ''}${target.kind[0].toUpperCase()}${target.kind.slice(1)} startled (-${damage} HP)`, state.time);
               }
-              target.direction = fleeDirection;
-              target.yaw = ANIMAL_DIRECTIONS[fleeDirection].yaw;
-              target.dirX = ANIMAL_DIRECTIONS[fleeDirection].dx;
-              target.dirZ = ANIMAL_DIRECTIONS[fleeDirection].dz;
-              target.speed = animalSpeed(target.kind) * 2.5;
-              target.nextWanderAt = state.time + TICK_RATE * 3;
-              setNotice(p, `${critical ? 'Critical hit! ' : ''}${target.kind[0].toUpperCase()}${target.kind.slice(1)} startled (-${damage} HP)`, state.time);
             }
           }
         } else if (!hit || hit.type === BEDROCK) {
@@ -2550,8 +2678,8 @@ export default defineSim({
           const hasWoodenPickaxe = held === WOODEN_PICKAXE;
           const hasStonePickaxe = held === STONE_PICKAXE;
           const hasPickaxe = hasWoodenPickaxe || hasStonePickaxe;
-          const needsAnyPickaxe = hit.type === COAL_ORE || hit.type === COPPER_ORE || hit.type === AMBER_ORE;
-          const needsStonePickaxe = hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === DIAMOND_ORE || hit.type === OBSIDIAN || hit.type === AMETHYST_ORE;
+          const needsAnyPickaxe = hit.type === COAL_ORE || hit.type === COPPER_ORE || hit.type === AMBER_ORE || hit.type === SALT_ORE || hit.type === TIN_ORE || hit.type === DEEPSLATE;
+          const needsStonePickaxe = hit.type === IRON_ORE || hit.type === GOLD_ORE || hit.type === DIAMOND_ORE || hit.type === OBSIDIAN || hit.type === AMETHYST_ORE || hit.type === ROSE_QUARTZ_ORE;
           const canMineOre = needsStonePickaxe ? hasStonePickaxe : (needsAnyPickaxe ? hasPickaxe : true);
           if ((needsAnyPickaxe || needsStonePickaxe) && !canMineOre) {
             p.mineProgress = 0;
@@ -2601,14 +2729,14 @@ export default defineSim({
 
       if (!p.mine && p.actionCooldown === 0 && p.placePressed) {
         const item = selectedItem(p);
-        const foodValue = item === APPLE ? 6 : item === BEETROOT ? 3 : item === RAW_PORK || item === RAW_BEEF || item === RAW_MUTTON ? 4 : item === RAW_CHICKEN || item === CACTUS_FRUIT ? 3 : item === SWEET_BERRIES || item === GLOW_BERRIES ? 2 : item === AMBER ? 1 : 0;
+        const foodValue = item === APPLE || item === HONEY_BOTTLE ? 6 : item === DOG_TREAT ? 5 : item === BEETROOT ? 3 : item === RAW_PORK || item === RAW_BEEF || item === RAW_MUTTON ? 4 : item === RAW_CHICKEN || item === CACTUS_FRUIT ? 3 : item === SWEET_BERRIES || item === GLOW_BERRIES ? 2 : item === AMBER ? 1 : 0;
         if (foodValue > 0 && p.counts[p.selected] > 0 && p.hunger < 20) {
           p.hunger = Math.min(20, p.hunger + foodValue);
           p.counts[p.selected]--;
           if (p.counts[p.selected] <= 0) { p.counts[p.selected] = 0; p.slots[p.selected] = AIR; }
           setNotice(p, `Ate food (+${foodValue} hunger)`, state.time);
         } else {
-          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL || item === SANDSTONE || item === COBBLESTONE || item === BRICK_BLOCK || item === IRON_ORE || item === GOLD_ORE || item === TORCH || item === MOSSY_STONE || item === FURNACE || item === GRANITE || item === OBSIDIAN || item === DIAMOND_ORE || item === COPPER_ORE || item === CLAY || item === MUD || item === ICE || item === BASALT || item === MOSS || item === RED_SAND || item === PACKED_DIRT || item === AMETHYST_ORE || item === BIRCH_LOG || item === BIRCH_LEAVES || item === PINE_LOG || item === PINE_LEAVES || item === LIMESTONE || item === MARBLE || item === GLOWSTONE || item === AMBER_ORE || item === BLUE_ORCHID || item === BROWN_MUSHROOM || item === RED_MUSHROOM || item === FERN || item === LAVA || item === MAGMA || item === MANGROVE_LOG || item === MANGROVE_LEAVES || item === ACACIA_LOG || item === ACACIA_LEAVES || item === CHERRY_LOG || item === CHERRY_LEAVES || item === BAMBOO || item === CRYSTAL_ORE || item === MOSSY_MARBLE || item === DRIED_MUD || item === TUFF || item === TUFF_BRICKS || item === REDWOOD_LOG || item === REDWOOD_PLANKS || item === REDWOOD_LEAVES || item === DRIPSTONE || item === POINTED_DRIPSTONE || item === MANGROVE_ROOTS || item === GLOW_LICHEN || item === SCULK || item === SCULK_SENSOR || item === SUSPICIOUS_SAND || item === CHISELED_STONE || item === COPPER_GRATE || item === AMETHYST_CLUSTER || item === BIRCH_PLANKS || item === PINE_PLANKS || item === MANGROVE_PLANKS || item === ACACIA_PLANKS || item === CHERRY_PLANKS || item === BAMBOO_PLANKS || item === WHITE_DAISY || item === PURPLE_WILDFLOWER || item === GLOWCAP || item === MOSSY_BRICKS || item === CRACKED_STONE_BRICKS || item === QUARTZ || item === COPPER_BLOCK_TYPE || item === BLUE_ICE;
+          const placeable = item === GRASS || item === DIRT || item === STONE || item === LOG || item === LEAVES || item === SAND || item === SNOW || item === PLANKS || item === CRAFTING_TABLE || item === STONE_BRICKS || item === CACTUS || item === YELLOW_FLOWER || item === RED_FLOWER || item === WOOL || item === SANDSTONE || item === COBBLESTONE || item === BRICK_BLOCK || item === IRON_ORE || item === GOLD_ORE || item === TORCH || item === MOSSY_STONE || item === FURNACE || item === GRANITE || item === OBSIDIAN || item === DIAMOND_ORE || item === COPPER_ORE || item === CLAY || item === MUD || item === ICE || item === BASALT || item === MOSS || item === RED_SAND || item === PACKED_DIRT || item === AMETHYST_ORE || item === BIRCH_LOG || item === BIRCH_LEAVES || item === PINE_LOG || item === PINE_LEAVES || item === LIMESTONE || item === MARBLE || item === GLOWSTONE || item === AMBER_ORE || item === BLUE_ORCHID || item === BROWN_MUSHROOM || item === RED_MUSHROOM || item === FERN || item === LAVA || item === MAGMA || item === MANGROVE_LOG || item === MANGROVE_LEAVES || item === ACACIA_LOG || item === ACACIA_LEAVES || item === CHERRY_LOG || item === CHERRY_LEAVES || item === BAMBOO || item === CRYSTAL_ORE || item === MOSSY_MARBLE || item === DRIED_MUD || item === TUFF || item === TUFF_BRICKS || item === REDWOOD_LOG || item === REDWOOD_PLANKS || item === REDWOOD_LEAVES || item === DRIPSTONE || item === POINTED_DRIPSTONE || item === MANGROVE_ROOTS || item === GLOW_LICHEN || item === SCULK || item === SCULK_SENSOR || item === SUSPICIOUS_SAND || item === CHISELED_STONE || item === COPPER_GRATE || item === AMETHYST_CLUSTER || item === BIRCH_PLANKS || item === PINE_PLANKS || item === MANGROVE_PLANKS || item === ACACIA_PLANKS || item === CHERRY_PLANKS || item === BAMBOO_PLANKS || item === WHITE_DAISY || item === PURPLE_WILDFLOWER || item === GLOWCAP || item === MOSSY_BRICKS || item === CRACKED_STONE_BRICKS || item === QUARTZ || item === COPPER_BLOCK_TYPE || item === BLUE_ICE || item === CALCITE || item === DEEPSLATE || item === DEEPSLATE_BRICKS || item === MOSSY_COBBLESTONE || item === SMOOTH_SANDSTONE || item === TERRACOTTA || item === PRISMARINE || item === SEA_LANTERN || item === PACKED_ICE || item === DARK_OAK_LOG || item === DARK_OAK_LEAVES || item === DARK_OAK_PLANKS || item === SALT_ORE || item === TIN_ORE || item === TIN_BLOCK || item === MARBLE_BRICKS || item === POLISHED_BASALT || item === ROSE_QUARTZ_ORE || item === BEEHIVE;
           if (placeable && p.counts[p.selected] > 0) {
             const hit = traceBlock(state, p);
             if (hit && canPlaceAt(state, p, hit.placeX, hit.placeY, hit.placeZ)) {
@@ -2679,7 +2807,7 @@ export default defineSim({
         const respawnWasAlreadyRequested = p.respawnRequested;
         dropPlayerInventory(state, ctx.physics, p, () => ctx.rng());
         p.dead = true; p.respawnRequested = respawnWasAlreadyRequested;
-        p.health = 0; p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0];
+        p.health = 0; p.vx = 0; p.vy = 0; p.vz = 0; p.move = [0, 0]; p.sprinting = false; p.crouching = false;
         p.jumpHeld = false; p.jumpRequested = false; p.mine = false; p.place = false; p.placePressed = false;
         p.knockbackX = 0; p.knockbackZ = 0; p.mineProgress = 0;
         body.setTranslation({ x: p.x, y: p.y + PLAYER_HALF_HEIGHT, z: p.z }, true);

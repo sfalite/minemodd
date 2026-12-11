@@ -1,4 +1,29 @@
-# Moddcraft V0.1 ALPHA.107
+# Moddcraft V0.1 ALPHA.110
+
+## ALPHA.110 — Main server menu, slower walking, sprint/crouch and attack recharge
+
+- Added the uploaded Moddcraft logo to a full-screen start menu with a repeating dirt-block texture created by the game's own atlas texture painter.
+- The title screen contains only the modd.io server browser: platform regions, Quick Play, New Server, refresh and the current room's Play action. Picking the current server starts gameplay; joining a different room uses the platform's room switch API.
+- Reduced base walking speed from 6.2 to 4.25 world units/sec. Hold **Shift** to sprint at 5.9 units/sec; hold **Ctrl** to crouch at 2.1 units/sec, lower the camera, and use a 1.5-block collision height. Standing up is blocked when there is not enough vertical clearance. Crouching and sprinting states replicate to remote players.
+- Increased the player/mob melee recharge window to 0.6 seconds and added a sword-shaped progress indicator above the crosshair while the server-replicated attack cooldown is active.
+- Preserved the complete Three.js/PBR block shaders, graphics presets, wolf behavior, added content and original music tracks.
+- Manifest/simulation version bumped to ALPHA.110. The uploaded logo is stored at `assets/ui/moddcraft-logo.png`.
+
+## ALPHA.109 — Wolves, new materials, recipes and original music
+
+- Wolves attacked by a player remember that attacker, pursue them for up to 25 seconds, and bite for 2 HP with a cooldown. Other wildlife still flees when struck. Wolves can drop a fang.
+- Added calcite, deepslate, deepslate bricks, mossy cobblestone, smooth sandstone, terracotta, prismarine, sea lantern, packed ice, dark oak logs/leaves/planks, salt/tin/rose-quartz ores, tin block, marble bricks, polished basalt and beehives. New ores have mining requirements and resource drops; several materials are used by crafting recipes.
+- Added salt crystal, raw tin, tin ingot, rose quartz, honeycomb, honey bottle, wolf fang and dog treats. Honey bottles and dog treats restore hunger; quick-craft recipes 16–20 are available in the recipe panel, and more decorative blocks use the crafting grid.
+- Added three original mellow melodic music tracks (`Mosslight`, `Sunlit Hollow`, `Stillwater Meadow`) as an automatic sequential playlist with soft fades. They are original compositions, not copies or remixes of Minecraft soundtrack music. Environmental rain/storm loops remain separate.
+- All new terrain placement remains deterministic based on seed and absolute coordinates to avoid chunk seams.
+
+## ALPHA.108 — Sharper Ultra/Extreme reflections and improved water PBR
+
+- Ultra screen-space reflections run at 86% of internal draw-buffer resolution; Extreme uses full resolution.
+- Disabled the SSR blur kernel, restricted SSR output to water surfaces, and added subtle final sharpening.
+- Dynamic water reflection cubemap is 512 px in Ultra and 1024 px in Extreme; high-tier water roughness and normal distortion are lower for clearer reflections.
+- The final OutputPass remains last so ACES tone mapping and sRGB output are applied once. Original textures and full block PBR shader are preserved.
+- Bumped manifest/simulation version to ALPHA.108.
 
 ## ALPHA.107 — Fix NaN in dynamic irradiance probe
 

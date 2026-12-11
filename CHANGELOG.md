@@ -1,3 +1,29 @@
+## ALPHA.110 — Main server menu, slower walking, sprint/crouch and attack recharge
+
+- Added the uploaded Moddcraft logo to a full-screen start menu with a repeating dirt-block texture created by the game's own atlas texture painter.
+- The title screen contains only the modd.io server browser: platform regions, Quick Play, New Server, refresh and the current room's Play action. Picking the current server starts gameplay; joining a different room uses the platform's room switch API.
+- Reduced base walking speed from 6.2 to 4.25 world units/sec. Hold **Shift** to sprint at 5.9 units/sec; hold **Ctrl** to crouch at 2.1 units/sec, lower the camera, and use a 1.5-block collision height. Standing up is blocked when there is not enough vertical clearance. Crouching and sprinting states replicate to remote players.
+- Increased the player/mob melee recharge window to 0.6 seconds and added a sword-shaped progress indicator above the crosshair while the server-replicated attack cooldown is active.
+- Preserved the complete Three.js/PBR block shaders, graphics presets, wolf behavior, added content and original music tracks.
+- Manifest/simulation version bumped to ALPHA.110. The uploaded logo is stored at `assets/ui/moddcraft-logo.png`.
+
+## ALPHA.109 — Wolves, new blocks/items and melodic music
+
+- Attacked wolves now target the attacker, chase for up to 25 seconds and bite for 2 HP on a cooldown; added wolf fang drops.
+- Added calcite/deepslate materials, ore deposits (salt, tin, rose quartz), dark oak trees and beehives, plus decorative blocks such as smooth sandstone, terracotta, prismarine, sea lantern, marble bricks and polished basalt.
+- Added resource items and quick-craft recipes for tin ingots/blocks, deepslate bricks, honey bottles and dog treats. Honey and treats restore hunger. Craft-grid preview recognizes the added block recipes.
+- Integrated three new original melodic music pieces in a sequential playlist with fade-ins; rain and storm remain separate ambience/SFX loops. No Minecraft soundtrack music is copied.
+
+## ALPHA.108 — Sharper reflections and more realistic water
+
+- Fixed the visible blur in Ultra/Extreme SSR by disabling the SSR blur pass and using a higher reflection-buffer resolution (86% for Ultra; full drawing-buffer resolution for Extreme). Three.js documents the blur option as enabled by default and documents resolutionScale=1 as full quality.
+- Ensured the new SSR resolution scale is set before pass size allocation, and reallocated targets when the graphics tier changes; this avoids the old low-resolution target surviving a profile switch.
+- Limited screen-space reflection output to streamed water meshes so rough voxel blocks do not receive an artificial mirror-like/soft overlay. The water selection is refreshed as chunks stream in and out.
+- Added low-strength output sharpening after tone mapping to restore crisp reflected silhouettes without applying temporal blur.
+- Increased the dynamic reflection cubemap to 512 px (Ultra) and 1024 px (Extreme), with more frequent refresh and finer water normal detail at high tiers.
+- Improved physically based water roughness, clearcoat and reflectivity; the original block atlas and full PBR block shader are unchanged.
+- Bumped manifest/simulation version to ALPHA.108. No original textures, audio, world generation, mobs or items were changed.
+
 ## ALPHA.107 — Fix dynamic irradiance NaNs (root cause of black world)
 
 - Fixed the SH LightProbe type mismatch introduced in ALPHA.102: spherical-harmonic coefficients are `THREE.Vector3`, but the irradiance update passed `THREE.Color` to vector math. This could produce `NaN` lighting values and make PBR materials render black. Color values are explicitly mapped from r/g/b to x/y/z.

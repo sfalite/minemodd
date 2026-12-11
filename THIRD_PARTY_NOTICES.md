@@ -57,3 +57,8 @@ The elevated 3D clouds are generated procedurally inside Moddcraft and rendered 
 
 - Package: `@webgpu/types@0.1.74`, pulled in by PixiJS for TypeScript/WebGPU declarations.
 - License: BSD-3-Clause. The full license notice is distributed with the package: https://www.npmjs.com/package/@webgpu/types.
+
+
+## Original Moddcraft music (ALPHA.109)
+
+The files `assets/music/music-mosslight.ogg`, `assets/music/music-sunlit-hollow.ogg`, and `assets/music/music-stillwater-meadow.ogg` are original compositions generated for Moddcraft ALPHA.109. They are not copies, samples, or recreations of Minecraft soundtrack recordings.

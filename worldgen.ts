@@ -128,6 +128,33 @@ export const FROG_SLIME_ITEM = 173;
 export const TURTLE_SHELL_ITEM = 174;
 export const DUCK_FEATHER_ITEM = 175;
 export const REED_SEEDS_ITEM = 176;
+export const CALCITE_BLOCK = 117;
+export const DEEPSLATE_BLOCK = 118;
+export const DEEPSLATE_BRICKS_BLOCK = 119;
+export const MOSSY_COBBLESTONE_BLOCK = 120;
+export const SMOOTH_SANDSTONE_BLOCK = 121;
+export const TERRACOTTA_BLOCK = 122;
+export const PRISMARINE_BLOCK = 123;
+export const SEA_LANTERN_BLOCK = 124;
+export const PACKED_ICE_BLOCK = 125;
+export const DARK_OAK_LOG_BLOCK = 126;
+export const DARK_OAK_LEAVES_BLOCK = 127;
+export const DARK_OAK_PLANKS_ITEM = 128;
+export const SALT_ORE_BLOCK = 129;
+export const SALT_CRYSTAL_ITEM = 130;
+export const TIN_ORE_BLOCK = 131;
+export const RAW_TIN_ITEM = 132;
+export const TIN_INGOT_ITEM = 133;
+export const TIN_BLOCK_BLOCK = 134;
+export const MARBLE_BRICKS_BLOCK = 135;
+export const POLISHED_BASALT_BLOCK = 136;
+export const ROSE_QUARTZ_ORE_BLOCK = 137;
+export const ROSE_QUARTZ_ITEM = 138;
+export const BEEHIVE_BLOCK = 139;
+export const HONEYCOMB_ITEM = 140;
+export const HONEY_BOTTLE_ITEM = 141;
+export const WOLF_FANG_ITEM = 142;
+export const DOG_TREAT_ITEM = 143;
 export const SEA_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 export const LAKE_LEVEL = 8 + TERRAIN_VERTICAL_OFFSET;
 
@@ -639,23 +666,26 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
         if (y === 0) type = BEDROCK_BLOCK;
         else if (y === h) {
           if (biome === 'desert' && hash01(seed, x, y, z, 601) < 0.012) type = SUSPICIOUS_SAND_BLOCK;
-          else if (underwater || surfaceClass === 'submerged') type = SAND_BLOCK;
+          else if (biome === 'badlands' && hash01(seed, x, y, z, 721) < 0.18) type = TERRACOTTA_BLOCK;
+          else if (underwater || surfaceClass === 'submerged') type = hash01(seed, x, y, z, 722) < 0.012 ? PRISMARINE_BLOCK : SAND_BLOCK;
           else if (surfaceClass === 'shoreline') type = biome === 'badlands' ? RED_SAND_BLOCK : SAND_BLOCK;
           else if (surfaceClass === 'alluvial') type = hash01(seed, x, y, z, 626) < 0.32 ? CLAY_BLOCK : MUD_BLOCK;
           else if (surfaceClass === 'rocky') {
             if (biome === 'volcanic') type = hash01(seed, x, y, z, 627) < 0.72 ? BASALT_BLOCK : TUFF_BLOCK;
-            else if (biome === 'alpine' || biome === 'glacier') type = hash01(seed, x, y, z, 628) < 0.34 ? MARBLE_BLOCK : STONE_BLOCK;
+            else if (biome === 'alpine' || biome === 'glacier') type = hash01(seed, x, y, z, 628) < 0.10 ? CALCITE_BLOCK : hash01(seed, x, y, z, 628) < 0.34 ? MARBLE_BLOCK : STONE_BLOCK;
             else if (biome === 'badlands') type = RED_SAND_BLOCK;
             else type = hash01(seed, x, y, z, 629) < 0.28 ? GRANITE_BLOCK : STONE_BLOCK;
           }
           else if (biome === 'salt_flats') type = LIMESTONE_BLOCK;
           else if ((biome === 'forest' || biome === 'swamp' || biome === 'tropical_forest') && hash01(seed, x, y, z, 222) < 0.12) type = MOSS_BLOCK;
+          else if (biome === 'glacier' && hash01(seed, x, y, z, 723) < 0.12) type = PACKED_ICE_BLOCK;
           else if (biome === 'alpine' || biome === 'glacier') type = hash01(seed, x, y, z, 235) < 0.32 ? MARBLE_BLOCK : SNOW_BLOCK;
           else if (biome === 'mushroom_fields') type = MOSS_BLOCK;
           else if (biome === 'flower_fields') type = GRASS_BLOCK;
           else if (biome === 'bamboo_jungle') type = MOSS_BLOCK;
           else if (biome === 'beach' || biome === 'desert' || biome === 'savanna') type = SAND_BLOCK;
           else if (biome === 'badlands') type = RED_SAND_BLOCK;
+          else if (biome === 'snow' && hash01(seed, x, y, z, 723) < 0.12) type = PACKED_ICE_BLOCK;
           else if (biome === 'snow' && h <= SEA_LEVEL + 2 && hash01(seed, x, y, z, 225) < 0.16) type = ICE_BLOCK;
           else if (biome === 'snow' || biome === 'taiga' && geologicalSurfaceY >= 13) type = SNOW_BLOCK;
           else if (biome === 'swamp') type = MUD_BLOCK;
@@ -693,6 +723,11 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
         else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 12 && type === STONE_BLOCK && hash01(seed, x, geologicalY, z, 603) < 0.045) type = DRIPSTONE_BLOCK;
         else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 10 && type === STONE_BLOCK && hash01(seed, x, geologicalY, z, 604) < 0.032) type = SCULK_BLOCK;
         else if (geologicalY >= 5 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 12 && type === AMETHYST_ORE_BLOCK && hash01(seed, x, geologicalY, z, 605) < 0.16) type = AMETHYST_CLUSTER_BLOCK;
+        else if (geologicalY >= 3 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 10 && biome === 'salt_flats' && hash01(seed, x, geologicalY, z, 724) < 0.045) type = SALT_ORE_BLOCK;
+        else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 20 && valueNoise3D(seed, x, geologicalY, z, 7, 4, 7, 725) > 0.28 && hash01(seed, x, geologicalY, z, 726) < 0.035) type = TIN_ORE_BLOCK;
+        else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 12 && valueNoise3D(seed, x, geologicalY, z, 6, 4, 6, 727) > 0.43 && hash01(seed, x, geologicalY, z, 728) < 0.014) type = ROSE_QUARTZ_ORE_BLOCK;
+        else if (geologicalY >= 4 && geologicalY < geologicalSurfaceY - 3 && geologicalY <= 14 && (biome === 'alpine' || biome === 'glacier' || biome === 'mushroom_fields') && hash01(seed, x, geologicalY, z, 729) < 0.036) type = CALCITE_BLOCK;
+        else if (geologicalY >= 3 && geologicalY <= 8 && type === STONE_BLOCK && hash01(seed, x, geologicalY, z, 730) < 0.44) type = DEEPSLATE_BLOCK;
         if (y >= 3 && y < h - 3) {
           const caveWide = valueNoise3D(seed, x, y, z, 8, 4, 8, 41);
           const caveFine = valueNoise3D(seed, x, y, z, 4, 3, 4, 42);
@@ -729,8 +764,9 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
       const treeDensity = 0.34 + treePatch * 1.65;
       const chance = Math.min(0.19, baseChance * treeDensity);
       if (roll >= chance) continue;
-      const treeLog = biome === 'redwood_forest' ? REDWOOD_LOG_BLOCK : biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LOG_BLOCK : biome === 'swamp' ? MANGROVE_LOG_BLOCK : biome === 'savanna' ? ACACIA_LOG_BLOCK : biome === 'cherry_grove' ? CHERRY_LOG_BLOCK : LOG_BLOCK;
-      const treeLeaves = biome === 'redwood_forest' ? REDWOOD_LEAVES_BLOCK : biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LEAVES_BLOCK : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK : biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
+      const darkOak = biome === 'forest' && hash01(seed, x, 0, z, 778) < 0.26;
+      const treeLog = darkOak ? DARK_OAK_LOG_BLOCK : biome === 'redwood_forest' ? REDWOOD_LOG_BLOCK : biome === 'birch_forest' ? BIRCH_LOG_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LOG_BLOCK : biome === 'swamp' ? MANGROVE_LOG_BLOCK : biome === 'savanna' ? ACACIA_LOG_BLOCK : biome === 'cherry_grove' ? CHERRY_LOG_BLOCK : LOG_BLOCK;
+      const treeLeaves = darkOak ? DARK_OAK_LEAVES_BLOCK : biome === 'redwood_forest' ? REDWOOD_LEAVES_BLOCK : biome === 'birch_forest' ? BIRCH_LEAVES_BLOCK : biome === 'taiga' || biome === 'glacier' ? PINE_LEAVES_BLOCK : biome === 'swamp' ? MANGROVE_LEAVES_BLOCK : biome === 'savanna' ? ACACIA_LEAVES_BLOCK : biome === 'cherry_grove' ? CHERRY_LEAVES_BLOCK : LEAVES_BLOCK;
       const trunkHeight = 4 + Math.floor(hash01(seed, x, 0, z, 74) * (biome === 'redwood_forest' ? 13 : biome === 'tropical_forest' || biome === 'bamboo_jungle' ? 8 : biome === 'snow' || biome === 'taiga' || biome === 'alpine' || biome === 'glacier' ? 5 : biome === 'cherry_grove' ? 3 : 4));
       for (let dy = 1; dy <= trunkHeight; dy++) {
         const y = h + dy;
@@ -758,6 +794,17 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
             const index = localIndex(lx, ty, lz);
             if (blocks[index] === AIR_BLOCK) blocks[index] = treeLeaves;
           }
+        }
+      }
+      if (darkOak && hash01(seed, x, 0, z, 779) < 0.12) {
+        const side = Math.floor(hash01(seed, x, 0, z, 780) * 4);
+        const hiveX = x + (side === 0 ? 1 : side === 1 ? -1 : 0);
+        const hiveZ = z + (side === 2 ? 1 : side === 3 ? -1 : 0);
+        const hiveY = h + Math.max(2, Math.floor(trunkHeight * 0.62));
+        const hiveLx = hiveX - startX, hiveLz = hiveZ - startZ;
+        if (hiveLx >= 0 && hiveLx < size && hiveLz >= 0 && hiveLz < size && hiveY > 1 && hiveY < TERRAIN_WORLD_HEIGHT - 1) {
+          const hiveIndex = localIndex(hiveLx, hiveY, hiveLz);
+          if (blocks[hiveIndex] === AIR_BLOCK) blocks[hiveIndex] = BEEHIVE_BLOCK;
         }
       }
     }
@@ -898,11 +945,11 @@ export function* createTerrainChunkGenerator(seed: number, cx: number, cz: numbe
     block === SHORT_GRASS_BLOCK || block === TALL_GRASS_BLOCK || block === YELLOW_FLOWER_BLOCK || block === RED_FLOWER_BLOCK ||
     block === WHITE_DAISY_BLOCK || block === PURPLE_WILDFLOWER_BLOCK || block === GLOWCAP_BLOCK ||
     block === BLUE_ORCHID_BLOCK || block === FERN_BLOCK || block === BROWN_MUSHROOM_BLOCK || block === RED_MUSHROOM_BLOCK ||
-    block === REDWOOD_LEAVES_BLOCK || block === MANGROVE_LEAVES_BLOCK ||
+    block === REDWOOD_LEAVES_BLOCK || block === DARK_OAK_LEAVES_BLOCK || block === MANGROVE_LEAVES_BLOCK ||
     block === BIRCH_LEAVES_BLOCK || block === PINE_LEAVES_BLOCK || block === ACACIA_LEAVES_BLOCK || block === CHERRY_LEAVES_BLOCK || block === LEAVES_BLOCK;
   const isLog = (block: number): boolean =>
     block === LOG_BLOCK || block === REDWOOD_LOG_BLOCK || block === BIRCH_LOG_BLOCK || block === PINE_LOG_BLOCK ||
-    block === MANGROVE_LOG_BLOCK || block === ACACIA_LOG_BLOCK || block === CHERRY_LOG_BLOCK || block === BAMBOO_BLOCK;
+    block === MANGROVE_LOG_BLOCK || block === ACACIA_LOG_BLOCK || block === CHERRY_LOG_BLOCK || block === DARK_OAK_LOG_BLOCK || block === BAMBOO_BLOCK;
   const extraHeightCache = new Map<string, number>();
   const readHeight = (x: number, z: number): number => {
     const lx = x - startX, lz = z - startZ;
