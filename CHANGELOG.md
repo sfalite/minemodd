@@ -1,3 +1,14 @@
+## ALPHA.102 — Advanced Three.js shader-style rendering
+
+- Added five explicit quality presets: Low, Medium (default), High, Ultra and Extreme (experimental), with shadow-map resolution/distance scaled by tier and high-cost SSR/cubemap targets released when switching to lower tiers or other renderers.
+- Added a dynamic spherical-harmonic diffuse irradiance probe that adapts to daylight and weather, alongside the existing procedural HDR environment and PBR materials. This is hybrid environment/global-illumination approximation, not path tracing. Foliage/grass receive subtle wind sway and wet weather adjusts the block-surface roughness.
+- Added ray-marched volumetric cloud layers with procedural density, wind drift, cloud cover, vertical shaping, absorption and approximate sun scattering in Three.js WebGL for Ultra/Extreme.
+- Added a dedicated Three.js SSR pipeline with SSAO, bloom, SMAA and output transform for Ultra/Extreme; reflections are screen-space and therefore limited by visible scene pixels.
+- Added a dynamic cubemap reflection probe for water, updated periodically and only in Ultra/Extreme, to capture surrounding scenery outside the current screen.
+- Added persistent independent toggles for hybrid global illumination and volumetric clouds. The advanced volumetric/SSR pipeline is specific to Three.js WebGL; alternate renderers preserve their native path.
+- Extended the Voxolith preset tier values and culling profiles while retaining Three.js WebGL as the default renderer.
+- PlayCanvas stays fully removed. Original texture/audio files remain unchanged.
+
 ## ALPHA.101 — Three.js shader-pack atmosphere
 
 - Added a restrained screen-space sun-scattering effect and warm-highlight/cool-shadow grading to Three.js WebGL post-processing.

@@ -1,6 +1,15 @@
-# Moddcraft V0.1 ALPHA.101
+# Moddcraft V0.1 ALPHA.102
 
-Multiplayer voxel-survival sandbox for the modd.io SDK. This ZIP contains the complete editable source project and original assets; it does not contain `node_modules` or a prebuilt bundle.
+## ALPHA.102 — Extended Three.js shader-style graphics
+
+- Five manual quality presets: Low, Medium, High, Ultra and Extreme (experimental); default remains Medium for integrated graphics. Shadow-map resolution and distance coverage scale with the preset, and high-cost SSR/ cubemap resources are released when the player returns to lower tiers.
+- Added a dynamic spherical-harmonic diffuse irradiance probe alongside the procedural HDR environment, direct sun, ACES tone mapping and screen-space ambient occlusion. This is hybrid PBR/IBL GI, not full path-traced global illumination. Leaves, small plants and grass also have a subtle vertex wind sway, with a lower-roughness wet-surface response during rain.
+- Added actual procedural volumetric cloud ray marching in Three.js WebGL at Ultra/Extreme, with density variation, wind drift, weather coverage, absorption and approximate sun scattering; lower settings keep instanced cloud puffs for performance.
+- Added an on-demand Three.js SSR + SSAO + bloom + SMAA pipeline at Ultra/Extreme, plus a low-frequency dynamic cubemap water probe for reflections from outside the current screen. Screen-space reflections naturally cannot reflect objects outside the camera view; the cubemap provides a broader fallback.
+- Added individual settings for hybrid global illumination and volumetric clouds. All changes are manual, persisted, and can be disabled.
+- PlayCanvas remains removed; Three.js WebGL remains the default. Original game textures and audio are preserved.
+
+**Hardware note:** Medium is the default for integrated graphics. Ultra and Extreme can be expensive; Extreme uses a larger reflection capture and ray-marches more cloud samples, so test it on the target GPU before leaving it enabled.
 
 ## ALPHA.101 — Three.js shader-pack style
 
