@@ -34,8 +34,8 @@ try {
   throw error;
 }
 
-// Attempt the native WebGPU compatibility path by default; Three.js/WebGL remains the
-// fallback, and the host is isolated so failed adapter/device initialization never blocks boot.
+// Register the optional WebGPU compatibility path without activating it; Three.js/WebGL stays
+// primary until the player explicitly selects an experimental renderer in Settings.
 let webGpuTerrainRequested = false;
 let webGpuStatusUpdatedAt = -10000;
 let voxolithHostInitialized = false;
@@ -292,7 +292,10 @@ const postFxControl = document.getElementById('graphics-postfx') as HTMLInputEle
 const texturesControl = document.getElementById('graphics-textures') as HTMLInputElement;
 const globalIlluminationControl = document.getElementById('graphics-gi') as HTMLInputElement;
 const volumetricCloudsControl = document.getElementById('graphics-volumetric-clouds') as HTMLInputElement;
-const GRAPHICS_STORAGE_KEY = 'moddcraft.graphics-settings.v1';
+// Start this graphics-stack revision with the stable Three.js/WebGL renderer. Previous builds
+// could persist experimental Voxolith/WebGPU selections that are unrelated to the new Three.js
+// shader pipeline and could leave a black canvas after an upgrade. User choices are saved anew.
+const GRAPHICS_STORAGE_KEY = 'moddcraft.graphics-settings.v2';
 function restoreSavedGraphicsSettings(): void {
   try {
     const raw = localStorage.getItem(GRAPHICS_STORAGE_KEY);
@@ -354,7 +357,8 @@ function applyManualGraphicsSettings(save = true): void {
   }
 }
 restoreSavedGraphicsSettings();
-if (new URLSearchParams(window.location.search).get('webgpu') === '1') rendererControl.value = 'voxolith';
+// Do not auto-select experimental WebGPU from a URL flag. Three.js/WebGL remains the safe
+// initial renderer; alternative renderers must be selected explicitly in Settings.
 function closeSettings(): void { settingsPanel.classList.add('hidden'); settingsToggle.classList.remove('active'); settingsToggle.setAttribute('aria-expanded', 'false'); }
 settingsToggle.addEventListener('click', () => {
   const opening = settingsPanel.classList.contains('hidden');
