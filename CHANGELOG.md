@@ -1,3 +1,10 @@
+## ALPHA.107 — Fix dynamic irradiance NaNs (root cause of black world)
+
+- Fixed the SH LightProbe type mismatch introduced in ALPHA.102: spherical-harmonic coefficients are `THREE.Vector3`, but the irradiance update passed `THREE.Color` to vector math. This could produce `NaN` lighting values and make PBR materials render black. Color values are explicitly mapped from r/g/b to x/y/z.
+- Added a defensive guard that zeros any non-finite SH coefficient before the probe is used.
+- Kept the full block PBR shader and foliage-wind injection intact; no shader simplification or media changes.
+- Bumped manifest and simulation version to ALPHA.107.
+
 ## ALPHA.106 — Restore rich block shader without undoing black-world safeguards
 
 - Restored the block material's custom foliage-wind shader so atlas tiles for leaves, flowers and grass move subtly with the wind; stone, wood and terrain stay rigid.

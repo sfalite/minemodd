@@ -1,10 +1,11 @@
-# Moddcraft V0.1 ALPHA.106
+# Moddcraft V0.1 ALPHA.107
 
-## ALPHA.106 — Restore rich block shader without undoing black-world safeguards
+## ALPHA.107 — Fix NaN in dynamic irradiance probe
 
-- Restored the rich PBR block shader and foliage-only vertex wind animation while retaining the ALPHA.105 recovery safeguards.
-- Block normal, roughness and metalness maps, vertex colors and weather wetness response remain active.
-- Manifest/simulation version bumped to ALPHA.106; original media preserved.
+- Fixed the root bug introduced in ALPHA.102: dynamic LightProbe spherical-harmonic coefficients are THREE.Vector3 values, but the update routine was copying THREE.Color values directly into them. That can read undefined x/y/z components and propagate NaN into PBR block lighting, potentially turning the world black. Colors are now explicitly converted from r/g/b to x/y/z before SH math.
+- Added a defensive finite-value guard for all nine SH coefficients.
+- Preserved the full PBR block shader, atlas maps, vertex colors, foliage wind animation and weather wetness response.
+- Manifest/simulation version bumped to ALPHA.107; original media preserved.
 
 ## ALPHA.105 — Whole-world black screen recovery
 
