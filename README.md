@@ -1,4 +1,10 @@
-# Moddcraft V0.1 ALPHA.103
+# Moddcraft V0.1 ALPHA.104
+
+## ALPHA.104 — Black world hotfix
+
+- Three.js can only yield the world canvas when Voxolith is explicitly selected.
+- Old stored graphics settings are not restored; the new default is Medium / Three.js WebGL.
+- Hybrid global illumination is opt-in, and voxel blocks use physically sensible low metalness.
 
 ## ALPHA.103 — Black-world recovery and stable renderer startup
 

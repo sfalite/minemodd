@@ -1,3 +1,10 @@
+## ALPHA.104 — Black world hotfix
+
+- The Three.js world now stays visible unless Voxolith is explicitly selected in Settings; a stale/late WebGPU host can no longer hide the terrain or force a transparent black canvas.
+- Reset graphics preference storage to v3 so stale Ultra/Extreme and experimental renderer selections from older releases are not restored. The game starts at Medium with Three.js WebGL.
+- Disabled the new irradiance probe by default; it remains available as an opt-in setting.
+- Corrected voxel block PBR metalness to a non-metallic value suitable for dirt, stone, wood, foliage and similar materials, helping prevent near-black reflections.
+
 ## ALPHA.103 — Black-world recovery and stable renderer startup
 - Fixed a black/transparent world after upgrade by resetting renderer persistence to the stable Three.js/WebGL startup path.
 - Graphics settings storage moved to `moddcraft.graphics-settings.v2`; prior Voxolith/WebGPU selection cannot auto-activate in this release.
